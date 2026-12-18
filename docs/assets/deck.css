@@ -13,7 +13,7 @@
 html,body{margin:0;height:100%;background:#0b0d12;overflow:hidden}
 body{font-family:"Open Sans",Arial,sans-serif;color:var(--ink)}
 #stage{position:fixed;inset:0 0 44px 0;display:flex;align-items:center;justify-content:center}
-#deck{position:relative;width:1280px;height:720px;transform-origin:center center}
+#deck{position:relative;width:1280px;height:720px;flex:none;transform-origin:center center}
 .slide{position:absolute;inset:0;background:#fff;display:none;overflow:hidden}
 .slide.on{display:block}
 .body{position:absolute;inset:34px 56px 46px 56px;display:flex;flex-direction:column;gap:14px}

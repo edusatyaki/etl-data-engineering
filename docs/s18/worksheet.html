@@ -1,0 +1,22 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worksheet · Lecture 18: Building reliable Airflow workflows</title><link rel="stylesheet" href="../assets/worksheet.css?v=1797560408"></head><body>
+<div class="tools"><a href="worksheet.pdf" target="_blank">PDF</a><button onclick="print()">Print</button></div>
+<div class="page"><div class="eyebrow">ETL & Data Engineering | Worksheet</div><h1>Lecture 18: Building reliable Airflow workflows</h1><div class="wsub">Backfill and recover</div>
+<div class="who"><b style="font-weight:400">Name</b><span></span><b style="font-weight:400">Roll no.</b><span></span><b style="font-weight:400">Date</b><span></span></div>
+<p>Starter files: <code>starter/etl-s18/</code>: <code>dags/bazaarkart_daily.py</code>, <code>Makefile</code> (with <code>fix-feb17</code>) and the flaky download server.</p><h2>Part 1. Retry or fix</h2>
+<table><tr><th>Failure</th><th>Retry helps?</th><th>What you do instead</th></tr><tr><td>Download timed out once</td><td>yes</td><td></td></tr><tr><td>KeyError in the parsing code</td><td></td><td></td></tr><tr><td>Source added a column</td><td></td><td></td></tr><tr><td>S3 returned 503</td><td></td><td></td></tr></table>
+<h2>Part 2. Idempotent or not</h2>
+<table><tr><th>Task</th><th>Idempotent?</th><th>Fix if not</th></tr><tr><td>Append day's rows to <code>orders</code></td><td></td><td></td></tr><tr><td>Write <code>landing/orders/ingest_date={{ ds }}/</code> with overwrite</td><td></td><td></td></tr><tr><td>Email finance after loading</td><td></td><td></td></tr><tr><td>MERGE day's rows on <code>order_id</code></td><td></td><td></td></tr></table>
+<h2>Part 3. Backfill</h2>
+<table><tr><th>Item</th><th>Value</th></tr><tr><td>Command you ran</td><td></td></tr><tr><td>Runs created</td><td></td></tr><tr><td>Runs that retried at least once</td><td></td></tr><tr><td>Run that failed</td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 1</div><div class="q">3.1 (2 min) Copy one log line that shows a retry:<div class="ln"></div><div class="ln"></div></div></div>
+<div class="chk"><div class="h">CHECK</div><div class="q">Your backfill shows 27 green runs and one failed run before the fix.<div class="init"><i></i> Instructor checked <u></u> initials</div></div></div>
+<h2>Part 4. Recover</h2>
+<div class="ex"><div class="h">EXERCISE 2</div><div class="q">4.1 (4 min) What failed on 17 February, how you found it, what you fixed and how you reran it:<div class="ln"></div><div class="ln"></div><div class="ln"></div></div></div>
+<table><tr><th></th><th>Bronze rows for 2026-02-10</th></tr><tr><td>Before rerun</td><td></td></tr><tr><td>After rerun</td><td></td></tr></table>
+<h4>If you finish early</h4>
+<div class="ex"><div class="h">EXERCISE 3</div><div class="q">4.2 Add an <code>on_failure_callback</code> that prints the DAG id, task id, date and log URL. Trigger a failure and paste the output.<div class="ln"></div><div class="ln"></div></div></div>
+<h4>Final check</h4>
+<div class="ex"><div class="h">EXERCISE 4</div><div class="q"><ol><li>Which failures retries fix and which they do not:</li><li>Two patterns that make a task idempotent:</li><li>The steps to recover a failed day after you fix the bug:</li></ol><div class="bigbox"></div></div></div>
+<h2>Notes</h2>
+<ul class="notes"><li><code>retries</code>, <code>retry_delay</code>, <code>retry_exponential_backoff</code>, <code>execution_timeout</code> in <code>default_args</code>.</li><li>Backfill: <code>airflow backfill create --dag-id ... --from-date ... --to-date ...</code>.</li><li>Clear a task with downstream to rerun it and what follows.</li><li>Idempotent: overwrite the <code>ds</code> partition or MERGE. Atomic: write temp, then rename or commit.</li></ul><div class="foot">etl-s18 · ETL & Data Engineering · Lecture 18 worksheet</div></div></body></html>

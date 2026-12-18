@@ -1,0 +1,25 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worksheet · Lecture 6: PySpark transformations for analytics</title><link rel="stylesheet" href="../assets/worksheet.css?v=1797560408"></head><body>
+<div class="tools"><a href="worksheet.pdf" target="_blank">PDF</a><button onclick="print()">Print</button></div>
+<div class="page"><div class="eyebrow">ETL & Data Engineering | Worksheet</div><h1>Lecture 6: PySpark transformations for analytics</h1><div class="wsub">From raw tables to analysis-ready tables</div>
+<div class="who"><b style="font-weight:400">Name</b><span></span><b style="font-weight:400">Roll no.</b><span></span><b style="font-weight:400">Date</b><span></span></div>
+<p>Starter files: <code>starter/etl-s06/</code>: <code>transformations.ipynb</code> and <code>data/</code> (orders, order_items, products, customers).</p><h2>Part 1. Grain and joins</h2>
+<p>For each result, write the grain (one row per what) and the join type. The first row is an example.</p>
+<table><tr><th>Result</th><th>Grain</th><th>Join type</th></tr><tr><td>Revenue per category</td><td>one row per category</td><td>inner, items to products</td></tr><tr><td>Customers with no orders</td><td></td><td></td></tr><tr><td>Each order with its customer tier</td><td></td><td></td></tr><tr><td>Orders that were returned</td><td></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 1</div><div class="q">1.1 (2 min) Joining orders to items and summing <code>orders.amount</code> gave 2.8 times the right revenue. Why?<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 2. Clean the orders</h2>
+<table><tr><th>Step</th><th>Rows after</th></tr><tr><td>Raw orders</td><td>50,000</td></tr><tr><td>Drop duplicate <code>order_id</code></td><td></td></tr><tr><td>Remove test orders</td><td></td></tr><tr><td>Distinct city values before and after trim and initcap</td><td></td></tr></table>
+<div class="chk"><div class="h">CHECK</div><div class="q">Your <code>orders_clean</code> count matches the appendix.<div class="init"><i></i> Instructor checked <u></u> initials</div></div></div>
+<h2>Part 3. Windows</h2>
+<table><tr><th>Table</th><th>Window spec you used</th></tr><tr><td><code>customer_orders</code>: order_no</td><td></td></tr><tr><td><code>customer_orders</code>: days_since_prev</td><td></td></tr><tr><td><code>top_products</code></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 2</div><div class="q">3.1 (2 min) Customer 1042: list the order numbers and days between them.<div class="ln"></div><div class="ln"></div></div></div>
+<div class="ex"><div class="h">EXERCISE 3</div><div class="q">3.2 (2 min) A category returned 4 rows in <code>top_products</code>. Why?<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 4. UDF against built-in</h2>
+<table><tr><th>Version</th><th>Time on <code>order_lines</code></th></tr><tr><td>Python UDF</td><td></td></tr><tr><td><code>when</code> + <code>isin</code></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 4</div><div class="q">4.1 (2 min) Why is the built-in version faster? Give two reasons.<div class="ln"></div><div class="ln"></div></div></div>
+<h4>If you finish early</h4>
+<div class="ex"><div class="h">EXERCISE 5</div><div class="q">4.2 Compute a 7-day moving average of daily revenue and the day with the biggest jump over its average.<div class="ln"></div><div class="ln"></div></div></div>
+<h4>Final check</h4>
+<div class="ex"><div class="h">EXERCISE 6</div><div class="q"><ol><li>The grain of <code>order_lines</code> and why it is the right grain to sum revenue:</li><li>The difference between groupBy and a window function, with one example:</li><li>When a UDF is acceptable:</li></ol><div class="bigbox"></div></div></div>
+<h2>Notes</h2>
+<ul class="notes"><li>Decide the grain first. Joining to a more detailed table repeats rows.</li><li><code>left_semi</code> keeps matching left rows; <code>left_anti</code> keeps non-matching ones.</li><li>Window: <code>Window.partitionBy(...).orderBy(...)</code>, then <code>F.func().over(w)</code>.</li><li>Built-in functions beat Python UDFs: optimisable, no JVM to Python round trip.</li></ul><div class="foot">etl-s06 · ETL & Data Engineering · Lecture 6 worksheet</div></div></body></html>

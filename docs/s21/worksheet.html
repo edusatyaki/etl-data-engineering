@@ -1,0 +1,22 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worksheet · Lecture 21: Pipeline reliability and observability</title><link rel="stylesheet" href="../assets/worksheet.css?v=1797560408"></head><body>
+<div class="tools"><a href="worksheet.pdf" target="_blank">PDF</a><button onclick="print()">Print</button></div>
+<div class="page"><div class="eyebrow">ETL & Data Engineering | Worksheet</div><h1>Lecture 21: Pipeline reliability and observability</h1><div class="wsub">Inject, detect, recover</div>
+<div class="who"><b style="font-weight:400">Name</b><span></span><b style="font-weight:400">Roll no.</b><span></span><b style="font-weight:400">Date</b><span></span></div>
+<p>Starter files: <code>starter/etl-s21/</code>: <code>Makefile</code> with the failure injector, <code>freshness_dag.py</code>, notebook <code>06_metrics</code>.</p><h2>Part 1. Signals</h2>
+<table><tr><th>Signal</th><th>Metric you emit</th><th>Threshold for an alert</th></tr><tr><td>Freshness</td><td></td><td></td></tr><tr><td>Volume</td><td></td><td></td></tr><tr><td>Schema</td><td></td><td></td></tr><tr><td>Distribution</td><td></td><td></td></tr></table>
+<h2>Part 2. Run history</h2>
+<p>Fill from <code>ops.pipeline_metrics</code> after three normal days and three injected failures.</p>
+<table><tr><th>run_date</th><th>rows</th><th>max_ts</th><th>null_city_share</th><th>seconds</th><th>Normal?</th></tr><tr><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td><td></td><td></td><td></td></tr></table>
+<h2>Part 3. Detect and recover</h2>
+<table><tr><th>Failure</th><th>How you detected it</th><th>Time to detect</th><th>How you recovered</th></tr><tr><td>bad_file</td><td></td><td></td><td></td></tr><tr><td>late_data</td><td></td><td></td><td></td></tr><tr><td>failed_task</td><td></td><td></td><td></td></tr></table>
+<div class="chk"><div class="h">CHECK</div><div class="q">All three recovered by rerunning, with no manual table edits.<div class="init"><i></i> Instructor checked <u></u> initials</div></div></div>
+<h2>Part 4. Incident report and runbook</h2>
+<div class="ex"><div class="h">EXERCISE 1</div><div class="q">4.1 (8 min) Incident report for one failure: summary, timeline, root cause, impact, actions with owners.<div class="ln"></div><div class="ln"></div><div class="ln"></div><div class="ln"></div><div class="ln"></div><div class="ln"></div></div></div>
+<div class="ex"><div class="h">EXERCISE 2</div><div class="q">4.2 (5 min) Runbook for the same failure: symptom, how to confirm, recovery steps, who to tell.<div class="ln"></div><div class="ln"></div><div class="ln"></div><div class="ln"></div></div></div>
+<h4>If you finish early</h4>
+<div class="ex"><div class="h">EXERCISE 3</div><div class="q">4.3 Add a volume gate at Silver that stops below 70 percent of the 7-day average. Rerun <code>late_data</code>. When is it caught now?<div class="ln"></div><div class="ln"></div></div></div>
+<h4>Final check</h4>
+<div class="ex"><div class="h">EXERCISE 4</div><div class="q"><ol><li>The five signals of data health, with one BazaarKart metric each:</li><li>What makes an alert actionable:</li><li>The six steps from detection to learning:</li></ol><div class="bigbox"></div></div></div>
+<h2>Notes</h2>
+<ul class="notes"><li>Freshness, volume, schema, distribution, lineage.</li><li>One metrics row per table per run; structured logs with stage and run_date.</li><li>Freshness checks run separately from the pipeline, so they catch runs that never happened.</li><li>Recover by rerunning; write blameless incident reports and runbooks.</li></ul><div class="foot">etl-s21 · ETL & Data Engineering · Lecture 21 worksheet</div></div></body></html>

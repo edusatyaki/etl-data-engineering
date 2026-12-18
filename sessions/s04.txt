@@ -1,0 +1,301 @@
+title: Spark application execution
+lecture: 4
+week: 2
+co: CO2
+reading: T2 Ch. 2; R2 Ch. 15
+
+== attendance 10
+Open the notebook and run the first cell, which starts Spark with 4 cores:
+```bash
+cd etl-course/starter/etl-s04
+jupyter lab execution_trace.ipynb
+```
+
+== homework
+sub: Post-class items from Lecture 3
+[] Hands-on with `local[4]` and `local[2]`
+[] Three sentences: what the driver and executors did
+[] R2 Ch. 15
+> What did fewer cores change: the number of tasks, or the time?
+
+== statement
+Writing a transformation does *nothing*. Spark waits until you ask for an answer.
+
+== section Transformations and actions
+
+== def Transformation
+An operation that describes a new DataFrame from an existing one. It returns immediately and runs nothing.
+```python
+delivered = orders.filter(orders.status == "DELIVERED")
+by_city = delivered.groupBy("city").sum("amount")
+```
+= Both lines return in milliseconds, even on 180 GB.
+
+== def Action
+An operation that asks for a result. It makes Spark plan and run every transformation it depends on.
+```python
+by_city.show()                      # action
+by_city.count()                     # action
+by_city.write.parquet("out/rev/")   # action
+```
+= Each action starts at least one job.
+
+== slide Common ones
+<<
+### Transformations (lazy)
+- `select`, `withColumn`, `drop`
+- `filter` / `where`
+- `groupBy(...).agg(...)`
+- `join`, `union`
+- `orderBy`, `distinct`
+- `repartition`, `coalesce`
+||
+### Actions (run now)
+- `show`, `take`, `first`
+- `count`
+- `collect`, `toPandas`
+- `write...save` / `saveAsTable`
+- `foreach`
+>>
+
+== slide Why lazy?
+- Spark sees the whole chain before running it, so it can optimise: drop unused columns, push filters down to the file read
+- Nothing is read until it is needed
+- Steps that can run together are fused into one pass over the data
+> You write the steps in the order that is clear to you. Spark reorders them for speed.
+
+== predict How many jobs?
+```python
+o = spark.read.parquet("orders/")
+d = o.filter(o.status == "DELIVERED")
+r = d.groupBy("city").sum("amount")
+r.show()
+r.count()
+```
+= 2 jobs (plus possibly one small one for reading file metadata)
+`show()` and `count()` are two actions. Each runs the whole chain again unless the result is cached.
+
+== watch
+Every action recomputes from the source. Calling `count()` to "check" a DataFrame in five places means reading the input five times. On the order history, that is 5 x 180 GB.
+
+== section Jobs, stages and tasks
+
+== slide The hierarchy
+flow: Action > Job > Stage 1, Stage 2 > Tasks::one per partition
+| Unit | Created by | How many |
+| Job | an action | one per action (sometimes more) |
+| Stage | a shuffle boundary | one more for each shuffle |
+| Task | a partition in a stage | one per partition |
+
+== def Narrow and wide transformations
+Narrow: each output partition needs data from one input partition, so no shuffle. Wide: an output partition needs data from many input partitions, so a shuffle.
+```text
+narrow: filter, select, withColumn, union
+wide:   groupBy, join (most), orderBy, distinct, repartition
+```
+= A stage boundary appears at every wide transformation.
+
+== slide One aggregation, two stages
+flow: Stage 1::read · filter · partial sum > Shuffle::by city > Stage 2::final sum per city > Result
+```python
+(orders.filter(orders.status == "DELIVERED")
+       .groupBy("city").sum("amount")
+       .show())
+```
+- Stage 1 has one task per input partition.
+- Stage 2 has `spark.sql.shuffle.partitions` tasks: 200 by default.
+
+== key
+Read a query as a chain of narrow steps glued by shuffles. Every shuffle is a stage boundary, and stage boundaries are where you look first when a job is slow.
+
+== predict Count the stages
+```python
+items.join(products, "product_id") \
+     .groupBy("category").sum("line_amount") \
+     .orderBy("sum(line_amount)", ascending=False) \
+     .show()
+```
+= Up to 4 stages
+The join shuffles both sides (or broadcasts the small one), the groupBy shuffles by category, the orderBy shuffles to sort. With a broadcast join, one shuffle disappears. Lecture 7 covers that.
+
+== quiz mid 5 2
+
+== qa q1
+Which line starts a Spark job?
+opt: `o = spark.read.parquet("orders/")`
+opt: `d = o.filter(o.amount > 500)`
+opt: `d.write.parquet("big_orders/")`
+opt: `d = d.withColumn("y", year("order_ts"))`
+ans: C | Writing is an action. The others are lazy transformations (reading may list files, but does not process data).
+
+== qa q2
+Why does `groupBy("city").sum("amount")` create a new stage?
+opt: Because sum is a UDF
+opt: Because rows for one city must be shuffled to one partition
+opt: Because Spark always uses two stages
+opt: Because it writes to disk
+ans: B | groupBy is a wide transformation: a shuffle boundary starts a new stage.
+
+== section Partitions, tasks and recovery
+
+== slide Where the partitions come from
+| Source | Number of partitions |
+| Reading files | about one per 128 MB of input (`spark.sql.files.maxPartitionBytes`) |
+| After a shuffle | `spark.sql.shuffle.partitions`, default 200 |
+| With AQE on | Spark may merge small shuffle partitions after it sees their sizes |
+| `repartition(n)` | exactly n |
+~ AQE: Adaptive Query Execution, on by default since Spark 3.2.
+
+== slide Task execution
+1. The driver sends a task: "run stage 2 on partition 17".
+2. An executor core reads partition 17 (from files or from shuffle output).
+3. It runs every narrow step of the stage on that partition in one pass.
+4. It writes shuffle output or the final result, and reports success.
+> A stage finishes only when its slowest task finishes. One huge partition holds up the whole stage.
+
+== slide When a task fails
+- Spark retries a failed task, by default up to 4 times (`spark.task.maxFailures`)
+- If an executor dies, its tasks are rerun elsewhere from lineage
+- If shuffle output on the dead executor is needed, Spark reruns the earlier stage tasks that produced it
+- After 4 failures of the same task, the whole job fails and the error is in the task log
+> Failures you see in the UI as retried tasks are normal. Jobs that fail after retries are bugs or resource limits.
+
+== handson 18 Trace two queries
+where: `starter/etl-s04/execution_trace.ipynb`, Spark UI at port 4040
+1. Run Query A: delivered revenue per city. Note the job id.
+2. In the UI, open the job. Write the number of stages and the tasks in each.
+3. Find the shuffle: write the Shuffle Write size of stage 1 and Shuffle Read of stage 2.
+4. Run Query B: join `order_items` with `products`, revenue per category, sorted. Repeat steps 2 and 3.
+5. Set `spark.sql.shuffle.partitions` to 8 and rerun Query A. What changed?
+```python
+spark.conf.set("spark.sql.shuffle.partitions", "8")
+```
+@ An annotated trace for both queries: jobs, stages, tasks and the shuffle sizes.
+answers: Appendix A2
+
+== checkpoint Checkpoint 1
+? Think | Query A ran stage 2 with 200 tasks, most of them finishing in a few milliseconds with no data. What does that tell you?
+! There are only 40 cities, so most of the 200 shuffle partitions are empty. The default is too high for this data; AQE or a lower setting fixes it.
+
+== takeaways
+Transformations are lazy and build a plan; actions run it.
+Each action is a job; each shuffle splits a job into stages; each partition in a stage is a task.
+Narrow steps run together in one pass; wide steps need a shuffle and a new stage.
+Failed tasks are retried from lineage; a stage is as slow as its slowest task.
+
+== statement
+Next lecture: the DataFrame API, Spark SQL and how to *read a query plan*.
+
+== quiz end 8 3
+
+== qa q3
+A stage reads 64 files of about 128 MB each. How many tasks does it have?
+opt: 1
+opt: about 64
+opt: 200
+opt: equal to the number of executors
+ans: B | One task per input partition, and about one partition per 128 MB.
+
+== qa q4
+Which pair of operations are both narrow?
+opt: filter and groupBy
+opt: select and withColumn
+opt: join and orderBy
+opt: distinct and union
+ans: B | select and withColumn work inside each partition.
+
+== qa q5
+One task in a stage takes 9 minutes; the other 199 take 10 seconds each. How long does the stage take?
+opt: about 10 seconds
+opt: about 9 minutes
+opt: the average of all tasks
+opt: 200 x 10 seconds
+ans: B | A stage ends when its slowest task ends. This is a skew symptom (Lecture 7).
+
+== explore
++ Learning Spark Ch. 2 | Spark application concepts and a tour of the Spark UI.
++ Spark UI guide | Every tab of the UI explained with screenshots. | https://spark.apache.org/docs/latest/web-ui.html
++ Adaptive Query Execution | How Spark changes the plan during the run. | https://spark.apache.org/docs/latest/sql-performance-tuning.html
+
+== thanks
+- Graded deliverable: annotated execution trace for Query A and Query B, with screenshots from the UI (40 min)
+- Read T2 Ch. 2, Spark application concepts (20 min)
+next: Lecture 5: DataFrames, Spark SQL and query plans. Bring your trace.
+
+== appendix
+
+== slide A1. Narrow and wide, full list
+| Narrow (no shuffle) | Wide (shuffle) |
+| `select`, `withColumn`, `drop` | `groupBy().agg()` |
+| `filter`, `where` | `join` (unless broadcast) |
+| `union` | `orderBy`, `sort` |
+| `coalesce` (to fewer) | `distinct`, `dropDuplicates` |
+| `sample` | `repartition` |
+| map-side functions | window functions with `partitionBy` |
+
+== slide A2. Check values for the trace
+| Item | Query A | Query B |
+| Jobs | 1 | 1 to 2 |
+| Stages | 2 | 3 (2 with broadcast) |
+| Stage 1 tasks | 1 (sample is one file) | 2 |
+| Final stage tasks, default | 200, or fewer with AQE | 200, or fewer with AQE |
+| Final stage tasks, setting 8 | 8 | 8 |
+~ Exact sizes vary by Spark version; the structure should match.
+
+== slide A3. Spark settings from today
+```python
+spark.conf.get("spark.sql.shuffle.partitions")      # '200'
+spark.conf.get("spark.sql.adaptive.enabled")        # 'true'
+spark.conf.get("spark.sql.files.maxPartitionBytes") # '134217728b'
+spark.conf.get("spark.task.maxFailures")            # '4'
+```
+
+=== worksheet
+sub: The annotated execution trace
+starter: Starter files: `starter/etl-s04/`: `execution_trace.ipynb` and `data/` (orders, order_items, products).
+
+## Part 1. Lazy or not
+Write transformation or action. The first row is an example.
+| Line | Transformation or action |
+| `o.filter(o.amount > 500)` | transformation |
+| `o.count()` | |
+| `o.groupBy("city").sum("amount")` | |
+| `o.write.parquet("out/")` | |
+| `o.select("order_id", "city")` | |
+ex 2 | 1.1 (2 min) A notebook calls `count()` five times on the same DataFrame. What does Spark do each time?
+
+## Part 2. Query A
+Run Query A and fill the table from the Spark UI.
+| Stage | Tasks | Input or shuffle read | Shuffle write |
+| | | | |
+| | | | |
+ex 2 | 2.1 (3 min) Draw the job as boxes: stages, the shuffle between them, and the operations inside each stage.
+check | Your diagram shows exactly one shuffle for Query A.
+
+## Part 3. Query B
+| Stage | Tasks | What it does |
+| | | |
+| | | |
+| | | |
+ex 2 | 3.1 (2 min) Which operation caused each stage boundary?
+
+## Part 4. Shuffle partitions
+| Setting | Final stage tasks | Final stage duration |
+| default | | |
+| 8 | | |
+ex 2 | 4.1 (2 min) Why is 200 a poor value for revenue per city on this data?
+
+#### If you finish early
+ex 2 | 4.2 Cache the delivered orders with `d.cache()`, run two actions, and compare the second job's input with the first.
+
+#### Final check
+exlist
+1. The difference between a transformation and an action, with one example each:
+2. What creates a job, a stage and a task:
+3. Why a single slow task makes the whole stage slow:
+
+## Notes
+- Transformations are lazy; actions run the plan.
+- One job per action; one new stage per shuffle; one task per partition.
+- Narrow: filter, select, withColumn, union. Wide: groupBy, join, orderBy, distinct, repartition.
+- `spark.sql.shuffle.partitions` (default 200) sets the tasks after a shuffle.

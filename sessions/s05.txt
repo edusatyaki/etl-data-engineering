@@ -1,0 +1,329 @@
+title: DataFrames, Spark SQL and query plans
+lecture: 5
+week: 3
+co: CO2
+reading: T2 Ch. 3; R2 Ch. 4
+
+== attendance 10
+Open the notebook. The first cell writes `orders` and `order_items` as Parquet so we can see pushdown later:
+```bash
+cd etl-course/starter/etl-s05
+jupyter lab dataframes_plans.ipynb
+```
+
+== homework
+sub: Post-class items from Lecture 4
+[] Annotated execution trace, Query A and Query B
+[] T2 Ch. 2
+> In Query B, which operation made the extra stage? Hold the answer: today we see it in the plan.
+
+== statement
+The code you write is a *request*. The plan Spark runs is its answer.
+
+== section DataFrames and schemas
+
+== def DataFrame
+A distributed table: rows split into partitions across executors, with named, typed columns described by a schema.
+```python
+orders = spark.read.parquet("data/orders/")
+orders.printSchema()
+```
+= root
+=  |-- order_id: long
+=  |-- customer_id: long
+=  |-- order_ts: timestamp
+=  |-- status: string
+=  |-- city: string
+=  |-- amount: double
+
+== slide Why the schema matters
+- Spark checks column names and types before it runs anything, so `orders.amout` fails at once, not after an hour
+- Types decide behaviour: `"500" > "1200"` is true for strings, false for numbers
+- Parquet files carry their schema; CSV and JSON need inference or an explicit schema
+- The optimiser uses types and statistics to choose a plan
+> In production pipelines we always pass an explicit schema for CSV and JSON. Inference is a guess.
+
+== slide The relational operations you already know
+| SQL | DataFrame API |
+| `SELECT city, amount` | `orders.select("city", "amount")` |
+| `WHERE status = 'DELIVERED'` | `.filter(col("status") == "DELIVERED")` |
+| `amount / 100 AS rupees` | `.withColumn("rupees", col("amount") / 100)` |
+| `GROUP BY city` + `SUM(amount)` | `.groupBy("city").agg(sum("amount"))` |
+| `ORDER BY total DESC` | `.orderBy(desc("total"))` |
+| `LIMIT 10` | `.limit(10)` |
+
+== slide The same query, two ways
+<<
+```python sm
+from pyspark.sql.functions import col, sum as _sum
+(orders
+  .filter(col("status") == "DELIVERED")
+  .groupBy("city")
+  .agg(_sum("amount").alias("revenue"))
+  .orderBy(col("revenue").desc())
+  .show(5))
+```
+||
+```sql sm
+orders.createOrReplaceTempView("orders")
+spark.sql("""
+  SELECT city, SUM(amount) AS revenue
+  FROM orders
+  WHERE status = 'DELIVERED'
+  GROUP BY city
+  ORDER BY revenue DESC
+  LIMIT 5
+""").show()
+```
+>>
+> Both compile to the same plan. Choose by readability for your team.
+
+== key
+DataFrame code and Spark SQL are two front doors to one engine. Neither is faster. What decides speed is the plan, and you can read the plan.
+
+== watch
+`from pyspark.sql.functions import *` replaces Python's `sum`, `min`, `max` and `round` with Spark's. Import the names you need, or use `import pyspark.sql.functions as F` and write `F.sum`.
+
+== recap
+? Explain | Why should a production job pass an explicit schema to `spark.read.csv`?
+! Inference reads the data an extra time and guesses types from a sample; one odd value can turn a number column into a string. An explicit schema is fast and predictable.
+? Apply | Write the DataFrame version of `SELECT city, COUNT(*) FROM orders GROUP BY city`.
+! `orders.groupBy("city").count()`
+
+== section Reading plans with explain()
+
+== slide From code to execution
+flow: Your code > Unresolved logical plan > Analyzed plan::names checked > Optimized plan::Catalyst rules > Physical plan::how to run > Tasks
+~ T2 Ch. 3: the Catalyst optimizer. Each arrow is a set of rules applied to a tree of operators.
+
+== def explain()
+Prints the plan Spark will run for a DataFrame. `mode="formatted"` gives a numbered physical plan with details; `extended=True` shows all four plans.
+```python
+q.explain(mode="formatted")
+q.explain(extended=True)
+```
+= Read the physical plan from the bottom (the scan) up to the top (the result).
+
+== slide A physical plan, annotated
+```text sm
+== Physical Plan ==
+AdaptiveSparkPlan
++- Sort [revenue DESC]
+   +- Exchange rangepartitioning(revenue DESC, 200)     <- shuffle 2
+      +- HashAggregate(keys=[city], functions=[sum(amount)])
+         +- Exchange hashpartitioning(city, 200)        <- shuffle 1
+            +- HashAggregate(keys=[city], functions=[partial_sum(amount)])
+               +- Project [city, amount]
+                  +- Filter (status = DELIVERED)
+                     +- FileScan parquet [status,city,amount]
+                        PushedFilters: [EqualTo(status,DELIVERED)]
+```
+~ `Exchange` is a shuffle. `partial_sum` is the map-side combine from Lecture 2.
+
+== slide Operators you will meet
+| Operator | Meaning |
+| `FileScan` | reads files; shows columns read and pushed filters |
+| `Filter` / `Project` | keep rows / keep or compute columns |
+| `Exchange` | a shuffle |
+| `HashAggregate` | groupBy, often twice: partial then final |
+| `SortMergeJoin` / `BroadcastHashJoin` | the two main join strategies |
+| `Sort` | sorting, often after a range Exchange |
+
+== predict How many Exchanges?
+```python
+orders.filter(col("city") == "Pune").select("order_id", "amount").show()
+```
+= 0
+A filter and a select are narrow. The plan is FileScan, Filter, Project, with no Exchange. The filter is also pushed into the scan.
+
+== quiz mid 5 2
+
+== qa q1
+In a physical plan, what does `Exchange hashpartitioning(customer_id, 200)` mean?
+opt: The data is written to Parquet
+opt: A shuffle that sends rows with the same customer_id to the same partition, into 200 partitions
+opt: A broadcast of the customer table
+opt: A filter on customer_id
+ans: B | Exchange is a shuffle; hashpartitioning names the key and the partition count.
+
+== qa q2
+Why do two `HashAggregate` operators appear for one `groupBy().sum()`?
+opt: The query is run twice
+opt: The first is a partial sum inside each partition, the second the final sum after the shuffle
+opt: One is for the driver and one for the executor
+opt: It is a bug in Spark
+ans: B | Partial aggregation before the Exchange, final aggregation after it.
+
+== section Predicate pushdown and column pruning
+
+== def Predicate pushdown
+Moving a filter into the file scan so the reader skips data that cannot match, instead of reading everything and filtering later.
+```text
+FileScan parquet [status,city,amount]
+  PushedFilters: [IsNotNull(status), EqualTo(status,DELIVERED)]
+```
+= With Parquet, row groups whose min/max statistics rule out the value are never read.
+
+== def Column pruning
+Reading only the columns the query needs. Columnar formats like Parquet store each column separately, so unused columns are never touched.
+```text
+FileScan parquet [status,city,amount]
+ReadSchema: struct<status:string,city:string,amount:double>
+```
+= 3 of 11 columns read.
+
+== slide CSV against Parquet
+| | CSV | Parquet |
+| Layout | rows, text | columns, binary, compressed |
+| Column pruning | no: every line is read whole | yes |
+| Predicate pushdown | no useful skipping | yes, with min/max per row group |
+| Schema | inferred or given | stored in the file |
+| Size of 50,000 orders | about 4.2 MB | about 1.1 MB |
+~ Lecture 10 measures this on the full history.
+
+== watch
+Pushdown can be blocked. A filter on a computed value, such as `upper(city) == "PUNE"` or a Python UDF, cannot be pushed into the scan. Filter on the raw column when you can.
+
+== predict Pushed or not?
+```python
+orders.filter(year(col("order_ts")) == 2025).explain()
+```
+= Not pushed as a simple filter
+`year(order_ts)` is computed per row, so `PushedFilters` will not show an equality on order_ts. Rewrite as a range: `order_ts >= '2025-01-01' AND order_ts < '2026-01-01'`, which can be pushed.
+
+== handson 16 Find pushdown and pruning in the plan
+where: `starter/etl-s05/dataframes_plans.ipynb`
+1. Write Query 1: all columns of all orders, then `count()`. Run `explain(mode="formatted")`.
+2. Write Query 2: delivered orders in Pune, only `order_id` and `amount`. Explain it.
+3. Compare `ReadSchema` and `PushedFilters` between the two plans.
+4. Run both on the CSV copy (`data/orders_csv/`) and explain again. What is missing?
+5. In the Spark UI SQL tab, compare "files read" and "size of files read" for Query 2 on Parquet and CSV.
+```python
+q2 = (orders.filter((col("status") == "DELIVERED") & (col("city") == "Pune"))
+            .select("order_id", "amount"))
+q2.explain(mode="formatted")
+```
+@ A short note quoting the PushedFilters and ReadSchema lines for Query 2 on Parquet and CSV.
+answers: Appendix A2
+
+== checkpoint Checkpoint 1
+? Think | The Parquet plan shows PushedFilters for city, but the scan still read every file. Why can that happen?
+! Pushdown skips row groups whose min/max exclude Pune. If every file has orders from all cities, each row group contains Pune and none can be skipped. Partitioning by city (Lecture 10) fixes that.
+
+== takeaways
+A DataFrame is a typed, partitioned table; DataFrame code and SQL compile to the same plan.
+explain() shows the plan; read it bottom up and look for Exchange (shuffle) and FileScan details.
+Predicate pushdown and column pruning cut the data read, mostly with columnar formats like Parquet.
+Computed expressions and UDFs can block pushdown, so filter on raw columns.
+
+== statement
+Next lecture: joins, aggregations and *window functions* on the BazaarKart tables.
+
+== quiz end 8 3
+
+== qa q3
+Which plan line shows column pruning?
+opt: `Exchange hashpartitioning(city, 200)`
+opt: `ReadSchema: struct<city:string,amount:double>`
+opt: `HashAggregate(keys=[city])`
+opt: `Sort [revenue DESC]`
+ans: B | ReadSchema lists the only columns the scan reads.
+
+== qa q4
+Which filter is most likely to be pushed into a Parquet scan?
+opt: `upper(col("city")) == "PUNE"`
+opt: `col("amount") > 500`
+opt: a Python UDF `is_big(amount)`
+opt: `year(col("order_ts")) == 2025`
+ans: B | A comparison on a raw column can be pushed. Functions and UDFs on the column usually block it.
+
+== qa q5
+Two queries, one in the DataFrame API and one in Spark SQL, do the same thing. Which is faster?
+opt: SQL, always
+opt: The DataFrame API, always
+opt: Neither: both compile to the same optimised plan
+opt: Whichever was written first
+ans: C | Both go through Catalyst to the same physical plan.
+
+== explore
++ Learning Spark Ch. 3 | Structured APIs and the four phases of Catalyst, with diagrams.
++ Spark SQL guide | Reference for every built-in function. Bookmark it for Lecture 6. | https://spark.apache.org/docs/latest/api/sql/index.html
++ Parquet file format | How row groups, column chunks and statistics are laid out. | https://parquet.apache.org/docs/file-format/
+
+== thanks
+- Finish the hands-on note on PushedFilters and ReadSchema (15 min)
+- Rewrite one filter that blocks pushdown into one that allows it, and show both plans (15 min)
+- Read T2 Ch. 3, the Catalyst section (20 min)
+next: Lecture 6: PySpark transformations for analytics.
+
+== appendix
+
+== slide A1. Reading DataFrames
+```python
+spark.read.parquet("data/orders/")
+spark.read.csv("data/orders.csv", header=True, schema=schema)
+spark.read.json("data/clickstream.jsonl")       # one JSON object per line
+spark.read.format("delta").load("lake/orders")  # from Lecture 11
+spark.table("bronze.orders")                    # a registered table
+```
+
+== slide A2. Check values for the hands-on
+| Item | Parquet | CSV |
+| ReadSchema for Query 2 | `order_id, status, city, amount` | all columns parsed |
+| PushedFilters | `IsNotNull(status), IsNotNull(city), EqualTo(status,DELIVERED), EqualTo(city,Pune)` | listed, but no row group skipping |
+| Rows returned | 1,104 | 1,104 |
+
+== slide A3. explain() modes
+| Call | Shows |
+| `explain()` | physical plan only |
+| `explain(True)` | parsed, analysed, optimised and physical |
+| `explain(mode="formatted")` | numbered physical plan with a detail section |
+| `explain(mode="cost")` | optimised plan with size statistics |
+
+=== worksheet
+sub: Reading the plan
+starter: Starter files: `starter/etl-s05/`: `dataframes_plans.ipynb`, `data/orders/` (Parquet) and `data/orders_csv/`.
+
+## Part 1. SQL to DataFrame
+Write the DataFrame version. The first row is an example.
+| SQL | DataFrame |
+| `SELECT city FROM orders` | `orders.select("city")` |
+| `WHERE amount > 500` | |
+| `GROUP BY city` with `COUNT(*)` | |
+| `ORDER BY amount DESC LIMIT 10` | |
+ex 2 | 1.1 (2 min) Why is `from pyspark.sql.functions import *` risky in a notebook that also uses Python's `sum`?
+
+## Part 2. Read a plan
+Run `explain(mode="formatted")` on delivered revenue per city, sorted.
+| Operator in the plan | What it does |
+| | |
+| | |
+| | |
+| | |
+ex 2 | 2.1 (2 min) How many Exchange operators are there, and what caused each?
+check | You can point to the partial and the final HashAggregate.
+
+## Part 3. Pushdown and pruning
+| Query | Format | ReadSchema | PushedFilters | Size of files read |
+| Query 1 | Parquet | | | |
+| Query 2 | Parquet | | | |
+| Query 2 | CSV | | | |
+ex 3 | 3.1 (4 min) Write the transformation note: what pushdown and pruning did for Query 2 on Parquet, and why CSV did not benefit.
+
+## Part 4. Unblock a filter
+ex 2 | 4.1 (3 min) Rewrite `year(col("order_ts")) == 2025` so it can be pushed down. Paste the PushedFilters line you got.
+
+#### If you finish early
+ex 2 | 4.2 Run `explain(True)` and find one change Catalyst made between the analysed and the optimised plan.
+
+#### Final check
+exlist
+1. The four plans Catalyst produces, in order:
+2. What `Exchange`, `FileScan` and `PushedFilters` tell you:
+3. One filter that blocks pushdown and its rewrite:
+
+## Notes
+- DataFrame code and SQL compile to the same plan through Catalyst.
+- Read physical plans bottom up. `Exchange` is a shuffle.
+- Pushdown moves filters into the scan; pruning reads only needed columns. Both work best on Parquet.
+- Functions on a column and Python UDFs often block pushdown.

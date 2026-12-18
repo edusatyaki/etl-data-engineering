@@ -1,0 +1,24 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worksheet · Lecture 12: Medallion architecture and curated data</title><link rel="stylesheet" href="../assets/worksheet.css?v=1797560408"></head><body>
+<div class="tools"><a href="worksheet.pdf" target="_blank">PDF</a><button onclick="print()">Print</button></div>
+<div class="page"><div class="eyebrow">ETL & Data Engineering | Worksheet</div><h1>Lecture 12: Medallion architecture and curated data</h1><div class="wsub">The medallion for BazaarKart orders</div>
+<div class="who"><b style="font-weight:400">Name</b><span></span><b style="font-weight:400">Roll no.</b><span></span><b style="font-weight:400">Date</b><span></span></div>
+<p>Starter: workspace notebook <code>02_medallion</code> (Lab 5) and your Bronze and Silver tables from Lecture 11.</p><h2>Part 1. Which layer</h2>
+<table><tr><th>Table or rule</th><th>Layer</th></tr><tr><td>Raw orders with <code>_ingested_at</code> and <code>_source_file</code></td><td>Bronze</td></tr><tr><td>Orders deduplicated on <code>order_id</code></td><td></td></tr><tr><td>Revenue per city per day for finance</td><td></td></tr><tr><td>Order lines joined with product category</td><td></td></tr><tr><td>Customer features for the returns model</td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 1</div><div class="q">1.1 (2 min) Why must Bronze keep test orders?<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 2. Rules</h2>
+<p>Write each rule as a PySpark expression. The first row is an example.</p>
+<table><tr><th>Rule</th><th>Expression</th></tr><tr><td>order_id present</td><td><code>F.col(&quot;order_id&quot;).isNotNull()</code></td></tr><tr><td>amount between 1 and 5,00,000</td><td></td></tr><tr><td>status in the allowed set</td><td></td></tr><tr><td>order_ts not in the future</td><td></td></tr></table>
+<h2>Part 3. Counts</h2>
+<table><tr><th>Item</th><th>Count</th></tr><tr><td>Silver candidates</td><td></td></tr><tr><td>Good rows</td><td></td></tr><tr><td>Quarantined rows</td><td></td></tr><tr><td>Good plus quarantined</td><td></td></tr></table>
+<div class="chk"><div class="h">CHECK</div><div class="q">Good plus quarantined equals the candidates.<div class="init"><i></i> Instructor checked <u></u> initials</div></div></div>
+<div class="ex"><div class="h">EXERCISE 2</div><div class="q">3.1 (2 min) The most common <code>_reason</code> in your quarantine table, and an example row:<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 4. Gold</h2>
+<div class="ex"><div class="h">EXERCISE 3</div><div class="q">4.1 (4 min) Write the table comment for <code>gold.daily_city_revenue</code>: the exact definition of revenue and the grain.<div class="ln"></div><div class="ln"></div><div class="ln"></div></div></div>
+<div class="ex"><div class="h">EXERCISE 4</div><div class="q">4.2 (2 min) Marketing wants revenue including cancelled orders. What do you build, and why not change your table?<div class="ln"></div><div class="ln"></div></div></div>
+<h4>If you finish early</h4>
+<div class="ex"><div class="h">EXERCISE 5</div><div class="q">4.3 Add a table rule: today's row count within 30 percent of the 7-day average. What should the pipeline do when it fails?<div class="ln"></div><div class="ln"></div></div></div>
+<h4>Final check</h4>
+<div class="ex"><div class="h">EXERCISE 6</div><div class="q"><ol><li>What Bronze, Silver and Gold each promise:</li><li>Why failed records go to quarantine instead of being dropped:</li><li>The five questions you ask before designing a Gold table:</li></ol><div class="bigbox"></div></div></div>
+<h2>Notes</h2>
+<ul class="notes"><li>Bronze: raw plus metadata. Silver: clean, typed, deduplicated, conformed. Gold: purpose-built aggregates.</li><li>Row rules route records; table rules stop the batch.</li><li>Coalesce rule expressions so null counts as a failure.</li><li>Define every Gold measure in words, in the table comment.</li></ul><div class="foot">etl-s12 · ETL & Data Engineering · Lecture 12 worksheet</div></div></body></html>

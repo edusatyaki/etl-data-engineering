@@ -1,0 +1,21 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worksheet · Lecture 15: Cloud data architecture</title><link rel="stylesheet" href="../assets/worksheet.css?v=1797560408"></head><body>
+<div class="tools"><a href="worksheet.pdf" target="_blank">PDF</a><button onclick="print()">Print</button></div>
+<div class="page"><div class="eyebrow">ETL & Data Engineering | Worksheet</div><h1>Lecture 15: Cloud data architecture</h1><div class="wsub">The BazaarKart cloud architecture</div>
+<div class="who"><b style="font-weight:400">Name</b><span></span><b style="font-weight:400">Roll no.</b><span></span><b style="font-weight:400">Date</b><span></span></div>
+<p>Starter files: <code>starter/etl-s15/architecture.md</code>. Use paper for the diagram if you prefer.</p><h2>Part 1. Storage and compute</h2>
+<table><tr><th>Workload</th><th>Compute type</th><th>When it runs</th><th>Reads which zone</th></tr><tr><td>Nightly Silver and Gold</td><td>job cluster</td><td>02:00 to 04:00</td><td>raw, processed</td></tr><tr><td>Analyst SQL</td><td></td><td></td><td></td></tr><tr><td>Returns model training</td><td></td><td></td><td></td></tr><tr><td>Diwali live view</td><td></td><td></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 1</div><div class="q">1.1 (2 min) One thing separation gives you and one thing it costs:<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 2. Object storage</h2>
+<table><tr><th>Operation</th><th>Cheap or expensive on S3</th><th>Why</th></tr><tr><td>Write a new object</td><td></td><td></td></tr><tr><td>Rename a prefix with 10,000 objects</td><td></td><td></td></tr><tr><td>Change one line inside an object</td><td></td><td></td></tr><tr><td>List 1 million objects</td><td></td><td></td></tr></table>
+<h2>Part 3. Architecture diagram</h2>
+<div class="ex"><div class="h">EXERCISE 2</div><div class="q">3.1 (8 min) Draw the platform: sources, landing, lake zones, compute, Airflow, consumers. Label every arrow with what moves and how often. Mark where each role has access.<div class="ln"></div><div class="ln"></div><div class="ln"></div><div class="ln"></div><div class="ln"></div><div class="ln"></div></div></div>
+<div class="chk"><div class="h">CHECK</div><div class="q">Every compute box says when it is off.<div class="init"><i></i> Instructor checked <u></u> initials</div></div></div>
+<h2>Part 4. Prefixes</h2>
+<table><tr><th>Zone</th><th>Bucket and prefix</th><th>Format</th><th>Partition columns</th><th>Retention</th></tr><tr><td>Landing</td><td></td><td></td><td></td><td></td></tr><tr><td>Raw</td><td></td><td></td><td></td><td></td></tr><tr><td>Processed</td><td></td><td></td><td></td><td></td></tr><tr><td>Curated</td><td></td><td></td><td></td><td></td></tr></table>
+<h4>If you finish early</h4>
+<div class="ex"><div class="h">EXERCISE 3</div><div class="q">4.1 Estimate the monthly S3 storage cost for 3 years of orders as Delta (38 GB a year) at 0.025 USD per GB-month.<div class="ln"></div><div class="ln"></div></div></div>
+<h4>Final check</h4>
+<div class="ex"><div class="h">EXERCISE 4</div><div class="q"><ol><li>Why compute and storage are separated in the cloud:</li><li>Two limits of object storage and how Delta works around them:</li><li>Where credentials live in your design, and why not in notebooks:</li></ol><div class="bigbox"></div></div></div>
+<h2>Notes</h2>
+<ul class="notes"><li>Storage: permanent, cheap, shared. Compute: temporary, sized per job.</li><li>Object storage has keys, not folders. Renames copy; objects are not edited in place.</li><li>Zones: landing, raw, processed, curated. Sources write only to landing.</li><li>Same region for compute and storage. Roles, not keys.</li></ul><div class="foot">etl-s15 · ETL & Data Engineering · Lecture 15 worksheet</div></div></body></html>

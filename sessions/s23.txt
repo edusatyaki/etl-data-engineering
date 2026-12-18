@@ -1,0 +1,295 @@
+title: Capstone: build the data pipeline
+lecture: 23
+week: 12
+co: CO6
+reading: T1 Ch. 3
+
+== attendance 10
+Open your capstone repository and run the pipeline end to end once, before we start:
+```bash
+cd capstone
+airflow dags test capstone_daily 2026-03-01
+```
+Note the result: success, or the first failing task.
+
+== homework
+sub: Post-class items from Lecture 22
+[] Capstone proposal: use case, data sources, architecture (one page)
+[] R4 Ch. 4
+[] Lab 10 Kafka table complete
+> Today is a studio. You build; the instructor and TAs walk the room with the rubric.
+
+== statement
+A pipeline is finished when someone else can *run it, trust it and fix it*. Not when it runs once on your laptop.
+
+== section The capstone brief
+
+== slide What you deliver
+| Part | What it must show | Weight |
+| Architecture | sources, layers, tools, why each choice (one diagram, one page) | 15 |
+| Ingestion | raw data landed in Bronze, partitioned by date, rerunnable | 15 |
+| Transformation | Spark jobs Bronze to Silver to Gold; incremental MERGE | 20 |
+| Orchestration | Airflow DAG with retries, idempotent tasks, backfill for 3 days | 15 |
+| Quality and contracts | checks at the Silver gate; a failed check stops Gold | 15 |
+| Observability | run metrics table, freshness and volume alerts | 10 |
+| Demonstration and viva | live run, one failure and recovery, questions | 10 |
+~ Full rubric with levels: Appendix A1. Submission and viva in Lecture 24.
+
+== slide Reference architecture
+flow: orders.csv · clickstream.jsonl::source files > Bronze::raw · by ingest_date > Silver::cleaned · MERGE on keys > Gold::daily_revenue · funnel > Dashboard::analyst query
+~ You may use a different dataset of similar size. The layers, checks and orchestration are what is assessed.
+
+== key
+Build the thinnest pipeline that goes all the way from source to Gold first. Then add checks, then metrics, then backfill. A complete thin pipeline scores far more than a perfect Bronze layer and nothing after it.
+
+== slide Design decisions you must defend
+| Decision | Lecture | A good answer names |
+| Batch or streaming | 1, 22 | the freshness the users need |
+| File format and partition column | 10 | query filter, file size |
+| Full reload or incremental | 13 | volume, late data, MERGE key |
+| Where checks run and what they stop | 20 | the contract and the gate |
+| Retries and idempotency | 18 | what happens on rerun |
+| What you monitor | 21 | freshness, volume, duration |
+> The viva in Lecture 24 asks "why?" for each row. Write the answer in your README as you decide.
+
+== section Build in slices
+
+== slide Slice 1: ingest to Bronze
+```python sm
+def ingest(run_date: str):
+    raw = spark.read.option("header", True).csv(f"{LANDING}/orders/{run_date}/")
+    (raw.withColumn("ingest_date", F.lit(run_date))
+        .withColumn("_source_file", F.input_file_name())
+        .write.format("delta").mode("overwrite")
+        .option("replaceWhere", f"ingest_date = '{run_date}'")
+        .saveAsTable("capstone.bronze.orders"))
+```
+- `replaceWhere` makes the task idempotent: a rerun replaces only that day
+- Keep Bronze close to the source; do not clean here
+@ Running it twice for the same date gives the same row count.
+
+== slide Slice 2: Silver with MERGE
+```sql sm
+MERGE INTO capstone.silver.orders AS t
+USING (
+  SELECT * FROM capstone.bronze.orders
+  WHERE ingest_date = '{{ ds }}'
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY updated_at DESC) = 1
+) AS s
+ON t.order_id = s.order_id
+WHEN MATCHED AND s.updated_at > t.updated_at THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *;
+```
+- Deduplicate within the batch before MERGE, or MERGE fails on multiple matches
+- The `updated_at` condition stops an old file from overwriting newer data
+
+== slide Slice 3: Gold
+```sql
+CREATE OR REPLACE TABLE capstone.gold.daily_revenue AS
+SELECT order_date, city, COUNT(*) AS orders, SUM(amount) AS revenue
+FROM capstone.silver.orders
+WHERE status <> 'CANCELLED'
+GROUP BY order_date, city;
+```
+~ Rebuilding a small Gold table fully is fine and simple. Make it incremental only if it is slow.
+
+== slide Slice 4: the DAG
+```python sm
+from airflow.sdk import dag, task
+from datetime import datetime, timedelta
+
+@dag(schedule="@daily", start_date=datetime(2026, 3, 1), catchup=False,
+     default_args={"retries": 2, "retry_delay": timedelta(minutes=5)})
+def capstone_daily():
+    @task
+    def ingest(ds=None): ...
+    @task
+    def silver(ds=None): ...
+    @task
+    def check_silver(ds=None): ...
+    @task
+    def gold(ds=None): ...
+    @task
+    def record_metrics(ds=None): ...
+    ingest() >> silver() >> check_silver() >> gold() >> record_metrics()
+
+capstone_daily()
+```
+
+== slide Slice 5: checks and metrics
+| Check at Silver gate | Rule | On failure |
+| Not null | `order_id`, `order_date`, `amount` | stop |
+| Unique | `order_id` | stop |
+| Range | `amount` between 1 and 5,00,000 | stop |
+| Volume | rows at least 70 percent of 7-day average | stop |
+| Freshness | max `order_date` is the run date | warn |
+~ Write each run's rows, duration and check results to `capstone.ops.run_metrics` (Lecture 21).
+
+== watch
+Do not hard-code dates, paths or credentials. Dates come from `{{ ds }}`; paths from a config file; credentials from Airflow connections or a secret scope. A hard-coded secret in the repository loses marks and is a real security incident.
+
+== quiz mid 5 2
+
+== qa q1
+Your ingest task appends to Bronze. Airflow retries it after a timeout. What goes wrong?
+opt: Nothing, retries are safe
+opt: The day's rows are loaded twice
+opt: The task cannot retry
+opt: Bronze is deleted
+ans: B | Append is not idempotent; use replaceWhere or MERGE.
+
+== qa q2
+Which order of work scores best with three days left?
+opt: Perfect Bronze, then Silver, then maybe Gold
+opt: A thin pipeline to Gold, then checks, metrics, backfill
+opt: Build the dashboard first
+opt: Write the README last only
+ans: B | A complete thin pipeline shows every rubric part.
+
+== section Studio
+
+== handson 40 Build your pipeline
+where: Your capstone repository. Instructor and TAs check slices at your desk
+1. Slice 1: ingest one date into Bronze; run it twice; row count unchanged.
+2. Slice 2: MERGE into Silver; rerun for the same date; Silver unchanged.
+3. Slice 3: build Gold; check one city's revenue by hand against Silver.
+4. Slice 4: wire the DAG; `airflow dags test` passes for one date.
+5. Slice 5: add the Silver gate checks and the metrics task.
+6. Backfill three dates and record the run metrics.
+```bash
+airflow backfill create --dag-id capstone_daily --from-date 2026-03-01 --to-date 2026-03-03
+```
+@ Three successful runs in Airflow and three rows in `capstone.ops.run_metrics`.
+answers: Appendix A2
+
+== activity 8 In pairs | Swap and break
+Swap laptops with your partner. Try to break their pipeline in one way: rerun a task, drop a file, add a duplicate order, change a column type. Note what happened and whether it was caught.
+~ Every break you find today is one you will not meet in the viva.
+
+== checkpoint Checkpoint 1
+? Think | Your partner reran the Silver task for 2026-03-02. Silver row count went up by 3,104. What is wrong and how do you fix it?
+! Silver is not idempotent: the task inserts instead of MERGE, or the batch has duplicates and the MERGE key is wrong. Switch to MERGE on `order_id`, deduplicate the batch first, then restore with time travel and rerun.
+
+== slide The README
+| Section | Contents |
+| Overview | the use case and users in three lines |
+| Architecture | the diagram and a table of decisions with reasons |
+| How to run | setup, one command per step, sample dates |
+| Data contracts | schema and rules per table |
+| Operations | metrics, alerts, how to backfill, how to recover |
+| Evidence | check results, run metrics, Spark UI screenshots |
+| Limits | what you would do with another week |
+~ T1 Ch. 3: good data architecture is documented so that it can be changed.
+
+== takeaways
+Build thin first: source to Gold in one pass, then add checks, metrics and backfill.
+Every task must be idempotent: replaceWhere for Bronze, MERGE for Silver, rebuild or MERGE for Gold.
+Checks at the Silver gate stop bad data before Gold; metrics show every run's health.
+Write decisions and reasons in the README as you go; the viva asks "why?".
+
+== statement
+Next lecture: *prove it works*. Tests, a failure and recovery, evidence and the viva.
+
+== quiz end 8 3
+
+== qa q3
+Where should the volume check sit in the capstone DAG?
+opt: After Gold
+opt: At the Silver gate, before Gold
+opt: In the dashboard
+opt: Before ingest
+ans: B | Stop bad data before it reaches users.
+
+== qa q4
+A database password appears in `dags/capstone.py`. What should replace it?
+opt: An environment variable typed in the DAG
+opt: An Airflow connection or secret scope, read at runtime
+opt: A comment saying "change me"
+opt: A config file committed to Git
+ans: B | Secrets stay out of code and out of the repository.
+
+== qa q5
+Which evidence best shows the pipeline is rerunnable?
+opt: A screenshot of one green run
+opt: Row counts before and after rerunning the same date, unchanged
+opt: The DAG code
+opt: The Spark UI
+ans: B | Idempotency is proven by rerunning and comparing.
+
+== explore
++ Fundamentals of Data Engineering Ch. 3 | Designing good data architecture: principles, reversible decisions, trade-offs.
++ Delta Lake: selective overwrite | `replaceWhere` and dynamic partition overwrite. | https://docs.delta.io/latest/delta-batch.html
++ Airflow: best practices | Idempotent tasks, no top-level code, connections and variables. | https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html
+
+== thanks
+- Finish all five slices and the three-date backfill (3 to 4 hours)
+- Complete the README; prepare a 5-minute demonstration (60 min)
+- Read R5 Ch. 5 and 6 (30 min)
+next: Lecture 24: validate and demonstrate. Submission due at the start of class.
+
+== appendix
+
+== slide A1. Capstone rubric
+| Part | Excellent | Adequate | Missing |
+| Architecture (15) | decisions with reasons, diagram matches code | diagram only | none |
+| Ingestion (15) | idempotent, partitioned, rerun proven | works once | manual |
+| Transformation (20) | MERGE, dedupe, Gold verified | full reload, unverified | no Gold |
+| Orchestration (15) | retries, backfill of 3 dates | DAG runs once | scripts |
+| Quality (15) | gate stops Gold on failure | checks only report | none |
+| Observability (10) | metrics table and alerts | logs only | none |
+| Demo and viva (10) | live failure and recovery, clear answers | runs only | absent |
+
+== slide A2. Check values for the studio
+| Step | Expected with BazaarKart data |
+| Bronze, one date, rerun | same row count both times (about 1,650 per day) |
+| Silver after 3 dates | about 4,950 orders; rerun adds 0 |
+| Gold, Bengaluru, 2026-03-01 | matches the Silver sum for the same filter |
+| run_metrics | 3 rows, all checks passed |
+
+=== worksheet
+sub: Capstone build log
+starter: Starter files: `starter/capstone/`: `dags/`, `jobs/`, `config.yaml`, `README_template.md`.
+
+## Part 1. Design decisions
+| Decision | Your choice | Reason |
+| Dataset and users | | |
+| Batch or streaming | | |
+| Partition column | | |
+| Incremental key for MERGE | | |
+| Checks at the Silver gate | | |
+| Metrics recorded | | |
+
+## Part 2. Slices
+| Slice | Done | Evidence (count, screenshot, command) |
+| 1. Bronze, idempotent | | |
+| 2. Silver MERGE | | |
+| 3. Gold verified | | |
+| 4. DAG passes `dags test` | | |
+| 5. Checks and metrics | | |
+| 6. Backfill 3 dates | | |
+check | Bronze and Silver row counts unchanged after a rerun of the same date.
+
+## Part 3. Swap and break
+| What your partner did | What happened | Caught by | Fix |
+| | | | |
+| | | | |
+ex 3 | 3.1 (3 min) The break that was not caught, and the check you will add for it:
+
+## Part 4. Verification
+ex 2 | 4.1 (3 min) One Gold value checked by hand against Silver: the query and both numbers.
+check | Three successful runs and three rows in run_metrics.
+
+#### If you finish early
+ex 2 | 4.2 Add a freshness alert that warns when max `order_date` lags the run date by more than one day.
+
+#### Final check
+exlist
+1. The one decision you are least sure of, and why:
+2. What you will show in the failure and recovery demo:
+3. What remains before submission:
+
+## Notes
+- Thin pipeline to Gold first, then checks, metrics, backfill.
+- Every task idempotent; prove it by rerunning the same date.
+- No hard-coded dates, paths or secrets.
+- README records every decision and its reason.

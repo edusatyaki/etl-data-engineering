@@ -1,0 +1,24 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worksheet · Lecture 14: Databricks Workflows and governance</title><link rel="stylesheet" href="../assets/worksheet.css?v=1797560408"></head><body>
+<div class="tools"><a href="worksheet.pdf" target="_blank">PDF</a><button onclick="print()">Print</button></div>
+<div class="page"><div class="eyebrow">ETL & Data Engineering | Worksheet</div><h1>Lecture 14: Databricks Workflows and governance</h1><div class="wsub">Scheduling and governing the daily pipeline</div>
+<div class="who"><b style="font-weight:400">Name</b><span></span><b style="font-weight:400">Roll no.</b><span></span><b style="font-weight:400">Date</b><span></span></div>
+<p>Starter: your Lab 6 notebooks, Workflows and Catalog Explorer in the course workspace.</p><h2>Part 1. Design the job</h2>
+<p>Draw the task graph for the daily job, with the dependencies.</p>
+<div class="ex"><div class="h">EXERCISE 1</div><div class="q">1.1 (3 min) Your task graph: boxes for tasks, arrows for dependencies. Mark which tasks run in parallel.<div class="ln"></div><div class="ln"></div><div class="ln"></div></div></div>
+<table><tr><th>Setting</th><th>Your value</th><th>Why</th></tr><tr><td>Retries</td><td></td><td></td></tr><tr><td>Timeout</td><td></td><td></td></tr><tr><td>Max concurrent runs</td><td></td><td></td></tr></table>
+<h2>Part 2. Run it</h2>
+<table><tr><th>Run</th><th>run_date</th><th>Status</th><th>Silver rows after</th></tr><tr><td>1</td><td></td><td></td><td></td></tr><tr><td>2 (rerun)</td><td></td><td></td><td></td></tr></table>
+<div class="chk"><div class="h">CHECK</div><div class="q">The rerun leaves Silver with the same row count.<div class="init"><i></i> Instructor checked <u></u> initials</div></div></div>
+<div class="ex"><div class="h">EXERCISE 2</div><div class="q">2.1 (2 min) Kill the Silver task halfway (cancel it) and use Repair run. Which tasks ran?<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 3. Permissions matrix</h2>
+<table><tr><th>Group</th><th>bronze</th><th>silver</th><th>gold</th><th>quarantine</th></tr><tr><td><code>etl_service</code></td><td></td><td></td><td></td><td></td></tr><tr><td><code>data_engineers</code></td><td></td><td></td><td></td><td></td></tr><tr><td><code>analysts</code></td><td></td><td></td><td></td><td></td></tr><tr><td><code>data_science</code></td><td></td><td></td><td></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 3</div><div class="q">3.1 (2 min) The GRANT statements for <code>analysts</code>:<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 4. Lineage</h2>
+<div class="ex"><div class="h">EXERCISE 4</div><div class="q">4.1 (2 min) List every table upstream and downstream of <code>silver.orders_clean</code> from the Lineage tab.<div class="ln"></div><div class="ln"></div></div></div>
+<h4>If you finish early</h4>
+<div class="ex"><div class="h">EXERCISE 5</div><div class="q">4.2 Create a view of customers without phone and email, and grant it to analysts. Show that SELECT on the base table fails for them.<div class="ln"></div><div class="ln"></div></div></div>
+<h4>Final check</h4>
+<div class="ex"><div class="h">EXERCISE 6</div><div class="q"><ol><li>Why each stage is a separate task in the job:</li><li>The privileges a group needs to read one Gold table:</li><li>One question lineage answers that would be hard without it:</li></ol><div class="bigbox"></div></div></div>
+<h2>Notes</h2>
+<ul class="notes"><li>Jobs: tasks with <code>depends_on</code>, parameters, retries, timeouts, notifications. Production uses job compute.</li><li>Repair runs rerun failed tasks and their dependents only.</li><li>Unity Catalog: <code>USE CATALOG</code>, <code>USE SCHEMA</code>, then <code>SELECT</code> or <code>MODIFY</code>. Grant to groups.</li><li>Lineage tab: upstream and downstream tables, notebooks and jobs.</li></ul><div class="foot">etl-s14 · ETL & Data Engineering · Lecture 14 worksheet</div></div></body></html>

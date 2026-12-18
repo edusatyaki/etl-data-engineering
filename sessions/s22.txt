@@ -1,0 +1,303 @@
+title: Streaming concepts with Kafka
+lecture: 22
+week: 11
+co: CO5
+reading: R4 Ch. 1 and 4; R1 Ch. 12
+
+== attendance 10
+Start the single-broker Kafka from the Lab 10 starter and check it is up:
+```bash
+cd etl-course/starter/etl-s22
+docker compose up -d
+docker compose exec kafka kafka-topics.sh --bootstrap-server localhost:9092 --list
+```
+
+== homework
+sub: Post-class items from Lecture 21
+[] Incident report and runbook for one failure
+[] Capstone proposal started
+[] R5 Ch. 4
+> Which failure took longest to detect? Late data. Streaming changes what "late" means.
+
+== statement
+Batch asks "what happened yesterday?". Streaming asks "what is happening *now*?".
+
+== section When streaming is useful
+
+== slide Back to Lecture 1
+| Workload | Freshness needed | Pattern |
+| Daily revenue by city | next morning | batch |
+| Returns model training set | weekly | batch |
+| Diwali live sales counter | under a minute | streaming |
+| Fraud check on payment | under a second | streaming |
+| Low-stock alert | a few minutes | streaming or micro-batch |
+> The question is still "how long can the decision wait?". Streaming earns its cost only when the answer is seconds or minutes.
+
+== slide What streaming costs you
+- **Always on**: compute runs 24 hours, not 2 hours a night
+- **Ordering**: events arrive out of order across partitions and devices
+- **Late events**: a phone offline for 10 minutes sends old events now
+- **State**: counts per city per minute must live somewhere between events
+- **Exactly once**: retries can double count unless the pipeline is built for it
+- **Harder to test and rerun** than "run the batch again for 3 March"
+~ R1 Ch. 12 covers each of these in depth.
+
+== key
+Choose streaming when the value of the data decays in seconds or minutes. Otherwise a batch or micro-batch every few minutes is simpler, cheaper and easier to fix.
+
+== watch
+"Real time" in a requirement often means "updated more than once a day". Ask how fresh it must be in minutes before designing a streaming system. An hourly batch may be the real answer.
+
+== section Kafka basics
+
+== def Apache Kafka
+A distributed, durable log of events. Producers append events to topics; consumers read them at their own pace; events are kept for a configured time whether or not anyone has read them.
+```text
+topic: orders.events
+  partition 0: [e0][e1][e2][e3][e4] ...
+  partition 1: [e0][e1][e2] ...
+  partition 2: [e0][e1][e2][e3] ...
+```
+= R4 Ch. 1: Kafka is a commit log, not a queue that deletes messages once read.
+
+== slide The vocabulary
+| Term | Meaning | BazaarKart |
+| Event (record) | key, value, timestamp | key `order_id`, value the order JSON |
+| Topic | a named stream of events | `orders.events`, `payments.events` |
+| Partition | an ordered, append-only slice of a topic | 6 partitions for orders |
+| Offset | position of an event within a partition | partition 2, offset 18,442 |
+| Broker | a Kafka server holding partitions | 3 brokers in production |
+| Retention | how long events are kept | 7 days |
+
+== slide Producers and partitions
+```python sm
+from confluent_kafka import Producer
+import json
+p = Producer({"bootstrap.servers": "localhost:9092", "acks": "all"})
+for order in orders:
+    p.produce("orders.events",
+              key=str(order["order_id"]),
+              value=json.dumps(order))
+p.flush()
+```
+- Events with the same key go to the same partition, so they stay in order
+- Events with different keys spread across partitions, so work can be parallel
+- Order is guaranteed **within** a partition, not across the topic
+
+== predict Which partition?
+```text
+Topic orders.events has 6 partitions.
+Events: order 88121 PLACED, order 88121 SHIPPED, order 90004 PLACED
+Key = order_id
+```
+= Both 88121 events in the same partition, in order. 90004 possibly elsewhere
+Partition = hash(key) mod 6. Same key, same partition, so PLACED is always read before SHIPPED for one order.
+
+== quiz mid 5 2
+
+== qa q1
+Why key order events by order_id?
+opt: To encrypt them
+opt: So all events of one order go to one partition and stay in order
+opt: To make the topic smaller
+opt: Kafka requires a key
+ans: B | Ordering is per partition; the key decides the partition.
+
+== qa q2
+What happens to an event in Kafka after a consumer reads it?
+opt: It is deleted
+opt: It stays until the retention period ends, and other consumers can read it too
+opt: It moves to another topic
+opt: It is sent back to the producer
+ans: B | Kafka is a log; reading does not remove events.
+
+== section Consumer groups and offsets
+
+== def Consumer group
+A set of consumers that share the work of reading a topic. Each partition is read by exactly one consumer in the group; different groups read the same topic independently.
+```text
+orders.events (6 partitions)
+group "live-counter":  c1 <- p0,p1   c2 <- p2,p3   c3 <- p4,p5
+group "fraud-check":   f1 <- p0..p5
+```
+= Two groups, two independent readers of the same events.
+
+== slide Scaling with partitions
+| Consumers in the group | Partitions each reads (6 partitions) |
+| 1 | 6 |
+| 3 | 2 |
+| 6 | 1 |
+| 8 | 1, and 2 consumers sit idle |
+> The number of partitions caps the parallelism of one consumer group. Choose it with growth in mind.
+
+== def Offset commit
+A consumer group records, per partition, the offset up to which it has processed events. After a restart, it continues from the committed offset.
+```text
+group live-counter, partition 2: committed offset 18,442
+consumer restarts -> resumes at 18,442
+```
+= Commit after processing for at-least-once delivery; commit before processing risks losing events.
+
+== slide Delivery guarantees
+| Guarantee | How it happens | Risk |
+| At most once | commit offset, then process | crash loses events |
+| At least once | process, then commit offset | crash reprocesses some events: duplicates |
+| Exactly once (effectively) | idempotent writes or transactions, plus offsets stored with the output | more complex |
+> At least once plus idempotent processing (MERGE on order_id, Lecture 13) gives exactly-once results. Same idea as batch.
+
+== slide A consumer in Python
+```python sm
+from confluent_kafka import Consumer
+c = Consumer({"bootstrap.servers": "localhost:9092", "group.id": "live-counter",
+              "auto.offset.reset": "earliest", "enable.auto.commit": False})
+c.subscribe(["orders.events"])
+while True:
+    msg = c.poll(1.0)
+    if msg is None or msg.error():
+        continue
+    update_city_count(json.loads(msg.value()))
+    c.commit(message=msg)          # after processing: at least once
+```
+
+== slide Where Spark fits
+```python
+events = (spark.readStream.format("kafka")
+    .option("kafka.bootstrap.servers", "broker:9092")
+    .option("subscribe", "orders.events").load())
+orders = events.select(F.from_json(F.col("value").cast("string"), order_schema).alias("o")).select("o.*")
+(orders.writeStream.format("delta")
+   .option("checkpointLocation", "s3://bazaarkart-lake/chk/orders_bronze_stream/")
+   .toTable("bazaarkart.bronze.orders_stream"))
+```
+~ Spark Structured Streaming stores Kafka offsets in the checkpoint and writes Delta atomically, so restarts neither lose nor duplicate data.
+
+== handson 18 Watch partitions and offsets
+where: Lab 10 Kafka demonstration, three terminals
+1. Create `orders.events` with 3 partitions. Run the producer: it sends 300 order events keyed by `order_id`.
+2. Start one consumer in group `live-counter`. Run `kafka-consumer-groups.sh --describe` and write the offsets and lag per partition.
+3. Start a second consumer in the same group. Describe again: which partitions moved?
+4. Stop both, produce 100 more events, start one consumer. Where does it resume?
+5. Start a consumer in a new group `audit`. How many events does it read?
+```bash
+kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group live-counter
+```
+@ A table of partition, consumer, committed offset and lag for each step.
+answers: Appendix A2
+
+== checkpoint Checkpoint 1
+? Think | The consumer crashed after updating the city count but before committing the offset. What happens on restart, and how do you make it harmless?
+! It re-reads events since the last commit and counts them again. Make processing idempotent: store counts keyed by order_id (or upsert per event) so a repeated event changes nothing.
+
+== takeaways
+Stream only when decisions need data in seconds or minutes; streaming costs always-on compute and complexity.
+Kafka is a durable log: producers append to partitioned topics; events stay until retention ends.
+The key chooses the partition; order is guaranteed only within a partition.
+Consumer groups split partitions among consumers and resume from committed offsets; idempotent processing makes at-least-once safe.
+
+== statement
+Next week: the capstone. You build, validate and defend *the whole pipeline*.
+
+== quiz end 8 3
+
+== qa q3
+A topic has 4 partitions. A consumer group has 6 consumers. How many are idle?
+opt: 0
+opt: 2
+opt: 4
+opt: 6
+ans: B | Each partition goes to one consumer in a group; 2 consumers get nothing.
+
+== qa q4
+Which order gives at-least-once delivery?
+opt: Commit the offset, then process the event
+opt: Process the event, then commit the offset
+opt: Never commit offsets
+opt: Commit before polling
+ans: B | Processing first means a crash re-reads, never skips.
+
+== qa q5
+Two applications need every order event: a live counter and a fraud check. How should they read?
+opt: In one consumer group so they share events
+opt: In two different consumer groups, each reading all events
+opt: The producer sends to two topics
+opt: One reads from the other's database
+ans: B | Separate groups read the same topic independently.
+
+== explore
++ Kafka: The Definitive Guide Ch. 1 and 4 | Meet Kafka; consumers, groups, offsets and rebalancing.
++ Designing Data-Intensive Applications Ch. 12 | Stream processing: event time, windows, joins and exactly-once.
++ Structured Streaming with Kafka | Spark's Kafka source and sink options. | https://spark.apache.org/docs/latest/structured-streaming-kafka-integration.html
+
+== thanks
+- Capstone proposal: use case, data sources and architecture, one page. Due before Lecture 23 (60 min)
+- Read R4 Ch. 4 (25 min)
+next: Lecture 23: capstone studio. Bring your proposal and your Lab 9 pipeline.
+
+== appendix
+
+== slide A1. Kafka CLI from the demo
+```bash
+kafka-topics.sh --bootstrap-server localhost:9092 --create --topic orders.events --partitions 3 --replication-factor 1
+kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic orders.events
+kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic orders.events --group audit --from-beginning
+kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group live-counter
+```
+
+== slide A2. Check values for the demonstration
+| Step | Expected |
+| One consumer | reads all 3 partitions; lag 0 after catching up |
+| Two consumers | partitions split 2 and 1 after a rebalance |
+| Restart after 100 more events | resumes at committed offsets; reads only the 100 |
+| New group `audit` from earliest | reads all 400 |
+
+== slide A3. Batch or streaming checklist
+| Question | Streaming if |
+| How long can the decision wait? | seconds to minutes |
+| Is there a cost to stale data? | money or customer harm per minute |
+| Can the team run it 24 hours? | yes, with on-call |
+| Can late and out-of-order events be handled? | yes, with event-time windows and watermarks |
+
+=== worksheet
+sub: Partitions, groups and offsets
+starter: Starter files: `starter/etl-s22/`: `docker-compose.yaml`, `producer.py`, `consumer.py`.
+
+## Part 1. Batch or streaming
+| Workload | How long can it wait | Batch, micro-batch or streaming |
+| Diwali live counter | under a minute | streaming |
+| Fraud check | | |
+| Low-stock alert | | |
+| Weekly category report | | |
+ex 2 | 1.1 (2 min) Two costs of streaming that batch does not have:
+
+## Part 2. Keys and partitions
+ex 2 | 2.1 (2 min) Why are order events keyed by `order_id`, and what would go wrong with a random key?
+
+## Part 3. The demonstration
+| Step | Partition | Consumer | Committed offset | Lag |
+| One consumer | 0 | | | |
+| | 1 | | | |
+| | 2 | | | |
+| Two consumers | 0 | | | |
+| | 1 | | | |
+| | 2 | | | |
+ex 2 | 3.1 (2 min) After the restart, where did the consumer resume, and how many events did it read?
+ex 1 | 3.2 (1 min) How many events did the new group `audit` read, and why?
+check | Your table shows the rebalance when the second consumer joined.
+
+## Part 4. Delivery
+ex 3 | 4.1 (3 min) The consumer crashed after updating the count but before committing. What happens on restart, and how do you make it harmless?
+
+#### If you finish early
+ex 2 | 4.2 Start four consumers in one group on the 3-partition topic. What does `--describe` show for the fourth?
+
+#### Final check
+exlist
+1. When streaming is worth its cost:
+2. Topic, partition, offset and consumer group, in one line each:
+3. How at-least-once delivery plus idempotent processing gives correct results:
+
+## Notes
+- Kafka is a durable, partitioned log. Reading does not delete events.
+- Same key, same partition, ordered. No order across partitions.
+- One partition per consumer within a group; partitions cap parallelism.
+- Process then commit for at least once; make processing idempotent.

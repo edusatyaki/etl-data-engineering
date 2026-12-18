@@ -1,0 +1,24 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worksheet · Lecture 11: Delta Lake tables</title><link rel="stylesheet" href="../assets/worksheet.css?v=1797560408"></head><body>
+<div class="tools"><a href="worksheet.pdf" target="_blank">PDF</a><button onclick="print()">Print</button></div>
+<div class="page"><div class="eyebrow">ETL & Data Engineering | Worksheet</div><h1>Lecture 11: Delta Lake tables</h1><div class="wsub">Delta tables for the retail case</div>
+<div class="who"><b style="font-weight:400">Name</b><span></span><b style="font-weight:400">Roll no.</b><span></span><b style="font-weight:400">Date</b><span></span></div>
+<p>Starter: workspace notebooks <code>starter/etl-s11/delta_basics</code> and <code>02_medallion</code>, files <code>updates_0304.csv</code>, <code>orders_bad_type.csv</code>, <code>orders_with_coupon.csv</code>.</p><h2>Part 1. The log</h2>
+<div class="ex"><div class="h">EXERCISE 1</div><div class="q">1.1 (2 min) A write crashed after writing 3 Parquet files but before its commit. Can a reader see those files? Why?<div class="ln"></div><div class="ln"></div></div></div>
+<table><tr><th>Version</th><th>Operation (from DESCRIBE HISTORY)</th><th>Files added</th><th>Files removed</th></tr><tr><td>0</td><td></td><td></td><td></td></tr><tr><td>1</td><td></td><td></td><td></td></tr><tr><td>2</td><td></td><td></td><td></td></tr></table>
+<h2>Part 2. Enforcement and evolution</h2>
+<table><tr><th>Batch</th><th>Result of the append</th><th>Option you used</th></tr><tr><td><code>orders_bad_type.csv</code></td><td></td><td>none</td></tr><tr><td><code>orders_with_coupon.csv</code></td><td></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 2</div><div class="q">2.1 (2 min) Copy the first line of the enforcement error:<div class="ln"></div><div class="ln"></div></div></div>
+<div class="chk"><div class="h">CHECK</div><div class="q">Silver has a <code>coupon_code</code> column and still has <code>amount</code> as DOUBLE.<div class="init"><i></i> Instructor checked <u></u> initials</div></div></div>
+<h2>Part 3. MERGE</h2>
+<table><tr><th>Metric from DESCRIBE HISTORY</th><th>Value</th></tr><tr><td>numTargetRowsUpdated</td><td></td></tr><tr><td>numTargetRowsInserted</td><td></td></tr><tr><td>Silver rows after</td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 3</div><div class="q">3.1 (2 min) Run the MERGE a second time. What changed in the table, and why?<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 4. Time travel</h2>
+<table><tr><th>Query</th><th>Delivered count</th></tr><tr><td>Silver <code>VERSION AS OF</code> before the MERGE</td><td></td></tr><tr><td>Silver now</td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 4</div><div class="q">4.1 (2 min) After <code>VACUUM RETAIN 168 HOURS</code>, which of these queries could stop working, and when?<div class="ln"></div><div class="ln"></div></div></div>
+<h4>If you finish early</h4>
+<div class="ex"><div class="h">EXERCISE 5</div><div class="q">4.2 Run <code>OPTIMIZE</code> on Silver. How many files before and after (<code>DESCRIBE DETAIL</code>)?<div class="ln"></div><div class="ln"></div></div></div>
+<h4>Final check</h4>
+<div class="ex"><div class="h">EXERCISE 6</div><div class="q"><ol><li>How the transaction log gives atomic commits:</li><li>The difference between schema enforcement and schema evolution:</li><li>One use of time travel in a real pipeline:</li></ol><div class="bigbox"></div></div></div>
+<h2>Notes</h2>
+<ul class="notes"><li>Delta = Parquet files + <code>_delta_log</code>. Readers replay committed log entries.</li><li>Enforcement rejects mismatched columns and types; <code>mergeSchema</code> evolves on purpose.</li><li><code>MERGE INTO ... WHEN MATCHED UPDATE ... WHEN NOT MATCHED INSERT</code> upserts atomically.</li><li><code>VERSION AS OF</code>, <code>TIMESTAMP AS OF</code>, <code>RESTORE</code>. VACUUM limits how far back you can go.</li></ul><div class="foot">etl-s11 · ETL & Data Engineering · Lecture 11 worksheet</div></div></body></html>

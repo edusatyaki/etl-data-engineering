@@ -1,0 +1,556 @@
+#!/usr/bin/env python3
+"""Build the ETL & Data Engineering course site from sessions/*.txt into dist/.
+
+Usage:  python3 build.py            build decks, worksheets and hub
+        python3 build.py --pdf      also print every worksheet to worksheet.pdf (needs Google Chrome)
+"""
+import html, re, shutil, subprocess, sys, json, random, time
+VER = str(int(time.time()))
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+SRC, ENG, OUT = ROOT / "sessions", ROOT / "engine", ROOT / "dist"
+COURSE = "ETL & Data Engineering"
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+
+# ---------------------------------------------------------------- inline + code
+def inline(t):
+    parts = re.split(r"(`[^`]+`)", t)
+    out = []
+    for p in parts:
+        if p.startswith("`") and p.endswith("`") and len(p) > 1:
+            out.append("<code>" + html.escape(p[1:-1]) + "</code>")
+            continue
+        p = html.escape(p, quote=False)
+        p = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", p)
+        p = re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])", r'<em class="hl">\1</em>', p)
+        p = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r'<a href="\2" target="_blank" rel="noopener">\1</a>', p)
+        out.append(p)
+    return "".join(out)
+
+KW = {
+ "python": "def return import from as if elif else for in while with class lambda None True False and or not is try except finally raise yield pass break continue global async await",
+ "sql": "select from where group by order join left right inner outer full cross on as and or not in is null create table insert into values update set delete merge using when matched then having limit distinct over partition case end else with union all desc asc grant revoke to version of timestamp describe history optimize zorder alter add column use catalog schema replace view if exists drop show tables partitioned location format delta parquet csv between like cluster explain extended analyze compute statistics restore source target rows unbounded preceding following current row filter coalesce cast date interval true false primary key",
+ "bash": "export cd ls cat echo if then fi for do done aws airflow spark-submit pip python git kafka-topics kafka-console-producer kafka-console-consumer",
+ "yaml": "true false null",
+ "json": "true false null",
+}
+KW = {k: set(v.split()) for k, v in KW.items()}
+TOK = {
+ "python": r"(?P<c>#[^\n]*)|(?P<s>\"\"\"[\s\S]*?\"\"\"|'''[\s\S]*?'''|f?\"[^\"\n]*\"|f?'[^'\n]*')|(?P<d>@[\w.]+)|(?P<n>\b\d[\d_.]*\b)|(?P<w>[A-Za-z_]\w*)",
+ "sql": r"(?P<c>--[^\n]*)|(?P<s>'[^'\n]*')|(?P<n>\b\d[\d.]*\b)|(?P<w>[A-Za-z_]\w*)",
+ "bash": r"(?P<c>#[^\n]*)|(?P<s>\"[^\"\n]*\"|'[^'\n]*')|(?P<n>\b\d[\d.]*\b)|(?P<w>[A-Za-z_][\w-]*)",
+ "yaml": r"(?P<c>#[^\n]*)|(?P<s>\"[^\"\n]*\"|'[^'\n]*')|(?P<d>^\s*[\w.-]+(?=:))|(?P<n>\b\d[\d.]*\b)|(?P<w>[A-Za-z_]\w*)",
+ "json": r"(?P<d>\"[^\"\n]*\"(?=\s*:))|(?P<s>\"[^\"\n]*\")|(?P<n>-?\b\d[\d.]*\b)|(?P<w>[A-Za-z_]\w*)",
+}
+def highlight(code, lang):
+    if lang not in TOK:
+        return html.escape(code)
+    rx = re.compile(TOK[lang], re.M)
+    out, i = [], 0
+    for m in rx.finditer(code):
+        out.append(html.escape(code[i:m.start()]))
+        g, txt = m.lastgroup, m.group()
+        e = html.escape(txt)
+        if g == "w":
+            low = txt.lower() if lang == "sql" else txt
+            nxt = code[m.end():m.end() + 1]
+            if low in KW.get(lang, ()):
+                out.append(f'<span class="hk">{e}</span>')
+            elif nxt == "(":
+                out.append(f'<span class="hf">{e}</span>')
+            else:
+                out.append(e)
+        else:
+            out.append(f'<span class="h{g}">{e}</span>')
+        i = m.end()
+    out.append(html.escape(code[i:]))
+    return "".join(out)
+
+def codeblock(code, info):
+    bits = info.split()
+    lang = bits[0] if bits else ""
+    size = " ".join(b for b in bits[1:] if b in ("sm", "xs"))
+    label = f'<span class="lang">{html.escape(lang)}</span>' if lang else ""
+    return f'<pre class="code {size}">{label}{highlight(code, lang)}</pre>'
+
+# ---------------------------------------------------------------- diagrams (SVG)
+def tw(t, fs):  # rough text width
+    return len(t) * fs * 0.56
+
+PAL = [("#e8f0fb", "#2f6fb5"), ("#fdf0e6", "#c2652a"), ("#e7f6ee", "#1f8a5b"), ("#f3ecfb", "#7a4bc2"), ("#fdeced", "#c8383e"), ("#fff7df", "#a07c12")]
+
+def box(x, y, w, h, title, sub, pal, fs=17):
+    fill, stroke = pal
+    s = f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="10" fill="{fill}" stroke="{stroke}" stroke-width="2"/>'
+    if sub:
+        s += f'<text x="{x+w/2}" y="{y+h/2-4}" text-anchor="middle" font-family="Poppins" font-weight="600" font-size="{fs}" fill="#174374">{html.escape(title)}</text>'
+        s += f'<text x="{x+w/2}" y="{y+h/2+16}" text-anchor="middle" font-family="Open Sans" font-size="{fs-4}" fill="#5a7190">{html.escape(sub)}</text>'
+    else:
+        s += f'<text x="{x+w/2}" y="{y+h/2+6}" text-anchor="middle" font-family="Poppins" font-weight="600" font-size="{fs}" fill="#174374">{html.escape(title)}</text>'
+    return s
+
+ARROW = '<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#7e95b1"/></marker></defs>'
+
+def split_ts(item):
+    t, _, s = item.partition("::")
+    return t.strip(), s.strip()
+
+def flow_svg(spec):
+    cols = [[split_ts(i) for i in re.split(r",(?!\d)", c)] for c in spec.split(">")]
+    fs = 17
+    widths = [max(max(tw(t, fs), tw(s, fs - 4)) + 34 for t, s in c) for c in cols]
+    gap = 54
+    total = sum(widths) + gap * (len(cols) - 1)
+    scale = min(1.0, 1150 / total)
+    h = 70 if any(s for c in cols for _, s in c) else 54
+    vg = 18
+    maxn = max(len(c) for c in cols)
+    H = maxn * h + (maxn - 1) * vg + 20
+    x = 10
+    parts, centers = [], []
+    for ci, c in enumerate(cols):
+        w = widths[ci]
+        colh = len(c) * h + (len(c) - 1) * vg
+        y0 = (H - colh) / 2
+        cc = []
+        for bi, (t, s) in enumerate(c):
+            y = y0 + bi * (h + vg)
+            parts.append(box(x, y, w, h, t, s, PAL[ci % len(PAL)], fs))
+            cc.append((x, y + h / 2, x + w))
+        centers.append(cc)
+        x += w + gap
+    lines = []
+    for a, b in zip(centers, centers[1:]):
+        pairs = list(zip(a, b)) if len(a) == len(b) > 1 else [(p, q) for p in a for q in b]
+        for (_, ya, xa2), (xb, yb, _) in pairs:
+            if True:
+                lines.append(f'<path d="M{xa2+2} {ya} C{xa2+gap/2} {ya},{xb-gap/2} {yb},{xb-4} {yb}" fill="none" stroke="#7e95b1" stroke-width="2" marker-end="url(#ah)"/>')
+    W = x - gap + 10
+    return f'<svg viewBox="0 0 {W:.0f} {H:.0f}" width="{W*scale:.0f}" height="{H*scale:.0f}">{ARROW}{"".join(lines)}{"".join(parts)}</svg>'
+
+def stack_svg(spec):
+    items = [split_ts(i) for i in spec.split("|")]
+    W, h, g = 760, 62, 12
+    H = len(items) * (h + g)
+    p = []
+    for i, (t, s) in enumerate(items):
+        inset = i * 26
+        pal = PAL[(len(items) - 1 - i) % len(PAL)]
+        p.append(f'<rect x="{inset}" y="{i*(h+g)}" width="{W-2*inset}" height="{h}" rx="10" fill="{pal[0]}" stroke="{pal[1]}" stroke-width="2"/>')
+        p.append(f'<text x="{inset+20}" y="{i*(h+g)+h/2+6}" font-family="Poppins" font-weight="700" font-size="19" fill="#174374">{html.escape(t)}</text>')
+        p.append(f'<text x="{W-inset-20}" y="{i*(h+g)+h/2+6}" text-anchor="end" font-family="Open Sans" font-size="15" fill="#5a7190">{html.escape(s)}</text>')
+    return f'<svg viewBox="0 0 {W} {H}" width="{W}" height="{H}">{"".join(p)}</svg>'
+
+def tree_svg(spec):
+    parent, _, kids = spec.partition(">")
+    pt, ps = split_ts(parent)
+    ks = [split_ts(k) for k in re.split(r",(?!\d)", kids)]
+    fs = 17
+    kw = max(max(tw(t, fs), tw(s, fs - 4)) + 34 for t, s in ks)
+    g = 30
+    W = max(len(ks) * kw + (len(ks) - 1) * g, 300) + 20
+    h = 70
+    pw = max(tw(pt, fs), tw(ps, fs - 4)) + 50
+    p = [box(W / 2 - pw / 2, 10, pw, h, pt, ps, PAL[0], fs)]
+    x0 = (W - (len(ks) * kw + (len(ks) - 1) * g)) / 2
+    for i, (t, s) in enumerate(ks):
+        x = x0 + i * (kw + g)
+        p.insert(0, f'<path d="M{W/2} {10+h} C{W/2} {10+h+50},{x+kw/2} {150-50},{x+kw/2} {148}" fill="none" stroke="#7e95b1" stroke-width="2" marker-end="url(#ah)"/>')
+        p.append(box(x, 150, kw, h, t, s, PAL[2], fs))
+    H = 150 + h + 10
+    return f'<svg viewBox="0 0 {W:.0f} {H}" width="{W:.0f}" height="{H}">{ARROW}{"".join(p)}</svg>'
+
+def cover_art(seed):
+    r = random.Random(seed)
+    hues = [(206, 60), (218, 55), (195, 55), (226, 45)]
+    p = ['<svg viewBox="0 0 520 720" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="cg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#16345c"/><stop offset="1" stop-color="#2f6fb5"/></linearGradient></defs><rect width="520" height="720" fill="url(#cg)"/>']
+    for row in range(16):
+        for col in range(9):
+            if r.random() < 0.55:
+                hh, ss = r.choice(hues)
+                l = r.randint(38, 78)
+                op = r.uniform(.25, .9)
+                p.append(f'<rect x="{col*58+8}" y="{row*46+8}" width="{r.choice([42,42,100])}" height="30" rx="6" fill="hsl({hh},{ss}%,{l}%)" opacity="{op:.2f}"/>')
+    for k in range(5):
+        y = r.randint(60, 660)
+        p.append(f'<path d="M0 {y} C140 {y-r.randint(-120,120)},300 {y+r.randint(-120,120)},520 {y+r.randint(-80,80)}" stroke="#f6c177" stroke-width="{r.choice([2,3,4])}" fill="none" opacity=".75"/>')
+    for k in range(3):
+        cx, cy = r.randint(60, 300), r.randint(80, 640)
+        p.append(f'<g opacity=".9"><ellipse cx="{cx}" cy="{cy}" rx="34" ry="10" fill="#fff"/><rect x="{cx-34}" y="{cy}" width="68" height="44" fill="#e8f0fb"/><ellipse cx="{cx}" cy="{cy+44}" rx="34" ry="10" fill="#cfdcf0"/><ellipse cx="{cx}" cy="{cy}" rx="34" ry="10" fill="#fff" stroke="#9db6d8"/></g>')
+    p.append("</svg>")
+    return "".join(p)
+
+# ---------------------------------------------------------------- body parser
+def render_body(lines, ctx=None):
+    """Generic block renderer. Returns HTML string."""
+    out, i = [], 0
+    para = []
+    def flush():
+        if para:
+            out.append("<p>" + inline(" ".join(para)) + "</p>")
+            para.clear()
+    while i < len(lines):
+        ln = lines[i]
+        s = ln.strip()
+        if s.startswith("```"):
+            flush()
+            info = s[3:].strip()
+            buf = []
+            i += 1
+            while i < len(lines) and not lines[i].strip().startswith("```"):
+                buf.append(lines[i]); i += 1
+            out.append(codeblock("\n".join(buf), info)); i += 1; continue
+        if not s:
+            flush(); i += 1; continue
+        if s.startswith("### "):
+            flush(); out.append(f"<h3>{inline(s[4:])}</h3>"); i += 1; continue
+        if s == "<<":
+            flush(); cls = "two"
+            out.append('<div class="two"><div>'); i += 1; continue
+        if s == "<<<":
+            flush(); out.append('<div class="two wide-left"><div>'); i += 1; continue
+        if s == "||":
+            flush(); out.append('</div><div>'); i += 1; continue
+        if s == ">>":
+            flush(); out.append('</div></div>'); i += 1; continue
+        if s.startswith("|"):
+            flush(); rows = []
+            while i < len(lines) and lines[i].strip().startswith("|"):
+                rows.append([c.strip() for c in lines[i].strip().strip("|").split("|")]); i += 1
+            h = "".join(f"<th>{inline(c)}</th>" for c in rows[0])
+            b = "".join("<tr>" + "".join(f"<td>{inline(c)}</td>" for c in r) + "</tr>" for r in rows[1:])
+            out.append(f'<table class="t"><tr>{h}</tr>{b}</table>'); continue
+        m = re.match(r"^(\d+)\.\s+(.*)", s)
+        if s.startswith("- ") or m:
+            flush(); tag = "ol" if m else "ul"; items = []
+            while i < len(lines):
+                t = lines[i].strip()
+                mm = re.match(r"^(\d+)\.\s+(.*)", t)
+                if tag == "ul" and t.startswith("- "): items.append(t[2:])
+                elif tag == "ol" and mm: items.append(mm.group(2))
+                else: break
+                i += 1
+            out.append(f"<{tag}>" + "".join(f"<li>{inline(x)}</li>" for x in items) + f"</{tag}>"); continue
+        if s.startswith("[] "):
+            flush(); items = []
+            while i < len(lines) and lines[i].strip().startswith("[] "):
+                items.append(lines[i].strip()[3:]); i += 1
+            out.append('<ul class="chk">' + "".join(f"<li>{inline(x)}</li>" for x in items) + "</ul>"); continue
+        if s.startswith("+ "):
+            flush(); cards = []
+            while i < len(lines) and lines[i].strip().startswith("+ "):
+                bits = [b.strip() for b in lines[i].strip()[2:].split("|")]
+                cards.append(bits); i += 1
+            n = min(len(cards), 4) if len(cards) != 4 else 2
+            if len(cards) == 4: n = 4 if all(len(" ".join(c)) < 90 for c in cards) else 2
+            cs = []
+            for c in cards:
+                body = "".join(f"<p>{inline(x)}</p>" for x in c[1:2])
+                if len(c) > 2 and c[2].startswith("http"):
+                    body += f'<p class="cap"><a href="{html.escape(c[2])}" target="_blank" rel="noopener">{html.escape(c[2])}</a></p>'
+                cs.append(f'<div class="card"><h3>{inline(c[0])}</h3>{body}</div>')
+            out.append(f'<div class="cards" style="--n:{n}">' + "".join(cs) + "</div>"); continue
+        if s.startswith("? "):
+            flush(); cards = []
+            while i < len(lines) and lines[i].strip().startswith(("? ", "! ")):
+                t = lines[i].strip()
+                if t.startswith("? "):
+                    lbl, _, q = t[2:].partition("|"); cards.append([lbl.strip(), q.strip(), ""])
+                else:
+                    cards[-1][2] = t[2:]
+                i += 1
+            n = len(cards) if len(cards) <= 3 else 2
+            cs = "".join(f'<div class="rc"><div class="lbl">{inline(l)}</div><div class="q">{inline(q)}</div>' + (f'<div class="a step">{inline(a)}</div>' if a else "") + "</div>" for l, q, a in cards)
+            out.append(f'<div class="recap" style="--n:{n}">{cs}</div>'); continue
+        if s.startswith("opt:"):
+            flush(); opts = []
+            while i < len(lines) and lines[i].strip().startswith("opt:"):
+                opts.append(lines[i].strip()[4:].strip()); i += 1
+            ans = ctx.get("ans", "") if ctx is not None else ""
+            o = []
+            for k, x in enumerate(opts):
+                L = "ABCD"[k]
+                o.append(f'<div class="opt{" right-ans" if L == ans else ""}"><b>{L}</b><span>{inline(x)}</span></div>')
+            out.append('<div class="opts">' + "".join(o) + "</div>"); continue
+        if s.startswith("ans:"):
+            flush(); continue
+        for key, fn in (("flow:", flow_svg), ("stack:", stack_svg), ("tree:", tree_svg)):
+            if s.startswith(key):
+                flush(); out.append('<div class="dia">' + fn(s[len(key):].strip()) + "</div>"); break
+        else:
+            if s.startswith("> "):
+                flush(); out.append(f'<p class="take">{inline(s[2:])}</p>')
+            elif s.startswith("~ "):
+                flush(); out.append(f'<p class="cap">{inline(s[2:])}</p>')
+            elif s.startswith("@ "):
+                flush(); out.append(f'<p class="done">Done when: <b>{inline(s[2:])}</b></p>')
+            elif s.startswith("where:"):
+                flush(); out.append(f'<p class="where">{inline(s[6:].strip())}</p>')
+            elif s.startswith("= "):
+                flush(); buf = []
+                while i < len(lines) and lines[i].strip().startswith("= "):
+                    buf.append(lines[i].strip()[2:]); i += 1
+                out.append('<div class="out"><div class="lbl">Output</div>' + html.escape("\n".join(buf)) + "</div>"); continue
+            elif s.startswith("!! "):
+                flush(); out.append(f'<div class="step"><p class="take">{inline(s[3:])}</p></div>')
+            else:
+                para.append(s)
+            i += 1
+            continue
+        i += 1
+    flush()
+    return "\n".join(out)
+
+def pull(lines, key):
+    for k, ln in enumerate(lines):
+        if ln.strip().startswith(key):
+            v = ln.strip()[len(key):].strip()
+            return v, lines[:k] + lines[k + 1:]
+    return None, lines
+
+def timer(mins, label="Time for this task"):
+    sec = int(round(float(mins) * 60))
+    return f'<div class="timer" data-sec="{sec}"><div class="tl">{label}</div><div class="tv">00:00</div><div class="tb"><button class="go">Start</button><button class="rs">Reset</button></div></div>'
+
+def split_out(lines):
+    """separate '= ' output lines from the rest"""
+    o = [l.strip()[2:] for l in lines if l.strip().startswith("= ")]
+    rest = [l for l in lines if not l.strip().startswith("= ")]
+    return o, rest
+
+# ---------------------------------------------------------------- slide renderers
+def render_slide(kind, arg, lines, meta, num):
+    cls, inner, extra = "", "", ""
+    if kind == "cover":
+        cls = "cover"
+        inner = (f'<div class="art">{cover_art(meta["id"])}</div><div class="ct"><div class="num">{meta["lecture"]}</div>'
+                 f'<h1>{inline(meta["title"])}</h1><div class="course">{COURSE}</div>'
+                 f'<div class="meta">Lecture {meta["lecture"]} · Week {meta["week"]} · {meta.get("co","")}</div></div>')
+        return cls, inner
+    if kind == "section":
+        return "section", f'<div class="c"><h2>{inline(arg)}</h2></div>'
+    if kind == "statement":
+        return "statement", f'<div class="c"><h2>{inline(" ".join(l.strip() for l in lines if l.strip()))}</h2></div>'
+    if kind == "attendance":
+        b = render_body(lines)
+        return "has-timer", f'<div class="body"><h2>Attendance</h2>{b}</div>{timer(arg or 10, "Attendance closes in")}'
+    if kind == "homework":
+        sub, lines = pull(lines, "sub:")
+        return "", f'<div class="body"><h2>Homework check</h2>' + (f'<p class="sub">{inline(sub)}</p>' if sub else "") + render_body(lines) + "</div>"
+    if kind in ("key", "watch", "note"):
+        lbl = {"key": "Key idea", "watch": "Watch out", "note": "Note"}[kind]
+        title = f"<h2>{inline(arg)}</h2>" if arg else ""
+        return "", f'<div class="body">{title}<div class="box {kind}"><div class="lbl">{lbl}</div>{render_body(lines)}</div></div>'
+    if kind == "def":
+        outs, rest = split_out(lines)
+        code = []
+        txt = []
+        inside = False; info = ""
+        for l in rest:
+            if l.strip().startswith("```"):
+                if inside: inside = False
+                else: inside = True; info = l.strip()[3:].strip()
+                continue
+            (code if inside else txt).append(l)
+        ex = ""
+        if code:
+            o = ('<div class="out"><div class="lbl">Output</div>' + html.escape("\n".join(outs)) + "</div>") if outs else ""
+            ex = f'<div class="cap" style="color:#2f6fb5">Example</div><div class="ex">{codeblock(chr(10).join(code), info)}{o}</div>'
+        return "", f'<div class="body"><div class="box def"><div class="lbl">Definition</div><div class="term">{html.escape(arg)}</div>{render_body(txt)}</div>{ex}</div>'
+    if kind == "predict":
+        outs, rest = split_out(lines)
+        code, txt, inside, info = [], [], False, ""
+        for l in rest:
+            if l.strip().startswith("```"):
+                inside = not inside
+                if inside: info = l.strip()[3:].strip()
+                continue
+            (code if inside else txt).append(l)
+        o = '<div class="out step"><div class="lbl">Output</div>' + html.escape("\n".join(outs)) + "</div>"
+        expl = render_body(txt)
+        return "", f'<div class="body"><h3>{inline(arg or "What does this print?")}</h3>{codeblock(chr(10).join(code), info)}{o}<div class="step">{expl}</div></div>'
+    if kind == "handson":
+        mins, _, title = arg.partition(" ")
+        ans, lines = pull(lines, "answers:")
+        foot = f'<div class="ans-ref">Answers: {inline(ans)}</div>' if ans else ""
+        return "has-timer", f'<div class="body"><div class="kicker">Hands-on</div><h2>{inline(title)}</h2>{render_body(lines)}</div>{timer(mins)}{foot}'
+    if kind == "activity":
+        mins, _, rest = arg.partition(" ")
+        label, _, title = rest.partition("|")
+        return "has-timer", f'<div class="body"><div class="kicker">Activity · {inline(label.strip())}</div><h2>{inline(title.strip())}</h2>{render_body(lines)}</div>{timer(mins)}'
+    if kind in ("recap", "checkpoint"):
+        t = arg or ("Section recap" if kind == "recap" else "Checkpoint")
+        return "", f'<div class="body"><h2>{inline(t)}</h2>{render_body(lines)}</div>'
+    if kind == "quiz":
+        which, mins, nq = (arg.split() + ["mid", "5", "3"])[:3]
+        w = "Mid quiz" if which == "mid" else "End quiz"
+        where, lines = pull(lines, "where:")
+        where = where or f"ETL > Lecture {meta['lecture']} > In-class"
+        return "has-timer", (f'<div class="body"><div class="kicker">{w}</div><h2>Lecture {meta["lecture"]} {w.lower()}</h2>'
+                f'<div class="quizinfo"><div><small>Where</small><span>{inline(where)}</span></div><div><small>Time</small><span>{mins} minutes</span></div><div><small>Questions</small><span>{nq}, on your laptop</span></div></div>{render_body(lines)}</div>{timer(mins, "Time for the quiz")}')
+    if kind == "qa":
+        ansline = next((l.strip()[4:].strip() for l in lines if l.strip().startswith("ans:")), "")
+        L, _, why = ansline.partition("|")
+        ctx = {"ans": L.strip()}
+        q = [l for l in lines if not l.strip().startswith(("opt:", "ans:"))]
+        opts = [l for l in lines if l.strip().startswith("opt:")]
+        body = render_body(q) + render_body(opts, ctx)
+        reveal = f'<div class="step" data-right="1"><p class="take">Answer: {L.strip()}. {inline(why.strip())}</p></div>'
+        return "", f'<div class="body"><h2>Quiz answer</h2><div class="qid">{html.escape(arg)}</div>{body}<p class="take" style="font-weight:600">Hands up for each option. Why did you choose it?</p>{reveal}</div>'
+    if kind == "takeaways":
+        items = [re.sub(r"^\d+\.\s*", "", l.strip()) for l in lines if l.strip()]
+        tk = "".join(f"<b>{k+1}</b><p>{inline(x)}</p>" for k, x in enumerate(items))
+        return "", f'<div class="body"><h2>Takeaways</h2><div class="tk">{tk}</div></div>'
+    if kind == "explore":
+        return "", f'<div class="body"><div class="kicker">Explore</div><h2>Explore after class</h2>{render_body(lines)}</div>'
+    if kind == "thanks":
+        nxt, lines = pull(lines, "next:")
+        b = '<div class="cap" style="color:#2f6fb5">Homework</div>' + render_body(lines)
+        if nxt: b += f'<p class="take">{inline(nxt)}</p>'
+        return "thanks", f'<div class="body"><h2>Thank you</h2>{b}</div>'
+    if kind == "appendix":
+        return "section", '<div class="c"><h2>Appendix</h2></div>'
+    # generic
+    kick, lines = pull(lines, "kicker:")
+    sub, lines = pull(lines, "sub:")
+    head = (f'<div class="kicker">{inline(kick)}</div>' if kick else "") + (f"<h2>{inline(arg)}</h2>" if arg else "") + (f'<p class="sub">{inline(sub)}</p>' if sub else "")
+    return "", f'<div class="body">{head}{render_body(lines)}</div>'
+
+def parse_session(path):
+    text = path.read_text()
+    deck_txt, _, ws_txt = text.partition("\n=== worksheet")
+    meta, slides = {}, []
+    cur = None
+    for ln in deck_txt.split("\n"):
+        if ln.startswith("== "):
+            head = ln[3:].strip()
+            kind, _, arg = head.partition(" ")
+            cur = [kind, arg.strip(), []]
+            slides.append(cur)
+        elif cur is None:
+            if ":" in ln:
+                k, _, v = ln.partition(":"); meta[k.strip()] = v.strip()
+        else:
+            cur[2].append(ln)
+    meta["id"] = path.stem
+    if not slides or slides[0][0] != "cover":
+        slides.insert(0, ["cover", "", []])
+    return meta, slides, ws_txt
+
+MARK = f'<div class="mark"><span>ETL &amp; Data<br>Engineering</span><i></i></div>'
+
+def build_deck(meta, slides):
+    out = []
+    for n, (kind, arg, lines) in enumerate(slides, 1):
+        cls, inner = render_slide(kind, arg, lines, meta, n)
+        pg = "" if kind == "cover" else f'<div class="pg">{n:02d}</div>'
+        out.append(f'<section class="slide {cls}">{MARK}{inner}{pg}</section>')
+    title = f'L{meta["lecture"]} · {meta["title"]}'
+    return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{html.escape(re.sub(r"[*`]", "", title))} · {COURSE}</title><link rel="stylesheet" href="../assets/deck.css?v={VER}"></head><body>
+<div id="stage"><div id="deck">
+{chr(10).join(out)}
+</div></div><div id="prog"></div><div id="ov"></div>
+<div id="bar"><button id="bf" title="Full screen (F)">⤢</button><button id="bp" title="Previous">←</button><button id="bn" title="Next">→</button><button id="bo" title="Overview (O)">▦</button><span class="cnt"><b id="n">1</b> / <span id="tot"></span></span><span class="ttl">{html.escape(COURSE)} · Lecture {meta["lecture"]}</span></div>
+<script src="../assets/deck.js?v={VER}"></script></body></html>'''
+
+# ---------------------------------------------------------------- worksheet
+def build_ws(meta, ws_txt):
+    lines = ws_txt.split("\n")[1:]
+    wmeta = {}
+    body = []
+    exn = 0
+    i = 0
+    while i < len(lines) and re.match(r"^(sub|starter):", lines[i].strip()):
+        k, _, v = lines[i].strip().partition(":"); wmeta[k] = v.strip(); i += 1
+    para = []
+    def flush():
+        if para: body.append("<p>" + inline(" ".join(para)) + "</p>"); para.clear()
+    while i < len(lines):
+        s = lines[i].strip()
+        if not s: flush(); i += 1; continue
+        if s.startswith("```"):
+            flush(); buf = []; i += 1
+            while i < len(lines) and not lines[i].strip().startswith("```"):
+                buf.append(lines[i]); i += 1
+            body.append("<pre>" + html.escape("\n".join(buf)) + "</pre>"); i += 1; continue
+        if s.startswith("## "): flush(); body.append(f"<h2>{inline(s[3:])}</h2>")
+        elif s.startswith("#### "): flush(); body.append(f"<h4>{inline(s[5:])}</h4>")
+        elif s.startswith("ex "):
+            flush(); exn += 1
+            n, _, q = s[3:].partition("|")
+            body.append(f'<div class="ex"><div class="h">EXERCISE {exn}</div><div class="q">{inline(q.strip())}' + '<div class="ln"></div>' * int(n.strip() or 1) + "</div></div>")
+        elif s.startswith("exlist"):
+            flush(); exn += 1; items = []; i += 1
+            while i < len(lines) and re.match(r"^\d+\.", lines[i].strip()):
+                items.append(re.sub(r"^\d+\.\s*", "", lines[i].strip())); i += 1
+            body.append(f'<div class="ex"><div class="h">EXERCISE {exn}</div><div class="q"><ol>' + "".join(f"<li>{inline(x)}</li>" for x in items) + '</ol><div class="bigbox"></div></div></div>'); continue
+        elif s.startswith("check |"):
+            flush(); body.append(f'<div class="chk"><div class="h">CHECK</div><div class="q">{inline(s[7:].strip())}<div class="init"><i></i> Instructor checked <u></u> initials</div></div></div>')
+        elif s.startswith("|"):
+            flush(); rows = []
+            while i < len(lines) and lines[i].strip().startswith("|"):
+                rows.append([c.strip() for c in lines[i].strip().strip("|").split("|")]); i += 1
+            h = "".join(f"<th>{inline(c)}</th>" for c in rows[0])
+            b = "".join("<tr>" + "".join(f"<td>{inline(c)}</td>" for c in r) + "</tr>" for r in rows[1:])
+            body.append(f"<table><tr>{h}</tr>{b}</table>"); continue
+        elif s.startswith("- "):
+            flush(); items = []
+            while i < len(lines) and lines[i].strip().startswith("- "):
+                items.append(lines[i].strip()[2:]); i += 1
+            body.append('<ul class="notes">' + "".join(f"<li>{inline(x)}</li>" for x in items) + "</ul>"); continue
+        else:
+            para.append(s)
+        i += 1
+    flush()
+    starter = f'<p>{inline(wmeta["starter"])}</p>' if wmeta.get("starter") else ""
+    t = f'Lecture {meta["lecture"]}: {meta["title"]}'
+    return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worksheet · {html.escape(re.sub(r"[*`]", "", t))}</title><link rel="stylesheet" href="../assets/worksheet.css?v={VER}"></head><body>
+<div class="tools"><a href="worksheet.pdf" target="_blank">PDF</a><button onclick="print()">Print</button></div>
+<div class="page"><div class="eyebrow">{COURSE} | Worksheet</div><h1>{inline(t)}</h1><div class="wsub">{inline(wmeta.get("sub",""))}</div>
+<div class="who"><b style="font-weight:400">Name</b><span></span><b style="font-weight:400">Roll no.</b><span></span><b style="font-weight:400">Date</b><span></span></div>
+{starter}{chr(10).join(body)}<div class="foot">etl-{meta["id"]} · {COURSE} · Lecture {meta["lecture"]} worksheet</div></div></body></html>'''
+
+# ---------------------------------------------------------------- hub
+def build_hub(entries):
+    rows = []
+    for e in entries:
+        q = html.escape(f'{e["id"]} l{e["lecture"]} {re.sub(r"[*`]", "", e["title"]).lower()} {e["co"].lower()}')
+        rows.append(f'<a class="s" href="{e["id"]}/index.html#/1" data-id="{e["id"]}" data-deck="{e["id"]}/index.html#/1" data-sheet="{e["id"]}/worksheet.html" data-q="{q}"><b>L{e["lecture"]}</b><span>{inline(e["title"])}</span><small>Week {e["week"]} · {e["co"]} · {e["n"]} slides · worksheet</small></a>')
+        if e["lecture"] == "12":
+            rows.append('<div class="sep">Mid-semester examination · Lectures 1 to 12</div>')
+    tpl = (ENG / "hub.html").read_text()
+    return tpl.replace("{{ROWS}}", "\n".join(rows)).replace("{{N}}", str(len(entries))).replace("{{COURSE}}", COURSE)
+
+def main():
+    if OUT.exists():
+        for p in OUT.iterdir():
+            shutil.rmtree(p) if p.is_dir() else p.unlink()
+    OUT.mkdir(exist_ok=True)
+    (OUT / "assets").mkdir()
+    for f in ("deck.css", "deck.js", "worksheet.css"):
+        shutil.copy(ENG / f, OUT / "assets" / f)
+    shutil.copytree(ENG / "fonts", OUT / "assets" / "fonts")
+    entries = []
+    for path in sorted(SRC.glob("s*.txt")):
+        meta, slides, ws = parse_session(path)
+        d = OUT / path.stem
+        d.mkdir()
+        (d / "index.html").write_text(build_deck(meta, slides))
+        (d / "worksheet.html").write_text(build_ws(meta, ws))
+        entries.append({"id": path.stem, "lecture": meta["lecture"], "week": meta["week"], "co": meta.get("co", ""), "title": meta["title"], "n": len(slides)})
+        print(f"{path.stem}: {len(slides)} slides")
+    (OUT / "index.html").write_text(build_hub(entries))
+    (OUT / ".nojekyll").write_text("")
+    shutil.copy(ROOT / "README.md", OUT / "README.md") if (ROOT / "README.md").exists() else None
+    if "--pdf" in sys.argv and Path(CHROME).exists():
+        for e in entries:
+            d = OUT / e["id"]
+            subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-pdf-header-footer", "--run-all-compositor-stages-before-draw",
+                            f"--print-to-pdf={d/'worksheet.pdf'}", (d / "worksheet.html").as_uri()], capture_output=True, timeout=120)
+            print("pdf", e["id"], (d / "worksheet.pdf").exists())
+
+if __name__ == "__main__":
+    main()

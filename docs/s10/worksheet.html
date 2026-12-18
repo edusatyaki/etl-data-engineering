@@ -1,0 +1,22 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worksheet · Lecture 10: Lakehouse storage design</title><link rel="stylesheet" href="../assets/worksheet.css?v=1797560408"></head><body>
+<div class="tools"><a href="worksheet.pdf" target="_blank">PDF</a><button onclick="print()">Print</button></div>
+<div class="page"><div class="eyebrow">ETL & Data Engineering | Worksheet</div><h1>Lecture 10: Lakehouse storage design</h1><div class="wsub">The storage-layout decision</div>
+<div class="who"><b style="font-weight:400">Name</b><span></span><b style="font-weight:400">Roll no.</b><span></span><b style="font-weight:400">Date</b><span></span></div>
+<p>Starter: workspace notebook <code>starter/etl-s10/storage_layout</code> and the helper <code>folder_stats</code>.</p><h2>Part 1. Lake, warehouse or lakehouse</h2>
+<table><tr><th>Need</th><th>Best fit</th><th>Why</th></tr><tr><td>Finance reports in SQL, strict schema, small data</td><td>warehouse</td><td>structured, BI-first</td></tr><tr><td>Keep raw clickstream JSON for 5 years cheaply</td><td></td><td></td></tr><tr><td>One copy of orders for BI dashboards and an ML model</td><td></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 1</div><div class="q">1.1 (2 min) Two things that went wrong in plain data lakes and that a table format fixes:<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 2. Columnar storage</h2>
+<div class="ex"><div class="h">EXERCISE 2</div><div class="q">2.1 (2 min) A query sums <code>amount</code> for one day over a 22-column table. Which parts of a Parquet file does it read, and which does it skip?<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 3. Measure the layouts</h2>
+<table><tr><th>Layout</th><th>Size</th><th>Files</th><th>Query A time</th><th>Query A files read</th><th>Query B time</th><th>Query B files read</th></tr><tr><td>CSV</td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td>Parquet</td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td>Partitioned Parquet</td><td></td><td></td><td></td><td></td><td></td><td></td></tr></table>
+<div class="chk"><div class="h">CHECK</div><div class="q">Your table has all 15 numbers, and you can show the PartitionFilters line for Query A.<div class="init"><i></i> Instructor checked <u></u> initials</div></div></div>
+<h2>Part 4. Decide</h2>
+<div class="ex"><div class="h">EXERCISE 3</div><div class="q">4.1 (5 min) Storage-layout decision note: which layout for BazaarKart orders, which partition column, and why. Cite at least two of your measurements and one trade-off.<div class="ln"></div><div class="ln"></div><div class="ln"></div><div class="ln"></div></div></div>
+<div class="ex"><div class="h">EXERCISE 4</div><div class="q">4.2 (2 min) Why not partition by <code>customer_id</code> as well?<div class="ln"></div><div class="ln"></div></div></div>
+<h4>If you finish early</h4>
+<div class="ex"><div class="h">EXERCISE 5</div><div class="q">4.3 Write the partitioned copy with <code>.repartition(&quot;order_date&quot;)</code> before <code>partitionBy</code>. How did the number of files change, and why?<div class="ln"></div><div class="ln"></div></div></div>
+<h4>Final check</h4>
+<div class="ex"><div class="h">EXERCISE 6</div><div class="q"><ol><li>One difference each between a warehouse, a lake and a lakehouse:</li><li>Three features of Parquet that make analytical scans fast:</li><li>Two rules for choosing a partition column:</li></ol><div class="bigbox"></div></div></div>
+<h2>Notes</h2>
+<ul class="notes"><li>Lakehouse = open files in object storage + a table format with transactions and schema.</li><li>Parquet: columnar, compressed, with min/max statistics per row group.</li><li>Partition pruning skips folders: <code>PartitionFilters</code> in the plan.</li><li>Aim for files of 128 MB to 1 GB; avoid thousands of tiny partitions.</li></ul><div class="foot">etl-s10 · ETL & Data Engineering · Lecture 10 worksheet</div></div></body></html>

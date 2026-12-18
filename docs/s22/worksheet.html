@@ -1,0 +1,23 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worksheet · Lecture 22: Streaming concepts with Kafka</title><link rel="stylesheet" href="../assets/worksheet.css?v=1797560408"></head><body>
+<div class="tools"><a href="worksheet.pdf" target="_blank">PDF</a><button onclick="print()">Print</button></div>
+<div class="page"><div class="eyebrow">ETL & Data Engineering | Worksheet</div><h1>Lecture 22: Streaming concepts with Kafka</h1><div class="wsub">Partitions, groups and offsets</div>
+<div class="who"><b style="font-weight:400">Name</b><span></span><b style="font-weight:400">Roll no.</b><span></span><b style="font-weight:400">Date</b><span></span></div>
+<p>Starter files: <code>starter/etl-s22/</code>: <code>docker-compose.yaml</code>, <code>producer.py</code>, <code>consumer.py</code>.</p><h2>Part 1. Batch or streaming</h2>
+<table><tr><th>Workload</th><th>How long can it wait</th><th>Batch, micro-batch or streaming</th></tr><tr><td>Diwali live counter</td><td>under a minute</td><td>streaming</td></tr><tr><td>Fraud check</td><td></td><td></td></tr><tr><td>Low-stock alert</td><td></td><td></td></tr><tr><td>Weekly category report</td><td></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 1</div><div class="q">1.1 (2 min) Two costs of streaming that batch does not have:<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 2. Keys and partitions</h2>
+<div class="ex"><div class="h">EXERCISE 2</div><div class="q">2.1 (2 min) Why are order events keyed by <code>order_id</code>, and what would go wrong with a random key?<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 3. The demonstration</h2>
+<table><tr><th>Step</th><th>Partition</th><th>Consumer</th><th>Committed offset</th><th>Lag</th></tr><tr><td>One consumer</td><td>0</td><td></td><td></td><td></td></tr><tr><td></td><td>1</td><td></td><td></td><td></td></tr><tr><td></td><td>2</td><td></td><td></td><td></td></tr><tr><td>Two consumers</td><td>0</td><td></td><td></td><td></td></tr><tr><td></td><td>1</td><td></td><td></td><td></td></tr><tr><td></td><td>2</td><td></td><td></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 3</div><div class="q">3.1 (2 min) After the restart, where did the consumer resume, and how many events did it read?<div class="ln"></div><div class="ln"></div></div></div>
+<div class="ex"><div class="h">EXERCISE 4</div><div class="q">3.2 (1 min) How many events did the new group <code>audit</code> read, and why?<div class="ln"></div></div></div>
+<div class="chk"><div class="h">CHECK</div><div class="q">Your table shows the rebalance when the second consumer joined.<div class="init"><i></i> Instructor checked <u></u> initials</div></div></div>
+<h2>Part 4. Delivery</h2>
+<div class="ex"><div class="h">EXERCISE 5</div><div class="q">4.1 (3 min) The consumer crashed after updating the count but before committing. What happens on restart, and how do you make it harmless?<div class="ln"></div><div class="ln"></div><div class="ln"></div></div></div>
+<h4>If you finish early</h4>
+<div class="ex"><div class="h">EXERCISE 6</div><div class="q">4.2 Start four consumers in one group on the 3-partition topic. What does <code>--describe</code> show for the fourth?<div class="ln"></div><div class="ln"></div></div></div>
+<h4>Final check</h4>
+<div class="ex"><div class="h">EXERCISE 7</div><div class="q"><ol><li>When streaming is worth its cost:</li><li>Topic, partition, offset and consumer group, in one line each:</li><li>How at-least-once delivery plus idempotent processing gives correct results:</li></ol><div class="bigbox"></div></div></div>
+<h2>Notes</h2>
+<ul class="notes"><li>Kafka is a durable, partitioned log. Reading does not delete events.</li><li>Same key, same partition, ordered. No order across partitions.</li><li>One partition per consumer within a group; partitions cap parallelism.</li><li>Process then commit for at least once; make processing idempotent.</li></ul><div class="foot">etl-s22 · ETL & Data Engineering · Lecture 22 worksheet</div></div></body></html>

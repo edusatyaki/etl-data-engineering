@@ -1,0 +1,26 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worksheet · Lecture 4: Spark application execution</title><link rel="stylesheet" href="../assets/worksheet.css?v=1797560408"></head><body>
+<div class="tools"><a href="worksheet.pdf" target="_blank">PDF</a><button onclick="print()">Print</button></div>
+<div class="page"><div class="eyebrow">ETL & Data Engineering | Worksheet</div><h1>Lecture 4: Spark application execution</h1><div class="wsub">The annotated execution trace</div>
+<div class="who"><b style="font-weight:400">Name</b><span></span><b style="font-weight:400">Roll no.</b><span></span><b style="font-weight:400">Date</b><span></span></div>
+<p>Starter files: <code>starter/etl-s04/</code>: <code>execution_trace.ipynb</code> and <code>data/</code> (orders, order_items, products).</p><h2>Part 1. Lazy or not</h2>
+<p>Write transformation or action. The first row is an example.</p>
+<table><tr><th>Line</th><th>Transformation or action</th></tr><tr><td><code>o.filter(o.amount &gt; 500)</code></td><td>transformation</td></tr><tr><td><code>o.count()</code></td><td></td></tr><tr><td><code>o.groupBy(&quot;city&quot;).sum(&quot;amount&quot;)</code></td><td></td></tr><tr><td><code>o.write.parquet(&quot;out/&quot;)</code></td><td></td></tr><tr><td><code>o.select(&quot;order_id&quot;, &quot;city&quot;)</code></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 1</div><div class="q">1.1 (2 min) A notebook calls <code>count()</code> five times on the same DataFrame. What does Spark do each time?<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 2. Query A</h2>
+<p>Run Query A and fill the table from the Spark UI.</p>
+<table><tr><th>Stage</th><th>Tasks</th><th>Input or shuffle read</th><th>Shuffle write</th></tr><tr><td></td><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 2</div><div class="q">2.1 (3 min) Draw the job as boxes: stages, the shuffle between them, and the operations inside each stage.<div class="ln"></div><div class="ln"></div></div></div>
+<div class="chk"><div class="h">CHECK</div><div class="q">Your diagram shows exactly one shuffle for Query A.<div class="init"><i></i> Instructor checked <u></u> initials</div></div></div>
+<h2>Part 3. Query B</h2>
+<table><tr><th>Stage</th><th>Tasks</th><th>What it does</th></tr><tr><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 3</div><div class="q">3.1 (2 min) Which operation caused each stage boundary?<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 4. Shuffle partitions</h2>
+<table><tr><th>Setting</th><th>Final stage tasks</th><th>Final stage duration</th></tr><tr><td>default</td><td></td><td></td></tr><tr><td>8</td><td></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 4</div><div class="q">4.1 (2 min) Why is 200 a poor value for revenue per city on this data?<div class="ln"></div><div class="ln"></div></div></div>
+<h4>If you finish early</h4>
+<div class="ex"><div class="h">EXERCISE 5</div><div class="q">4.2 Cache the delivered orders with <code>d.cache()</code>, run two actions, and compare the second job's input with the first.<div class="ln"></div><div class="ln"></div></div></div>
+<h4>Final check</h4>
+<div class="ex"><div class="h">EXERCISE 6</div><div class="q"><ol><li>The difference between a transformation and an action, with one example each:</li><li>What creates a job, a stage and a task:</li><li>Why a single slow task makes the whole stage slow:</li></ol><div class="bigbox"></div></div></div>
+<h2>Notes</h2>
+<ul class="notes"><li>Transformations are lazy; actions run the plan.</li><li>One job per action; one new stage per shuffle; one task per partition.</li><li>Narrow: filter, select, withColumn, union. Wide: groupBy, join, orderBy, distinct, repartition.</li><li><code>spark.sql.shuffle.partitions</code> (default 200) sets the tasks after a shuffle.</li></ul><div class="foot">etl-s04 · ETL & Data Engineering · Lecture 4 worksheet</div></div></body></html>

@@ -1,0 +1,25 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worksheet · Lecture 5: DataFrames, Spark SQL and query plans</title><link rel="stylesheet" href="../assets/worksheet.css?v=1797560408"></head><body>
+<div class="tools"><a href="worksheet.pdf" target="_blank">PDF</a><button onclick="print()">Print</button></div>
+<div class="page"><div class="eyebrow">ETL & Data Engineering | Worksheet</div><h1>Lecture 5: DataFrames, Spark SQL and query plans</h1><div class="wsub">Reading the plan</div>
+<div class="who"><b style="font-weight:400">Name</b><span></span><b style="font-weight:400">Roll no.</b><span></span><b style="font-weight:400">Date</b><span></span></div>
+<p>Starter files: <code>starter/etl-s05/</code>: <code>dataframes_plans.ipynb</code>, <code>data/orders/</code> (Parquet) and <code>data/orders_csv/</code>.</p><h2>Part 1. SQL to DataFrame</h2>
+<p>Write the DataFrame version. The first row is an example.</p>
+<table><tr><th>SQL</th><th>DataFrame</th></tr><tr><td><code>SELECT city FROM orders</code></td><td><code>orders.select(&quot;city&quot;)</code></td></tr><tr><td><code>WHERE amount &gt; 500</code></td><td></td></tr><tr><td><code>GROUP BY city</code> with <code>COUNT(*)</code></td><td></td></tr><tr><td><code>ORDER BY amount DESC LIMIT 10</code></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 1</div><div class="q">1.1 (2 min) Why is <code>from pyspark.sql.functions import *</code> risky in a notebook that also uses Python's <code>sum</code>?<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 2. Read a plan</h2>
+<p>Run <code>explain(mode=&quot;formatted&quot;)</code> on delivered revenue per city, sorted.</p>
+<table><tr><th>Operator in the plan</th><th>What it does</th></tr><tr><td></td><td></td></tr><tr><td></td><td></td></tr><tr><td></td><td></td></tr><tr><td></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 2</div><div class="q">2.1 (2 min) How many Exchange operators are there, and what caused each?<div class="ln"></div><div class="ln"></div></div></div>
+<div class="chk"><div class="h">CHECK</div><div class="q">You can point to the partial and the final HashAggregate.<div class="init"><i></i> Instructor checked <u></u> initials</div></div></div>
+<h2>Part 3. Pushdown and pruning</h2>
+<table><tr><th>Query</th><th>Format</th><th>ReadSchema</th><th>PushedFilters</th><th>Size of files read</th></tr><tr><td>Query 1</td><td>Parquet</td><td></td><td></td><td></td></tr><tr><td>Query 2</td><td>Parquet</td><td></td><td></td><td></td></tr><tr><td>Query 2</td><td>CSV</td><td></td><td></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 3</div><div class="q">3.1 (4 min) Write the transformation note: what pushdown and pruning did for Query 2 on Parquet, and why CSV did not benefit.<div class="ln"></div><div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 4. Unblock a filter</h2>
+<div class="ex"><div class="h">EXERCISE 4</div><div class="q">4.1 (3 min) Rewrite <code>year(col(&quot;order_ts&quot;)) == 2025</code> so it can be pushed down. Paste the PushedFilters line you got.<div class="ln"></div><div class="ln"></div></div></div>
+<h4>If you finish early</h4>
+<div class="ex"><div class="h">EXERCISE 5</div><div class="q">4.2 Run <code>explain(True)</code> and find one change Catalyst made between the analysed and the optimised plan.<div class="ln"></div><div class="ln"></div></div></div>
+<h4>Final check</h4>
+<div class="ex"><div class="h">EXERCISE 6</div><div class="q"><ol><li>The four plans Catalyst produces, in order:</li><li>What <code>Exchange</code>, <code>FileScan</code> and <code>PushedFilters</code> tell you:</li><li>One filter that blocks pushdown and its rewrite:</li></ol><div class="bigbox"></div></div></div>
+<h2>Notes</h2>
+<ul class="notes"><li>DataFrame code and SQL compile to the same plan through Catalyst.</li><li>Read physical plans bottom up. <code>Exchange</code> is a shuffle.</li><li>Pushdown moves filters into the scan; pruning reads only needed columns. Both work best on Parquet.</li><li>Functions on a column and Python UDFs often block pushdown.</li></ul><div class="foot">etl-s05 · ETL & Data Engineering · Lecture 5 worksheet</div></div></body></html>

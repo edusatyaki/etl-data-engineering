@@ -1,0 +1,26 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worksheet · Lecture 2: Distributed processing fundamentals</title><link rel="stylesheet" href="../assets/worksheet.css?v=1797560408"></head><body>
+<div class="tools"><a href="worksheet.pdf" target="_blank">PDF</a><button onclick="print()">Print</button></div>
+<div class="page"><div class="eyebrow">ETL & Data Engineering | Worksheet</div><h1>Lecture 2: Distributed processing fundamentals</h1><div class="wsub">Splitting the orders</div>
+<div class="who"><b style="font-weight:400">Name</b><span></span><b style="font-weight:400">Roll no.</b><span></span><b style="font-weight:400">Date</b><span></span></div>
+<p>Starter files: <code>starter/etl-s02/</code>: <code>partitions.ipynb</code> and <code>data/orders.csv</code>.</p><h2>Part 1. Parallel or not</h2>
+<p>Mark each step. The first row is an example.</p>
+<table><tr><th>Step</th><th>Needs other rows?</th><th>Shuffle needed?</th></tr><tr><td>Filter cancelled orders</td><td>no</td><td>no</td></tr><tr><td>Parse <code>order_ts</code> into a date</td><td></td><td></td></tr><tr><td>Total revenue per customer</td><td></td><td></td></tr><tr><td>Join orders with customers</td><td></td><td></td></tr><tr><td>Sort all orders by amount</td><td></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 1</div><div class="q">1.1 (2 min) Write the rule you used to decide in one sentence.<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 2. Partition by hand</h2>
+<p>Run the notebook cells for Part 2. Fill in the table.</p>
+<table><tr><th>Partition</th><th>Rows</th><th>Time for revenue per city (ms)</th><th>Rows in partial result</th></tr><tr><td>1</td><td></td><td></td><td></td></tr><tr><td>2</td><td></td><td></td><td></td></tr><tr><td>3</td><td></td><td></td><td></td></tr><tr><td>4</td><td></td><td></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 2</div><div class="q">2.1 (2 min) Your combined total for Mumbai, and the value from a single <code>groupby</code>:<div class="ln"></div></div></div>
+<div class="chk"><div class="h">CHECK</div><div class="q">The combined result matches the single-machine result for all 40 cities.<div class="init"><i></i> Instructor checked <u></u> initials</div></div></div>
+<h2>Part 3. Count what moves</h2>
+<table><tr><th>Approach</th><th>Rows sent across the network</th></tr><tr><td>Send every order to the city's worker</td><td></td></tr><tr><td>Sum per city on each partition first</td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 3</div><div class="q">3.1 (3 min) Repeat with revenue per <code>order_id</code>. How many rows move with the partial sum, and why did it not help?<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 4. Recovery</h2>
+<div class="ex"><div class="h">EXERCISE 4</div><div class="q">4.1 (2 min) Partition 3 is lost after the map step. List exactly what must be recomputed.<div class="ln"></div><div class="ln"></div></div></div>
+<div class="ex"><div class="h">EXERCISE 5</div><div class="q">4.2 (2 min) A step adds <code>loaded_at = now()</code>. What goes wrong when partition 3 is recomputed?<div class="ln"></div><div class="ln"></div></div></div>
+<h4>If you finish early</h4>
+<div class="ex"><div class="h">EXERCISE 6</div><div class="q">4.3 With p = 0.02 failure per machine per hour, how many machines give a 50 percent chance that at least one fails in an hour?<div class="ln"></div><div class="ln"></div></div></div>
+<h4>Final check</h4>
+<div class="ex"><div class="h">EXERCISE 7</div><div class="q"><ol><li>One step that scales without coordination and one that needs a shuffle, with the reason:</li><li>Two ways to reduce the data that crosses the network:</li><li>Why lineage-based recovery needs deterministic steps:</li></ol><div class="bigbox"></div></div></div>
+<h2>Notes</h2>
+<ul class="notes"><li>A partition is a slice of data that one task processes alone.</li><li>A shuffle moves rows between workers by key: disk write, network, disk read.</li><li>Filter early, select only needed columns and aggregate partially to shrink a shuffle.</li><li>Lineage is the recipe for a dataset; Spark replays it for lost partitions.</li></ul><div class="foot">etl-s02 · ETL & Data Engineering · Lecture 2 worksheet</div></div></body></html>

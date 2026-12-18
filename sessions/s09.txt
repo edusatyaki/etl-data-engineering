@@ -1,0 +1,315 @@
+title: Working in Databricks
+lecture: 9
+week: 5
+co: CO3
+reading: R3 Ch. 1
+
+== attendance 10
+Sign in to the course Databricks workspace (Free Edition is fine). Import the starter folder:
+```text
+Workspace > Import > URL: <course-repo-url>/starter/etl-s09
+```
+Your instructor shares the workspace link on the LMS.
+
+== homework
+sub: Post-class items from Lecture 8
+[] Graded assignment 1 submitted
+[] R2 Ch. 19
+> One change in your report that did not help: what did the metrics say?
+
+== statement
+Same Spark. Someone else *runs the cluster* for you.
+
+== slide What Databricks adds to Spark
+| You had to do it yourself | Databricks gives you |
+| Install Spark, Java and Python on machines | managed compute, started with a click or an API call |
+| Jupyter notebooks on a laptop | shared notebooks with comments and revision history |
+| Files on local disk | managed tables and volumes on cloud storage |
+| cron or Airflow for schedules | Workflows (Jobs), Lecture 14 |
+| Ad hoc permissions | Unity Catalog, Lecture 14 |
+| Plain Parquet | Delta Lake by default, Lecture 11 |
+~ R3 Ch. 1. Databricks was founded by the people who created Spark.
+
+== section Workspace, notebooks, data objects
+
+== slide The workspace
+- **Workspace browser**: folders of notebooks, files and Git folders
+- **Catalog Explorer**: catalogs, schemas, tables, volumes
+- **Compute**: clusters and SQL warehouses
+- **Workflows**: scheduled jobs
+- **SQL editor**: queries and dashboards
+> One workspace per team or environment. Our course workspace has a folder per student.
+
+== slide Notebooks in Databricks
+```python
+# cell 1: Python is the default language of this notebook
+orders = spark.read.table("bazaarkart.bronze.orders")
+display(orders.limit(10))
+```
+```sql
+%sql
+SELECT city, COUNT(*) AS orders
+FROM bazaarkart.bronze.orders
+GROUP BY city ORDER BY orders DESC
+```
+- `%sql`, `%python`, `%md`, `%sh` switch the language of one cell
+- `display()` shows a sortable table with a built-in chart
+- `spark` and `dbutils` already exist
+
+== def Three-level namespace
+In Unity Catalog every table is addressed as catalog.schema.table. A catalog groups schemas; a schema (also called a database) groups tables, views and volumes.
+```sql
+SELECT * FROM bazaarkart.silver.orders_clean;
+USE CATALOG bazaarkart;
+USE SCHEMA silver;
+SELECT * FROM orders_clean;
+```
+= Same table both ways.
+
+== slide Data objects
+| Object | What it is | BazaarKart example |
+| Catalog | top level, often one per environment or domain | `bazaarkart` |
+| Schema | a group of related objects | `bronze`, `silver`, `gold` |
+| Managed table | Databricks manages data and metadata | `silver.orders_clean` |
+| External table | data at a path you manage | `bronze.clicks` on S3 |
+| View | a saved query | `gold.v_daily_revenue` |
+| Volume | governed files, any format | `/Volumes/bazaarkart/raw/landing/` |
+
+== watch
+Dropping a **managed** table deletes its data. Dropping an **external** table deletes only the metadata; the files stay at their path. Know which one you are dropping.
+
+== recap
+? Explain | Why does Databricks use catalog.schema.table instead of just a table name?
+! Many teams share one workspace. The catalog and schema give each table a unique, governed address and let permissions be set at each level.
+? Apply | Write the full name of the clean orders table in the silver schema of the bazaarkart catalog.
+! `bazaarkart.silver.orders_clean`
+
+== section Compute
+
+== slide All-purpose compute against job compute
+<<
+### All-purpose cluster
+- Started by you for interactive work in notebooks
+- Shared by several users and notebooks
+- Stays up until it auto-terminates after idle minutes
+- Costs more per hour
+||
+### Job cluster
+- Created when a scheduled job starts, deleted when it ends
+- Runs one workload, isolated
+- Cheaper per hour
+- What production pipelines use
+>>
+~ There are also serverless compute and SQL warehouses for SQL and BI work.
+
+== slide Choosing a cluster
+| Setting | Meaning | For our labs |
+| Runtime version | Spark, Scala, Python and library versions | latest LTS |
+| Worker type | memory and cores per machine | smallest general purpose |
+| Workers / autoscaling | fixed count or a min to max range | 1 to 2, autoscale |
+| Auto-termination | stop after idle minutes | 20 minutes |
+| Access mode | who can attach and how they are isolated | standard (shared) or dedicated |
+
+== key
+Develop on all-purpose compute; run production on job compute. Auto-termination is not optional on a student budget: an idle 4-node cluster left on over a weekend costs more than the whole lab.
+
+== predict Where does the cost go?
+```text
+All-purpose cluster, 4 workers, started 10 AM Friday
+Notebook work finished 11 AM
+Auto-termination: disabled
+```
+= 59 idle hours until Monday 9 AM
+A 20-minute auto-termination would have cost 20 minutes of idle time instead.
+
+== quiz mid 5 2
+
+== qa q1
+A nightly pipeline should run on which compute?
+opt: An all-purpose cluster left running
+opt: A job cluster created for each run
+opt: A laptop
+opt: The SQL editor
+ans: B | Job compute is isolated, cheaper and exists only while the job runs.
+
+== qa q2
+You `DROP TABLE bronze.clicks`, an external table. What happens to the files on S3?
+opt: They are deleted
+opt: They stay; only the table definition is removed
+opt: They move to a trash folder in Databricks
+opt: They are converted to Delta
+ans: B | External tables leave the data where it is.
+
+== section Running a Spark workload in Databricks
+
+== slide Porting the Lecture 6 notebook
+| On your laptop | In Databricks |
+| `SparkSession.builder...getOrCreate()` | delete it: `spark` exists |
+| `spark.read.csv("data/orders.csv")` | `spark.read.table("bazaarkart.bronze.orders")` or a volume path |
+| `df.write.parquet("out/x/")` | `df.write.saveAsTable("bazaarkart.silver.x")` |
+| `df.show()` | `display(df)` |
+| `pip install` in a terminal | `%pip install` in a cell, or cluster libraries |
+
+== slide Files in volumes
+```python
+dbutils.fs.ls("/Volumes/bazaarkart/raw/landing/orders/")
+raw = (spark.read
+       .option("header", True)
+       .schema(order_schema)
+       .csv("/Volumes/bazaarkart/raw/landing/orders/2026-03-03/"))
+raw.write.mode("append").saveAsTable("bazaarkart.bronze.orders")
+```
+~ Volumes give files the same catalog permissions as tables. Older workspaces use `dbfs:/` paths, which are being phased out.
+
+== slide Organising the work
+- One Git folder per project, linked to GitHub: commit from the workspace
+- Notebooks for exploration; Python files and small notebooks for pipeline steps
+- Parameters with widgets, so one notebook runs for any date
+```python
+dbutils.widgets.text("run_date", "2026-03-03")
+run_date = dbutils.widgets.get("run_date")
+```
+> A notebook that only works with the dates typed into its cells cannot be scheduled. Lecture 14 schedules ours.
+
+== watch
+Notebooks make it easy to run cells out of order. A notebook that works only because cell 7 ran before cell 3 will fail as a job. Before you commit, use **Run all** on a fresh cluster.
+
+== handson 20 Port the pipeline to Databricks
+where: course workspace, your folder, notebook `01_port_pipeline`
+1. Start (or attach to) the lab cluster. Check the runtime version and number of workers.
+2. Upload the five BazaarKart files into your volume: `/Volumes/bazaarkart/raw/<your_id>/`.
+3. Read `orders` and `order_items` from the volume with explicit schemas.
+4. Run your Lecture 6 cleaning and `order_lines` code. Save both as tables in your schema.
+5. Open the Spark UI from the cluster page and find the job that wrote `order_lines`.
+```python
+lines.write.mode("overwrite").saveAsTable(f"bazaarkart.{user}.order_lines")
+```
+@ Two tables visible in Catalog Explorer with the same row counts as your laptop run.
+answers: Appendix A2
+
+== checkpoint Checkpoint 1
+? Think | Your notebook works when you run it, but fails for a classmate with "table not found". Name two likely reasons.
+! The code uses your schema name or a path typed into a cell, or the classmate lacks permission on your schema. Use parameters for names and grant access (Lecture 14).
+
+== takeaways
+Databricks runs managed Spark with notebooks, catalogs, compute and schedules in one workspace.
+Tables are addressed as catalog.schema.table; managed tables own their data, external tables do not.
+Use all-purpose compute for development and job compute for production; always set auto-termination.
+Port code by removing session setup, reading tables or volumes, and writing with saveAsTable.
+
+== statement
+Next lecture: how the data should be *laid out on storage* for fast queries.
+
+== quiz end 8 3
+
+== qa q3
+What does `display(df)` do that `df.show()` does not?
+opt: Writes the DataFrame to a table
+opt: Shows a sortable table with built-in charts in the notebook
+opt: Caches the DataFrame
+opt: Runs on the driver only
+ans: B | display is the Databricks notebook renderer.
+
+== qa q4
+Which object governs non-tabular files with catalog permissions?
+opt: A view
+opt: A volume
+opt: A managed table
+opt: A widget
+ans: B | Volumes hold files under Unity Catalog governance.
+
+== qa q5
+Why parameterise the run date with a widget?
+opt: So the notebook runs faster
+opt: So the same notebook can be scheduled for any date without editing code
+opt: Because Databricks forbids hard-coded dates
+opt: To hide the date from users
+ans: B | Parameters make the notebook a reusable, schedulable step.
+
+== explore
++ Databricks Certified DE Associate Study Guide Ch. 1 | Workspace, clusters, notebooks and Git folders, with exam-style questions.
++ Databricks Academy: Get Started with Data Engineering | Free self-paced course on the same workspace. | https://www.databricks.com/learn/training
++ Databricks Free Edition | Sign up to practise outside the course workspace. | https://www.databricks.com/learn/free-edition
+
+== thanks
+- Finish the port: two tables in your schema, row counts checked (20 min)
+- Link your workspace folder to your GitHub repo and push (10 min)
+- Read R3 Ch. 1 (25 min)
+next: Lecture 10: lakehouse storage design. We measure CSV against Parquet.
+
+== appendix
+
+== slide A1. dbutils you will use
+```python
+dbutils.fs.ls(path)                 # list files
+dbutils.fs.cp(src, dst, recurse=True)
+dbutils.fs.rm(path, recurse=True)   # careful
+dbutils.widgets.text("name", "default")
+dbutils.widgets.get("name")
+dbutils.notebook.run("child_nb", 600, {"run_date": "2026-03-03"})
+```
+
+== slide A2. Check values for the hands-on
+| Item | Value |
+| `bronze` orders rows | 50,000 |
+| `orders_clean` rows | 49,631 |
+| `order_lines` rows | 1,37,380 |
+| Jobs for the `order_lines` write | 1 to 3 depending on AQE |
+
+== slide A3. Laptop to Databricks cheat sheet
+| Laptop | Databricks |
+| `pyspark` shell | notebook attached to a cluster |
+| `localhost:4040` | Spark UI link on the cluster page |
+| `spark-submit job.py` | a job task of type Python script |
+| local folder | volume or table |
+| `git commit` in a terminal | Git folder, Commit and push |
+
+=== worksheet
+sub: The pipeline on Databricks
+starter: Starter: course workspace, folder `starter/etl-s09/`, and your volume `/Volumes/bazaarkart/raw/<your_id>/`.
+
+## Part 1. Find your way around
+Fill the table from the workspace.
+| Item | Where you found it | Value |
+| Runtime version of the lab cluster | Compute | |
+| Auto-termination minutes | | |
+| Number of workers or the autoscale range | | |
+| Schemas in the `bazaarkart` catalog | Catalog Explorer | |
+ex 2 | 1.1 (2 min) One difference between all-purpose and job compute that matters for cost:
+
+## Part 2. Data objects
+| Object | Managed or external, table or view or volume |
+| `bazaarkart.bronze.orders` | |
+| `bazaarkart.bronze.clicks` | |
+| `/Volumes/bazaarkart/raw/landing` | |
+| `bazaarkart.gold.v_daily_revenue` | |
+ex 2 | 2.1 (2 min) What happens to the data when each of the first two is dropped?
+
+## Part 3. Port the pipeline
+| Laptop line | Databricks line you wrote |
+| `SparkSession.builder.getOrCreate()` | |
+| `spark.read.csv("data/orders.csv", ...)` | |
+| `lines.write.parquet("out/order_lines/")` | |
+| Table | Rows on laptop | Rows in Databricks |
+| `orders_clean` | | |
+| `order_lines` | | |
+check | Both tables are visible in Catalog Explorer under your schema.
+
+## Part 4. Make it schedulable
+ex 2 | 4.1 (3 min) Add a `run_date` widget and use it to read one day's folder. Paste the two lines.
+ex 2 | 4.2 (2 min) Run all on a fresh cluster. Did it work first time? If not, what was out of order?
+
+#### If you finish early
+ex 2 | 4.3 Open the Spark UI for the `order_lines` write. Compare the stage count with your laptop trace from Lecture 4.
+
+#### Final check
+exlist
+1. The three levels of a table name and what each groups:
+2. Managed against external table, in one sentence each:
+3. Two changes you made to port the notebook from a laptop:
+
+## Notes
+- Tables: `catalog.schema.table`. Volumes: `/Volumes/catalog/schema/volume/path`.
+- Managed tables own their data; external tables point at a path you own.
+- All-purpose compute for development; job compute for production; always set auto-termination.
+- In notebooks: `spark`, `dbutils` and `display` already exist.

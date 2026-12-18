@@ -1,0 +1,26 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worksheet · Lecture 3: Apache Spark architecture</title><link rel="stylesheet" href="../assets/worksheet.css?v=1797560408"></head><body>
+<div class="tools"><a href="worksheet.pdf" target="_blank">PDF</a><button onclick="print()">Print</button></div>
+<div class="page"><div class="eyebrow">ETL & Data Engineering | Worksheet</div><h1>Lecture 3: Apache Spark architecture</h1><div class="wsub">Inside your first Spark application</div>
+<div class="who"><b style="font-weight:400">Name</b><span></span><b style="font-weight:400">Roll no.</b><span></span><b style="font-weight:400">Date</b><span></span></div>
+<p>Starter files: <code>starter/etl-s03/</code>: <code>first_app.py</code> and <code>data/orders.csv</code>.</p><h2>Part 1. Components</h2>
+<p>Write driver, executor or cluster manager.</p>
+<table><tr><th>Responsibility</th><th>Who</th></tr><tr><td>Gives the application its machines</td><td>cluster manager</td></tr><tr><td>Builds the plan from your code</td><td></td></tr><tr><td>Reads a partition of <code>orders.csv</code></td><td></td></tr><tr><td>Holds cached data</td><td></td></tr><tr><td>Adds up the counts from every task</td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 1</div><div class="q">1.1 (2 min) Why does <code>orders.toPandas()</code> on 60 million rows crash the application, and which process dies?<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 2. Run the application</h2>
+<p>Run <code>spark-submit --master &quot;local[4]&quot; first_app.py</code> and use the Spark UI at http://localhost:4040.</p>
+<table><tr><th>Item from the UI</th><th>Value</th></tr><tr><td>Number of jobs</td><td></td></tr><tr><td>Cores on the driver</td><td></td></tr><tr><td>Storage memory on the driver</td><td></td></tr><tr><td>Duration of the longest stage</td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 2</div><div class="q">2.1 (3 min) For each job, the line of code that started it:<div class="ln"></div><div class="ln"></div></div></div>
+<div class="chk"><div class="h">CHECK</div><div class="q">You can show the Jobs tab and point to the job created by <code>inferSchema</code>.<div class="init"><i></i> Instructor checked <u></u> initials</div></div></div>
+<h2>Part 3. Fewer cores</h2>
+<table><tr><th>Run</th><th>Longest stage duration</th><th>Number of tasks in it</th></tr><tr><td><code>local[4]</code></td><td></td><td></td></tr><tr><td><code>local[2]</code></td><td></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 3</div><div class="q">3.1 (2 min) Why did the duration change, and why did the number of tasks not change?<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 4. Size a cluster</h2>
+<div class="ex"><div class="h">EXERCISE 4</div><div class="q">4.1 (3 min) A stage has 240 partitions. You have 6 executors with 3 cores each. How many waves of tasks run? Show the arithmetic.<div class="ln"></div><div class="ln"></div></div></div>
+<div class="ex"><div class="h">EXERCISE 5</div><div class="q">4.2 (2 min) Write the <code>spark-submit</code> line for 10 executors, 4 cores and 8 GB each, driver on the cluster.<div class="ln"></div><div class="ln"></div></div></div>
+<h4>If you finish early</h4>
+<div class="ex"><div class="h">EXERCISE 6</div><div class="q">4.3 Replace <code>inferSchema=True</code> with the explicit schema from Appendix A3. How many jobs run now?<div class="ln"></div><div class="ln"></div></div></div>
+<h4>Final check</h4>
+<div class="ex"><div class="h">EXERCISE 7</div><div class="q"><ol><li>The job of the driver, the executors and the cluster manager, one line each:</li><li>How to compute the number of tasks that run at the same time:</li><li>One operation that is safe on large data and one that is not, with the reason:</li></ol><div class="bigbox"></div></div></div>
+<h2>Notes</h2>
+<ul class="notes"><li>Driver: runs your program, plans, schedules. Executors: run tasks, hold data. Cluster manager: provides resources.</li><li>Parallel task slots = number of executors x cores per executor.</li><li><code>collect()</code> and <code>toPandas()</code> move every row to the driver.</li><li>The Spark UI is at port 4040 while the application runs.</li></ul><div class="foot">etl-s03 · ETL & Data Engineering · Lecture 3 worksheet</div></div></body></html>

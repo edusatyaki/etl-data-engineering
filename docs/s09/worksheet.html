@@ -1,0 +1,24 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worksheet · Lecture 9: Working in Databricks</title><link rel="stylesheet" href="../assets/worksheet.css?v=1797560408"></head><body>
+<div class="tools"><a href="worksheet.pdf" target="_blank">PDF</a><button onclick="print()">Print</button></div>
+<div class="page"><div class="eyebrow">ETL & Data Engineering | Worksheet</div><h1>Lecture 9: Working in Databricks</h1><div class="wsub">The pipeline on Databricks</div>
+<div class="who"><b style="font-weight:400">Name</b><span></span><b style="font-weight:400">Roll no.</b><span></span><b style="font-weight:400">Date</b><span></span></div>
+<p>Starter: course workspace, folder <code>starter/etl-s09/</code>, and your volume <code>/Volumes/bazaarkart/raw/&lt;your_id&gt;/</code>.</p><h2>Part 1. Find your way around</h2>
+<p>Fill the table from the workspace.</p>
+<table><tr><th>Item</th><th>Where you found it</th><th>Value</th></tr><tr><td>Runtime version of the lab cluster</td><td>Compute</td><td></td></tr><tr><td>Auto-termination minutes</td><td></td><td></td></tr><tr><td>Number of workers or the autoscale range</td><td></td><td></td></tr><tr><td>Schemas in the <code>bazaarkart</code> catalog</td><td>Catalog Explorer</td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 1</div><div class="q">1.1 (2 min) One difference between all-purpose and job compute that matters for cost:<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 2. Data objects</h2>
+<table><tr><th>Object</th><th>Managed or external, table or view or volume</th></tr><tr><td><code>bazaarkart.bronze.orders</code></td><td></td></tr><tr><td><code>bazaarkart.bronze.clicks</code></td><td></td></tr><tr><td><code>/Volumes/bazaarkart/raw/landing</code></td><td></td></tr><tr><td><code>bazaarkart.gold.v_daily_revenue</code></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 2</div><div class="q">2.1 (2 min) What happens to the data when each of the first two is dropped?<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 3. Port the pipeline</h2>
+<table><tr><th>Laptop line</th><th>Databricks line you wrote</th></tr><tr><td><code>SparkSession.builder.getOrCreate()</code></td><td></td></tr><tr><td><code>spark.read.csv(&quot;data/orders.csv&quot;, ...)</code></td><td></td></tr><tr><td><code>lines.write.parquet(&quot;out/order_lines/&quot;)</code></td><td></td></tr><tr><td>Table</td><td>Rows on laptop</td><td>Rows in Databricks</td></tr><tr><td><code>orders_clean</code></td><td></td><td></td></tr><tr><td><code>order_lines</code></td><td></td><td></td></tr></table>
+<div class="chk"><div class="h">CHECK</div><div class="q">Both tables are visible in Catalog Explorer under your schema.<div class="init"><i></i> Instructor checked <u></u> initials</div></div></div>
+<h2>Part 4. Make it schedulable</h2>
+<div class="ex"><div class="h">EXERCISE 3</div><div class="q">4.1 (3 min) Add a <code>run_date</code> widget and use it to read one day's folder. Paste the two lines.<div class="ln"></div><div class="ln"></div></div></div>
+<div class="ex"><div class="h">EXERCISE 4</div><div class="q">4.2 (2 min) Run all on a fresh cluster. Did it work first time? If not, what was out of order?<div class="ln"></div><div class="ln"></div></div></div>
+<h4>If you finish early</h4>
+<div class="ex"><div class="h">EXERCISE 5</div><div class="q">4.3 Open the Spark UI for the <code>order_lines</code> write. Compare the stage count with your laptop trace from Lecture 4.<div class="ln"></div><div class="ln"></div></div></div>
+<h4>Final check</h4>
+<div class="ex"><div class="h">EXERCISE 6</div><div class="q"><ol><li>The three levels of a table name and what each groups:</li><li>Managed against external table, in one sentence each:</li><li>Two changes you made to port the notebook from a laptop:</li></ol><div class="bigbox"></div></div></div>
+<h2>Notes</h2>
+<ul class="notes"><li>Tables: <code>catalog.schema.table</code>. Volumes: <code>/Volumes/catalog/schema/volume/path</code>.</li><li>Managed tables own their data; external tables point at a path you own.</li><li>All-purpose compute for development; job compute for production; always set auto-termination.</li><li>In notebooks: <code>spark</code>, <code>dbutils</code> and <code>display</code> already exist.</li></ul><div class="foot">etl-s09 · ETL & Data Engineering · Lecture 9 worksheet</div></div></body></html>

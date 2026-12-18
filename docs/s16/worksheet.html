@@ -1,0 +1,24 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worksheet · Lecture 16: AWS S3, data layout and access</title><link rel="stylesheet" href="../assets/worksheet.css?v=1797560408"></head><body>
+<div class="tools"><a href="worksheet.pdf" target="_blank">PDF</a><button onclick="print()">Print</button></div>
+<div class="page"><div class="eyebrow">ETL & Data Engineering | Worksheet</div><h1>Lecture 16: AWS S3, data layout and access</h1><div class="wsub">S3 zones and the least-privilege role</div>
+<div class="who"><b style="font-weight:400">Name</b><span></span><b style="font-weight:400">Roll no.</b><span></span><b style="font-weight:400">Date</b><span></span></div>
+<p>Starter files: <code>starter/etl-s16/</code>: <code>pipeline_policy.json</code> (template), <code>orders_json/</code> (three days) and notebook <code>04_s3_zones</code>.</p><h2>Part 1. S3 vocabulary</h2>
+<p>For the key <code>s3://bazaarkart-lake-team07/silver/orders_clean/order_date=2026-03-03/part-0.parquet</code> write:</p>
+<table><tr><th>Part</th><th>Value</th></tr><tr><td>Bucket</td><td></td></tr><tr><td>Key</td><td></td></tr><tr><td>Prefix of the dataset</td><td></td></tr><tr><td>Partition column and value</td><td></td></tr></table>
+<h2>Part 2. Build the buckets</h2>
+<table><tr><th>Bucket</th><th>Region</th><th>Public access blocked</th><th>Versioning</th></tr><tr><td>landing</td><td></td><td></td><td></td></tr><tr><td>lake</td><td></td><td></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 1</div><div class="q">2.1 (1 min) The command that listed your three uploaded files:<div class="ln"></div></div></div>
+<div class="chk"><div class="h">CHECK</div><div class="q">Both buckets exist with public access blocked.<div class="init"><i></i> Instructor checked <u></u> initials</div></div></div>
+<h2>Part 3. The policy</h2>
+<div class="ex"><div class="h">EXERCISE 2</div><div class="q">3.1 (5 min) Write the pipeline role policy with your bucket names. Mark which statement applies to the bucket ARN and which to objects.<div class="ln"></div><div class="ln"></div><div class="ln"></div><div class="ln"></div></div></div>
+<table><tr><th>Principal</th><th>landing</th><th>raw</th><th>silver</th><th>gold</th></tr><tr><td>Source uploader</td><td></td><td></td><td></td><td></td></tr><tr><td>Pipeline</td><td></td><td></td><td></td><td></td></tr><tr><td>Analysts</td><td></td><td></td><td></td><td></td></tr></table>
+<h2>Part 4. Test it</h2>
+<table><tr><th>Action from Databricks</th><th>Result</th></tr><tr><td>Read landing</td><td></td></tr><tr><td>Write raw/orders as Delta</td><td></td></tr><tr><td>Write to landing</td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 3</div><div class="q">4.1 (2 min) Copy the access-denied message and explain why it is the right outcome.<div class="ln"></div><div class="ln"></div></div></div>
+<h4>If you finish early</h4>
+<div class="ex"><div class="h">EXERCISE 4</div><div class="q">4.2 Paste your policy into the IAM policy simulator and test <code>s3:PutObject</code> on <code>gold/x.parquet</code> for the analyst role.<div class="ln"></div><div class="ln"></div></div></div>
+<h4>Final check</h4>
+<div class="ex"><div class="h">EXERCISE 5</div><div class="q"><ol><li>Bucket, key and prefix, in one line each:</li><li>Why landing and Silver are partitioned by different dates:</li><li>The difference between a bucket-level and an object-level S3 action, with an example:</li></ol><div class="bigbox"></div></div></div>
+<h2>Notes</h2>
+<ul class="notes"><li>Block Public Access always on; versioning on the lake; lifecycle on landing.</li><li><code>s3:ListBucket</code> on <code>arn:aws:s3:::bucket</code>; object actions on <code>arn:aws:s3:::bucket/*</code>.</li><li>Default deny; explicit deny wins over allow.</li><li>Sources write landing only; the pipeline writes the lake; people read.</li></ul><div class="foot">etl-s16 · ETL & Data Engineering · Lecture 16 worksheet</div></div></body></html>

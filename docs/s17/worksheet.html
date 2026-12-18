@@ -1,0 +1,22 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worksheet · Lecture 17: Airflow fundamentals and DAG design</title><link rel="stylesheet" href="../assets/worksheet.css?v=1797560408"></head><body>
+<div class="tools"><a href="worksheet.pdf" target="_blank">PDF</a><button onclick="print()">Print</button></div>
+<div class="page"><div class="eyebrow">ETL & Data Engineering | Worksheet</div><h1>Lecture 17: Airflow fundamentals and DAG design</h1><div class="wsub">The daily ingestion DAG</div>
+<div class="who"><b style="font-weight:400">Name</b><span></span><b style="font-weight:400">Roll no.</b><span></span><b style="font-weight:400">Date</b><span></span></div>
+<p>Starter files: <code>starter/etl-s17/</code>: <code>docker-compose.yaml</code>, <code>dags/bazaarkart_ingest.py</code> (to complete).</p><h2>Part 1. Vocabulary</h2>
+<table><tr><th>Term</th><th>Meaning in one line</th><th>BazaarKart example</th></tr><tr><td>DAG</td><td></td><td></td></tr><tr><td>Operator</td><td></td><td></td></tr><tr><td>Task instance</td><td></td><td></td></tr><tr><td>Logical date</td><td></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 1</div><div class="q">1.1 (2 min) Two problems the cron version had that Airflow solves:<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 2. Components</h2>
+<p>Match each to its job: DAG processor, scheduler, worker, metadata database, UI.</p>
+<table><tr><th>Job</th><th>Component</th></tr><tr><td>Stores the state of every task instance</td><td></td></tr><tr><td>Parses DAG files</td><td></td></tr><tr><td>Queues tasks whose dependencies succeeded</td><td></td></tr><tr><td>Executes the bash command</td><td></td></tr></table>
+<h2>Part 3. Build and run</h2>
+<table><tr><th>Task</th><th>Operator</th><th>State after the run</th><th>Log line you checked</th></tr><tr><td>download_orders</td><td></td><td></td><td></td></tr><tr><td>download_items</td><td></td><td></td><td></td></tr><tr><td>count_rows</td><td></td><td></td><td></td></tr><tr><td>report</td><td></td><td></td><td></td></tr></table>
+<div class="chk"><div class="h">CHECK</div><div class="q">The graph view shows the two downloads in parallel and all four tasks green.<div class="init"><i></i> Instructor checked <u></u> initials</div></div></div>
+<h2>Part 4. Dates</h2>
+<div class="ex"><div class="h">EXERCISE 2</div><div class="q">4.1 (2 min) Replace <code>--date {{ ds }}</code> with <code>--date $(date +%F)</code> and clear the 3 March run. What date does it process, and why is that a bug?<div class="ln"></div><div class="ln"></div></div></div>
+<h4>If you finish early</h4>
+<div class="ex"><div class="h">EXERCISE 3</div><div class="q">4.2 Run <code>airflow dags test bazaarkart_ingest 2026-03-02</code>. What is different from triggering it in the UI?<div class="ln"></div><div class="ln"></div></div></div>
+<h4>Final check</h4>
+<div class="ex"><div class="h">EXERCISE 4</div><div class="q"><ol><li>What Airflow does and what it does not do in this pipeline:</li><li>Why every task uses the logical date:</li><li>What may and may not be passed through XCom:</li></ol><div class="bigbox"></div></div></div>
+<h2>Notes</h2>
+<ul class="notes"><li>A DAG is tasks plus dependencies plus a schedule. <code>a &gt;&gt; b</code> means b after a.</li><li>A daily run for date D starts when the interval ends, at the start of D+1.</li><li><code>{{ ds }}</code> is the logical date. Never use the wall clock in a task.</li><li>Airflow triggers and watches heavy work; workers are not for big data.</li></ul><div class="foot">etl-s17 · ETL & Data Engineering · Lecture 17 worksheet</div></div></body></html>

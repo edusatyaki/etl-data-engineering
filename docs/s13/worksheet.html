@@ -1,0 +1,23 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worksheet · Lecture 13: Incremental data processing</title><link rel="stylesheet" href="../assets/worksheet.css?v=1797560408"></head><body>
+<div class="tools"><a href="worksheet.pdf" target="_blank">PDF</a><button onclick="print()">Print</button></div>
+<div class="page"><div class="eyebrow">ETL & Data Engineering | Worksheet</div><h1>Lecture 13: Incremental data processing</h1><div class="wsub">The rerun-safe incremental load</div>
+<div class="who"><b style="font-weight:400">Name</b><span></span><b style="font-weight:400">Roll no.</b><span></span><b style="font-weight:400">Date</b><span></span></div>
+<p>Starter: Lab 6 notebook <code>starter/etl-s13/03_incremental</code>, your landing volume and <code>ops.load_state</code>.</p><h2>Part 1. Full or incremental</h2>
+<table><tr><th>Table</th><th>Rows</th><th>Change per day</th><th>Full or incremental</th><th>Why</th></tr><tr><td>products</td><td>2,400</td><td>a few</td><td>full</td><td>small, cheap to replace</td></tr><tr><td>orders</td><td>13 crore after 3 years</td><td>1.2 lakh</td><td></td><td></td></tr><tr><td>customers</td><td>21 lakh</td><td>3,000</td><td></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 1</div><div class="q">1.1 (2 min) Why can a timestamp watermark not detect a deleted order?<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 2. Build the load</h2>
+<table><tr><th>Step</th><th>Rows</th></tr><tr><td>New batch rows in Bronze</td><td></td></tr><tr><td>Changes since watermark</td><td></td></tr><tr><td>After dedup to latest per key</td><td></td></tr><tr><td>MERGE inserted</td><td></td></tr><tr><td>MERGE updated</td><td></td></tr><tr><td>MERGE deleted</td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 2</div><div class="q">2.1 (2 min) Why must the dedup happen before the MERGE? Quote the error you get without it.<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 3. Rerun-safety test</h2>
+<table><tr><th></th><th>Row count</th><th>Checksum</th></tr><tr><td>Silver after run 1</td><td></td><td></td></tr><tr><td>Silver after run 2 (same batch)</td><td></td><td></td></tr></table>
+<div class="chk"><div class="h">CHECK</div><div class="q">Both rows are identical.<div class="init"><i></i> Instructor checked <u></u> initials</div></div></div>
+<div class="ex"><div class="h">EXERCISE 3</div><div class="q">3.1 (2 min) Replace the MERGE with an append and repeat the test. What changes?<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 4. Late data</h2>
+<div class="ex"><div class="h">EXERCISE 4</div><div class="q">4.1 (4 min) Batch 3 contains updates for orders dated 3 March. Write the code that finds the affected dates and rebuilds Gold only for them.<div class="ln"></div><div class="ln"></div><div class="ln"></div></div></div>
+<h4>If you finish early</h4>
+<div class="ex"><div class="h">EXERCISE 5</div><div class="q">4.2 Rewrite Bronze ingestion with Auto Loader (<code>availableNow</code>). Drop the same file twice. How many times is it loaded?<div class="ln"></div><div class="ln"></div></div></div>
+<h4>Final check</h4>
+<div class="ex"><div class="h">EXERCISE 6</div><div class="q"><ol><li>The three parts of the incremental pattern and what each protects against:</li><li>What makes a step idempotent, with one example that is and one that is not:</li><li>How your pipeline handles a late update for an earlier date:</li></ol><div class="bigbox"></div></div></div>
+<h2>Notes</h2>
+<ul class="notes"><li>Detect change: watermark, new files, incrementing id, CDC (only CDC sees deletes).</li><li>Deduplicate each batch to one row per key before MERGE.</li><li>Advance the watermark only after the target write commits.</li><li>Append is not idempotent; MERGE on a key and <code>replaceWhere</code> overwrites are.</li></ul><div class="foot">etl-s13 · ETL & Data Engineering · Lecture 13 worksheet</div></div></body></html>

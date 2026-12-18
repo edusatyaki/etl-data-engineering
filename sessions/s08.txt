@@ -1,0 +1,316 @@
+title: Spark performance tuning
+lecture: 8
+week: 4
+co: CO2
+reading: T2 Ch. 7; R2 Ch. 18 and 19
+
+== attendance 10
+Open the notebook and the assignment brief side by side:
+```bash
+cd etl-course/starter/etl-s08
+jupyter lab tuning.ipynb
+open assignment1_brief.md
+```
+
+== homework
+sub: Post-class items from Lecture 7
+[] Four-run table: baseline, AQE off, broadcast, salted
+[] Graded assignment 1 started
+[] T2 Ch. 7, joins
+> Which run won? By how much? Without the number, the claim does not count.
+
+== statement
+Never tune what you have not *measured*. Never claim what you cannot *show*.
+
+== slide Graded assignment 1
+kicker: Due end of Week 4
+Take the BazaarKart daily pipeline (clean orders, join items, products and sellers, revenue by category and seller) and make it faster.
+- A **baseline** run with its time and Spark UI evidence
+- At least **three changes**, each run and measured on its own
+- For each change: what you changed, why you expected it to help, what the UI showed
+- A final optimised run and a one-page report
+> Marks come from the evidence, not the speed-up. A 2x gain with clear proof beats a 10x claim with none.
+
+== section Caching and persistence
+
+== def cache() and persist()
+Ask Spark to keep a DataFrame's partitions after the next action computes them, so later actions reuse them instead of recomputing from the source.
+```python
+clean = orders_raw.dropDuplicates(["order_id"]).filter("customer_id != 0")
+clean.cache()          # lazy: nothing happens yet
+clean.count()          # computes and stores
+clean.groupBy("city").count().show()   # reads from cache
+```
+= Storage tab: `clean`, 100 percent cached, about 3 MB in memory.
+
+== slide Storage levels
+| Level | Where | Cost |
+| `MEMORY_ONLY` | executor memory, as objects | fastest; partitions that do not fit are recomputed |
+| `MEMORY_AND_DISK` | memory, spill to disk | the default for DataFrame `cache()` |
+| `DISK_ONLY` | local disk | slower, but frees memory |
+| `*_2` variants | two copies | survives losing an executor, doubles space |
+```python
+from pyspark import StorageLevel
+clean.persist(StorageLevel.DISK_ONLY)
+clean.unpersist()      # free it when done
+```
+
+== slide When caching is worth it
+<<
+### Cache
+- The DataFrame is used by two or more actions
+- It is expensive to compute: many joins, a big shuffle
+- It is much smaller than its inputs (after a heavy filter)
+- Iterative work: ML training loops, exploration
+||
+### Do not cache
+- Used once, then written out
+- Cheap to recompute: a filter on Parquet
+- Larger than the memory you have: it evicts other data and spills
+- "Just in case" on every DataFrame
+>>
+
+== predict Does caching help here?
+```python
+lines = items.join(orders, "order_id").join(products, "product_id")
+lines.cache()
+lines.write.parquet("out/order_lines/")
+```
+= No
+`lines` is used by one action only. Caching costs memory and time to store, and nothing reads it again. Remove the cache.
+
+== watch
+Caching hides the source from the plan. After `cache()`, the plan shows `InMemoryTableScan`, and pushdown into the original files no longer happens for later filters. Cache after the filters, not before.
+
+== section Diagnosing bottlenecks
+
+== slide A method, not a guess
+1. **Measure** the baseline: total time, and which job and stage take most of it.
+2. **Locate**: open the slowest stage. Is it reading, shuffling, spilling or skewed?
+3. **Explain**: read the plan for that stage. Which operator and why?
+4. **Change one thing** that targets that cause.
+5. **Measure again** under the same conditions, and keep or revert.
+> Changing five settings at once means you cannot say which one helped, or which one hurt.
+
+== slide What the UI tells you
+| Symptom on the stage page | Likely cause | Try |
+| Large Input, long scan | reading too much | pruning, pushdown, Parquet, partition filters |
+| Large Shuffle Write/Read | big shuffle | filter earlier, broadcast, fewer columns |
+| Spill (Memory) and Spill (Disk) | partitions too big for memory | more shuffle partitions, more memory |
+| Max far above 75th percentile | skew | Lecture 7 fixes |
+| Thousands of tiny tasks | too many partitions | fewer shuffle partitions, AQE coalesce |
+| Long GC time | memory pressure | smaller partitions, fewer cached objects |
+
+== def Spill
+When a task's data does not fit in its execution memory, Spark writes part of it to local disk and reads it back. It works, but it is slow.
+```text
+Stage 7, task 112
+Spill (Memory): 3.4 GB
+Spill (Disk):   1.1 GB
+Duration:       6.2 min (median 14 s)
+```
+= Fix by making partitions smaller (more of them) or giving executors more memory.
+
+== slide Choosing the number of shuffle partitions
+- Aim for shuffle partitions of about **100 to 200 MB** each
+- Total shuffle size from the UI divided by 150 MB gives a starting point
+- At least 2 to 3 times the number of cores, so every core stays busy
+- With AQE on, set a generous number and let Spark coalesce small ones
+| Shuffle size | Suggested partitions |
+| 2 GB | 16 to 32 |
+| 60 GB | 400 |
+| 1 TB | 6,000 to 8,000 |
+
+== key
+Most Spark jobs are slow for one of four reasons: they read too much, shuffle too much, spill, or are skewed. The UI tells you which; the plan tells you why.
+
+== quiz mid 5 2
+
+== qa q1
+A DataFrame is computed once and immediately written to Parquet. Should it be cached?
+opt: Yes, caching always speeds Spark up
+opt: No, it is used by only one action
+opt: Yes, so the write is faster
+opt: Only with DISK_ONLY
+ans: B | Caching pays off only when the result is reused.
+
+== qa q2
+The slowest stage shows 4 GB of disk spill on many tasks. What do you try first?
+opt: Broadcast every table
+opt: Increase the number of shuffle partitions so each partition is smaller
+opt: coalesce(1)
+opt: Turn off AQE
+ans: B | Spill means partitions are too large for memory; smaller partitions fix most cases.
+
+== section Benchmarking a change
+
+== slide A fair comparison
+- Same input data, same cluster size and type, same Spark version
+- Run each version at least **3 times** and report the median
+- Ignore the very first run if it warms caches or JIT compilation
+- Clear caches between runs (`spark.catalog.clearCache()`)
+- Record the metrics, not just the wall-clock time
+> A single run that happened to be fast is an anecdote. Three medians are evidence.
+
+== slide What to record for each run
+| Metric | Where |
+| Total job time | Jobs tab, or `time.perf_counter()` around the action |
+| Slowest stage and its time | Stages tab |
+| Input size | Stages tab, Input column |
+| Shuffle read and write | Stages tab |
+| Spill | stage Summary Metrics |
+| Max and 75th percentile task time | stage Summary Metrics |
+
+== slide A tiny benchmark harness
+```python sm
+import time, statistics
+def bench(label, build_df, runs=3):
+    times = []
+    for _ in range(runs):
+        spark.catalog.clearCache()
+        t0 = time.perf_counter()
+        build_df().write.mode("overwrite").format("noop").save()
+        times.append(time.perf_counter() - t0)
+    print(f"{label}: median {statistics.median(times):.1f}s  runs {[round(t,1) for t in times]}")
+```
+~ The `noop` format runs the whole query but writes nothing, so you time the work, not the disk.
+
+== slide How a result reads in the report
+| Change | Why expected | Median time | Shuffle write | Kept? |
+| Baseline | | 212 s | 9.8 GB | |
+| Broadcast products and sellers | two dimension joins without shuffle | 131 s | 4.1 GB | yes |
+| Select 6 of 22 columns before joins | smaller shuffle rows | 104 s | 2.6 GB | yes |
+| Cache `orders_clean` | used by two outputs | 96 s | 2.6 GB | yes |
+| Shuffle partitions 200 to 2,000 | | 118 s | 2.6 GB | no: tiny tasks |
+~ Example numbers. Yours come from your own runs.
+
+== handson 20 Baseline and first change
+where: `starter/etl-s08/tuning.ipynb`
+1. Run the baseline pipeline three times with `bench`. Record the median.
+2. In the UI, find the slowest stage. Write its input, shuffle, spill and max vs 75th task time.
+3. Name the cause from the symptom table.
+4. Make one change that targets that cause. Benchmark it three times.
+5. Fill the first two rows of your report table.
+@ Two rows of the report table, each with a median time and the UI metrics, and one sentence of cause.
+answers: Appendix A2
+
+== checkpoint Checkpoint 1
+? Think | A change cut median time from 212 s to 200 s. Your three runs were 180, 200 and 230 s. Is it an improvement?
+! Not clearly. The spread (50 s) is larger than the gain (12 s). Run more times, or show the change in a metric that moves with less noise, such as shuffle bytes.
+
+== takeaways
+Cache only DataFrames reused by several actions, and unpersist them after.
+Tune with a method: measure, locate the slow stage, explain from the plan, change one thing, measure again.
+Read, shuffle, spill and skew explain most slow jobs; the stage metrics tell you which.
+Benchmark fairly: same conditions, at least three runs, medians and metrics in a table.
+
+== statement
+Week 5 moves the pipeline to *Databricks*, and from files to a lakehouse.
+
+== quiz end 8 3
+
+== qa q3
+Which is a fair benchmark?
+opt: One run of each version on different days
+opt: Three runs of each version on the same cluster and data, comparing medians
+opt: The fastest run of each version
+opt: Comparing a laptop run with a cluster run
+ans: B | Same conditions and repeated runs make the comparison meaningful.
+
+== qa q4
+After `df.cache()`, when is the data actually stored?
+opt: Immediately when cache() is called
+opt: When the next action computes the DataFrame
+opt: When the application ends
+opt: Never, until persist() is called
+ans: B | cache is lazy; the first action materialises it.
+
+== qa q5
+A stage has 20,000 tasks that each take 30 ms. What is the likely problem?
+opt: Skew
+opt: Too many tiny partitions: scheduling overhead dominates
+opt: Spill to disk
+opt: The driver is too large
+ans: B | Fewer, larger partitions (or AQE coalescing) cut the overhead.
+
+== explore
++ Learning Spark Ch. 7 | Caching and persistence, and the Spark UI walk-through.
++ Spark: The Definitive Guide Ch. 18 and 19 | Monitoring, debugging and a checklist for performance tuning.
++ Spark tuning guide | Memory, serialisation and the settings that matter. | https://spark.apache.org/docs/latest/tuning.html
+
+== thanks
+- Graded assignment 1: performance report, baseline against optimised, with evidence for every decision. Due Sunday 11:59 PM (3 to 4 hours)
+- Read R2 Ch. 19 (30 min)
+next: Lecture 9: working in Databricks. Sign in to the course workspace before class.
+
+== appendix
+
+== slide A1. Assignment 1 rubric
+| Criterion | Marks |
+| Baseline measured with UI evidence | 2 |
+| Three or more changes, each with cause, expectation and measurement | 4 |
+| Correct reading of the plan and stage metrics | 2 |
+| Report: clear table, honest about changes that did not help | 2 |
+| Total | 10 |
+
+== slide A2. Check values for the hands-on
+| Item | Typical on the sample |
+| Baseline median | 35 to 50 s on a laptop |
+| Slowest stage | the items to orders join |
+| Likely first change | broadcast products and sellers, or prune columns |
+| Expected gain from broadcast | 25 to 40 percent |
+
+== slide A3. Useful settings
+| Setting | Meaning |
+| `spark.sql.shuffle.partitions` | partitions after a shuffle |
+| `spark.sql.adaptive.advisoryPartitionSizeInBytes` | AQE target partition size, 64 MB |
+| `spark.executor.memory` | heap per executor |
+| `spark.memory.fraction` | share of heap for execution and storage, 0.6 |
+| `spark.sql.files.maxPartitionBytes` | input partition size, 128 MB |
+
+=== worksheet
+sub: Measure, change one thing, measure again
+starter: Starter files: `starter/etl-s08/`: `tuning.ipynb`, `assignment1_brief.md` and `data/`.
+
+## Part 1. Cache or not
+| Situation | Cache? | Why |
+| A cleaned table used by three reports in the same job | yes | reused by three actions |
+| A join result written once to Parquet | | |
+| A 400 GB table on a cluster with 200 GB of memory | | |
+| A filtered sample explored in a notebook | | |
+ex 2 | 1.1 (2 min) Why should you cache after filters rather than before?
+
+## Part 2. Baseline
+| Run | Time (s) |
+| 1 | |
+| 2 | |
+| 3 | |
+| Median | |
+| Slowest stage: input, shuffle write, spill, max task, 75th task | |
+ex 2 | 2.1 (2 min) The cause, using the symptom table, and the line in the plan that supports it:
+check | Your baseline has three runs and a median.
+
+## Part 3. One change
+| Change | Why you expect it to help | Median time | Metric that moved |
+| | | | |
+ex 2 | 3.1 (3 min) Did it help? Compare the gain with the spread between your runs.
+
+## Part 4. Plan the rest of the assignment
+| Change you will try next | Symptom it targets |
+| | |
+| | |
+
+#### If you finish early
+ex 2 | 4.1 Set shuffle partitions to 2,000 and benchmark. What happened to the number and size of tasks?
+
+#### Final check
+exlist
+1. Two situations where caching helps and one where it hurts:
+2. The five steps of the tuning method:
+3. What makes a benchmark fair:
+
+## Notes
+- `cache()` is lazy and uses MEMORY_AND_DISK for DataFrames. Call `unpersist()` when done.
+- Slow jobs: too much read, too much shuffle, spill, skew.
+- Shuffle partitions of 100 to 200 MB each; at least 2 to 3 times the cores.
+- Benchmark with three runs and medians; record input, shuffle, spill and task spread.

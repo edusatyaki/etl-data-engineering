@@ -1,0 +1,22 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worksheet · Lecture 7: Partitions, shuffles and join strategies</title><link rel="stylesheet" href="../assets/worksheet.css?v=1797560408"></head><body>
+<div class="tools"><a href="worksheet.pdf" target="_blank">PDF</a><button onclick="print()">Print</button></div>
+<div class="page"><div class="eyebrow">ETL & Data Engineering | Worksheet</div><h1>Lecture 7: Partitions, shuffles and join strategies</h1><div class="wsub">The Diwali seller join</div>
+<div class="who"><b style="font-weight:400">Name</b><span></span><b style="font-weight:400">Roll no.</b><span></span><b style="font-weight:400">Date</b><span></span></div>
+<p>Starter files: <code>starter/etl-s07/</code>: <code>joins_skew.ipynb</code>, <code>data/items_skewed/</code> and <code>data/sellers.csv</code>.</p><h2>Part 1. Repartition or coalesce</h2>
+<table><tr><th>Situation</th><th>Your choice</th><th>Why</th></tr><tr><td>400 partitions after a filter that kept 2 percent of rows, before writing</td><td>coalesce</td><td>merges without a shuffle</td></tr><tr><td>A 1 GB CSV read as 2 partitions on a 16-core cluster</td><td></td><td></td></tr><tr><td>Write orders so each city's rows are together</td><td></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 1</div><div class="q">1.1 (2 min) Why is <code>coalesce(1)</code> on a large DataFrame dangerous?<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 2. Join strategies</h2>
+<table><tr><th>Join</th><th>Size of each side</th><th>Strategy you expect</th><th>Strategy in the plan</th></tr><tr><td>items with products</td><td></td><td></td><td></td></tr><tr><td>items with orders</td><td></td><td></td><td></td></tr><tr><td>full history items with orders</td><td>120 GB and 40 GB</td><td></td><td>n/a</td></tr></table>
+<div class="chk"><div class="h">CHECK</div><div class="q">You can point to <code>BroadcastExchange</code> in one plan and two <code>Exchange hashpartitioning</code> in another.<div class="init"><i></i> Instructor checked <u></u> initials</div></div></div>
+<h2>Part 3. The four runs</h2>
+<table><tr><th>Run</th><th>Time</th><th>Max task duration</th><th>75th percentile duration</th><th>Join strategy</th></tr><tr><td>Baseline</td><td></td><td></td><td></td><td></td></tr><tr><td>AQE off</td><td></td><td></td><td></td><td></td></tr><tr><td>Broadcast sellers</td><td></td><td></td><td></td><td></td></tr><tr><td>Salted, N = 8</td><td></td><td></td><td></td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 2</div><div class="q">3.1 (4 min) Which fix would you ship, and why? Mention one risk of it.<div class="ln"></div><div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 4. Spot the skew</h2>
+<div class="ex"><div class="h">EXERCISE 3</div><div class="q">4.1 (2 min) Copy the Summary Metrics row for Shuffle Read Size from the baseline join stage. Which value shows the skew?<div class="ln"></div><div class="ln"></div></div></div>
+<h4>If you finish early</h4>
+<div class="ex"><div class="h">EXERCISE 4</div><div class="q">4.2 Revenue per seller with groupBy on the skewed data: try a two-step salted aggregation and compare times.<div class="ln"></div><div class="ln"></div></div></div>
+<h4>Final check</h4>
+<div class="ex"><div class="h">EXERCISE 5</div><div class="q"><ol><li>When repartition is right and when coalesce is right:</li><li>Why a broadcast join avoids shuffling the big table, and its size limit:</li><li>How to recognise skew in the Spark UI, and the order of fixes you try:</li></ol><div class="bigbox"></div></div></div>
+<h2>Notes</h2>
+<ul class="notes"><li><code>repartition(n)</code> shuffles; <code>coalesce(n)</code> merges without a shuffle.</li><li>Sort-merge join: shuffle and sort both sides. Broadcast hash join: copy the small side to every executor.</li><li>Skew: max task far above the 75th percentile. Fix with broadcast, AQE skew join, then salting.</li><li><code>spark.sql.autoBroadcastJoinThreshold</code> is 10 MB by default.</li></ul><div class="foot">etl-s07 · ETL & Data Engineering · Lecture 7 worksheet</div></div></body></html>

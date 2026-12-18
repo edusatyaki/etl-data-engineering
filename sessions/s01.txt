@@ -1,0 +1,356 @@
+title: The data engineering lifecycle and workload design
+lecture: 1
+week: 1
+co: CO1
+reading: T1 Ch. 2; R1 Ch. 1
+
+== attendance 10
+Clone the course repository and open the starter folder for today:
+```bash
+git clone <course-repo-url> etl-course
+cd etl-course/starter/etl-s01
+```
+Lab 0 checks that Python, PySpark and Git work on your laptop. Keep the terminal open.
+
+== statement
+Every dashboard you have ever trusted sat on top of a *pipeline* that somebody built.
+
+== slide Meet BazaarKart
+kicker: The case we follow for 12 weeks
+BazaarKart is an online retail store: groceries, electronics and fashion, shipped to 40 Indian cities.
+- 1.2 lakh orders a day, more during sales such as the Diwali week
+- A web store and an app write order events; a warehouse system writes shipment updates
+- Finance wants daily revenue by city. Marketing wants a live view of the sale. Data science wants a clean history to train a returns model.
+> By Week 12 you will have built the pipeline that serves all three.
+
+== slide The files you got today
+| File | Rows | What one row is |
+| `orders.csv` | 50,000 | one order: id, customer, timestamp, status, city, payment |
+| `order_items.csv` | 1,38,400 | one product line inside an order |
+| `products.csv` | 2,400 | one product: category, brand, price |
+| `customers.csv` | 21,000 | one customer: signup date, city, tier |
+| `clickstream.jsonl` | 4,10,000 | one app or web event, as JSON |
+~ A one-week sample. The full history is 3 years and about 180 GB.
+
+== activity 03 In pairs | Where does the data go?
+Look at the five files. Draw, on paper, the path from a customer tapping *Place order* to the revenue number on the finance dashboard.
+@ Every box on your drawing has a name, and every arrow says what moves along it.
+
+== section The lifecycle
+
+== slide Five stages, every pipeline
+flow: Source::app · warehouse · APIs > Ingestion::move it in > Processing::clean · join · model > Storage::lake · warehouse > Analytics::BI · ML · reports
+Reis and Housley call this the data engineering lifecycle. The stages repeat in every company; the tools change.
+~ T1 Ch. 2. Under the stages sit the undercurrents: security, data management, DataOps, architecture, orchestration.
+
+== def Source system
+A system that creates data for its own purpose, not for analytics. The data engineer does not own it and cannot change it.
+```text
+BazaarKart sources:
+  orders DB (PostgreSQL)  -> order rows
+  mobile app              -> clickstream events
+  warehouse system        -> shipment updates (CSV, nightly)
+```
+= You read from it. You do not write to it.
+
+== slide Ingestion: moving data in
+Ingestion copies data from the source into your platform. Three questions decide how:
+1. **How often?** Once a night, every hour, or as each event happens.
+2. **How much each time?** The whole table (full load) or only what changed (incremental).
+3. **Push or pull?** The source sends it, or you go and fetch it.
+> BazaarKart orders: pulled hourly, incremental. Clickstream: pushed continuously.
+
+== slide Processing, storage, analytics
+<<
+### Processing
+- Clean: fix types, drop test orders
+- Join: orders with items and products
+- Model: daily revenue by city
+||
+### Storage and analytics
+- Raw copies kept as they arrived
+- Clean tables kept for reuse
+- Dashboards, reports and ML read from the clean tables
+>>
+> Storage is not one stage at the end. Every stage writes something down.
+
+== key
+The lifecycle is a map, not a sequence of tools. When a number on a dashboard is wrong, the map tells you where to look: the source, the move, the transformation or the read.
+
+== predict Which stage broke?
+```text
+Finance: "Revenue for Pune on 3 March is zero."
+Check 1: orders DB has 2,140 Pune orders that day.
+Check 2: the raw folder for 3 March has no files.
+```
+= Ingestion
+The source has the data; the raw copy does not. The move failed. Processing and analytics only show the symptom.
+
+== recap
+? Explain | Why can a data engineer not simply fix a bad value in the source system?
+! The source belongs to another team and serves its own purpose. The engineer reads from it and fixes data downstream, then reports the issue to the owner.
+? Apply | Clickstream arrives as events every second; the warehouse CSV arrives once a night. Name the ingestion pattern for each.
+! Clickstream: push, continuous (streaming). Warehouse: pull, nightly full or incremental file (batch).
+
+== section Batch or streaming
+
+== slide Two ways to process
+<<
+### Batch
+- Collect data for a period, then process it all at once
+- Latency: minutes to hours
+- Example: nightly revenue report
+- Simpler to build, test and rerun
+||
+### Streaming
+- Process each event as it arrives
+- Latency: seconds or less
+- Example: fraud check on a payment
+- Harder: ordering, late events, state
+>>
+
+== slide Latency is a business question
+| Who asks | Question | How fresh must it be? | Pattern |
+| Finance | Revenue by city yesterday | next morning | batch, daily |
+| Ops | Orders stuck in packing | 15 minutes | micro-batch |
+| Payments | Is this card stolen? | under 1 second | streaming |
+| Data science | Returns model training set | weekly | batch |
+> Ask "what decision waits on this number, and how long can it wait?" before choosing streaming.
+
+== watch
+Streaming is not the grown-up version of batch. Most analytical workloads are batch. A streaming job that feeds a dashboard nobody opens before 10 AM costs more and breaks more often than a 6 AM batch job.
+
+== activity 04 In groups of three | Classify the BazaarKart workloads
+For each workload, write batch or streaming and the freshness you need: daily revenue report, Diwali live sales counter, fraud check, returns model, low-stock alert for the warehouse.
+@ Five rows, each with a pattern and a freshness, and one sentence on the hardest call.
+
+== section ETL or ELT
+
+== slide Where does the T happen?
+<<
+### ETL
+flow: Extract > Transform > Load
+Transform on a separate engine, then load clean data into the warehouse. Common when storage was expensive.
+||
+### ELT
+flow: Extract > Load > Transform
+Load raw data first, transform inside the platform with SQL or Spark. Common now that storage is cheap.
+>>
+
+== slide Why ELT won for most teams
+- Storage in the cloud is cheap; keeping the raw copy costs little
+- Raw data can be reprocessed when the logic changes or a bug is found
+- One engine (Spark, a warehouse) handles both storage and transformation
+- Analysts can write their own transformations in SQL
+> BazaarKart keeps every raw file. If the revenue logic changes in Week 9, we rerun it on the raw data.
+
+== key
+ETL vs ELT is about where and when you transform, not about tools. Many real pipelines mix them: light cleanup before load (drop personal data), heavy modelling after load.
+
+== watch
+"Load raw first" does not mean "load anything". Personal data such as phone numbers and card details is often masked or dropped **before** it lands, because a raw zone is read by many people.
+
+== quiz mid 5 2
+
+== qa q1
+BazaarKart loads raw order files into cloud storage every hour, then a Spark job cleans and joins them into revenue tables. Which pattern is this?
+opt: ETL, because Spark is a separate engine
+opt: ELT, because raw data is loaded before it is transformed
+opt: Streaming, because it runs every hour
+opt: Neither: it is a data warehouse
+ans: B | The raw data lands first and the transformation runs on the platform afterwards. Hourly is still batch.
+
+== qa q2
+Which workload most needs streaming?
+opt: Weekly report of top brands
+opt: Training data for a returns model
+opt: Blocking a payment from a stolen card
+opt: Monthly revenue by city
+ans: C | The decision must be made before the payment completes, in under a second. The others can wait hours or days.
+
+== section Single node or distributed
+
+== statement
+Distribution is not free. You pay for it in *coordination*, network transfer and harder debugging.
+
+== slide How big is big?
+| Data size | Fits in | Good tool |
+| under 1 GB | laptop memory | pandas |
+| 1 to 50 GB | one large machine | pandas with care, DuckDB, Polars |
+| 50 GB to many TB | many machines | Spark |
+~ Rough guide. A 16 GB laptop can work with about 2 to 5 GB of data in pandas, because pandas needs several times the file size in memory.
+
+== slide When distribution is justified
+1. **The data does not fit** on one machine, in memory or on disk
+2. **The work is too slow** on one machine for the deadline, and it can be split
+3. **The data is already distributed**, for example 3 years of files in cloud storage
+4. **Many jobs share one cluster**, so the cost is spread
+> If none of these is true, a single machine is faster to build, cheaper and easier to debug.
+
+== predict Single node or Spark?
+```text
+Daily revenue report
+input: one day of orders = 120 MB
+runs: once a night, deadline 6 AM
+```
+= Single node
+120 MB fits easily in memory. pandas finishes in seconds. Spark would spend longer starting the cluster than doing the work. It changes when the job reads 3 years of history: about 180 GB.
+
+== slide The design note
+For each workload you write four lines. This is the Week 1 assignment format.
+| Field | BazaarKart example |
+| Workload | Returns model training set |
+| Pattern | batch, weekly, ELT |
+| Data size | 3 years of orders and items, about 180 GB |
+| Decision | distributed (Spark): does not fit on one machine; history is already in cloud storage |
+
+== handson 12 Write two design notes
+where: `starter/etl-s01/design_note.md`
+1. Run `python profile_files.py` to print the row count and size of each file.
+2. Write a design note for the daily revenue report (one day of data).
+3. Write a design note for the returns model (3 years: multiply the sample by 156 weeks).
+4. For each, state single node or distributed, and the reason from the list of four.
+```bash
+python profile_files.py --dir data/
+```
+@ Two notes, each with a pattern, a size and a justified decision.
+answers: Appendix A2
+
+== checkpoint Checkpoint 1
+? Think | A teammate wants Spark for a 300 MB file "so that it scales later". What do you ask?
+! When will it grow, and to what size? Who will maintain the cluster now? Could the code move to Spark when the data actually crosses one machine? Usually: start simple, measure, then move.
+
+== takeaways
+The lifecycle (source, ingestion, processing, storage, analytics) is the map you use to find where a pipeline broke.
+Choose batch or streaming by asking how long the decision can wait, not by what sounds modern.
+ETL and ELT differ in where the transform happens; most modern platforms load raw data first.
+Distributed processing is justified by size, deadline or where the data already lives. Otherwise use one machine.
+
+== statement
+Next lecture: what actually happens when work is split across *many machines*.
+
+== quiz end 8 4
+
+== qa q3
+A nightly job reads one day of orders (150 MB) and writes a revenue table. A teammate proposes a 10-node Spark cluster. Which is the strongest objection?
+opt: Spark cannot read CSV files
+opt: The data fits on one machine, so the cluster adds cost and startup time without a gain
+opt: Spark only supports streaming
+opt: Nightly jobs must use ETL
+ans: B | 150 MB is small. The case for Spark comes from size, deadline or data already distributed, and none applies.
+
+== qa q4
+The raw folder for 3 March is empty, but the orders database has 2,140 orders for that day. Where in the lifecycle is the fault?
+opt: Source
+opt: Ingestion
+opt: Processing
+opt: Analytics
+ans: B | The source holds the data; the copy into the platform did not happen.
+
+== qa q5
+Why do most cloud teams keep the raw data after loading it?
+opt: Regulations require it in every country
+opt: So the transformation can be rerun when logic changes or a bug is found
+opt: Raw data is faster to query than clean data
+opt: Dashboards read raw data directly
+ans: B | Storage is cheap and reprocessing from raw is the safest way to fix history.
+
+== explore
++ Fundamentals of Data Engineering, Ch. 2 | The full lifecycle with the undercurrents: security, DataOps and orchestration.
++ Designing Data-Intensive Applications, Ch. 1 | Trade-offs: latency, throughput and why simple wins. Read the section on scalability.
++ Data Engineering Zoomcamp | Module 1 sets up the same tools we use. Free, on GitHub. | https://github.com/DataTalksClub/data-engineering-zoomcamp
+
+== thanks
+- Finish Lab 0: `pyspark --version` prints a version and `git log` shows your first commit (15 min)
+- Pipeline design note: classify all five BazaarKart workloads and justify single node or distributed (30 min)
+- Read T1 Ch. 2 sections on ingestion and serving (20 min)
+next: Lecture 2: distributed processing fundamentals. Bring your design note.
+
+== appendix
+
+== slide A1. Lifecycle words used in this course
+| Term | Meaning |
+| Source system | creates data for its own use; we read from it |
+| Ingestion | moving data from a source into our platform |
+| Full load | copy the whole table every time |
+| Incremental load | copy only rows that changed since last time |
+| Latency | time from an event happening to the data being usable |
+| Raw zone | data stored exactly as it arrived |
+
+== slide A2. Model design notes
+| Field | Daily revenue report | Returns model |
+| Pattern | batch, daily, ELT | batch, weekly, ELT |
+| Size | about 120 MB a day | about 180 GB (3 years) |
+| Decision | single node (pandas) | distributed (Spark) |
+| Reason | fits in memory; seconds to run | does not fit one machine; already in cloud storage |
+
+== slide A3. Lab 0 checklist
+```bash
+python --version          # 3.10 or later
+pip install pyspark==3.5.1 pandas
+pyspark --version         # prints Spark 3.5.1
+git config --global user.name "Your Name"
+git add . && git commit -m "lab 0: environment ready"
+```
+~ On Windows, use WSL2 or the course Databricks workspace if Java is a problem.
+
+=== worksheet
+sub: The BazaarKart pipeline map
+starter: Starter files: `starter/etl-s01/` in the course repository: `data/` (five files), `profile_files.py` and `design_note.md`.
+
+## Part 0. Set up
+Run each command and write what it prints.
+| Command | What it printed |
+| `python --version` | |
+| `pyspark --version` | |
+| `git --version` | |
+check | Lab 0 runs: PySpark prints a version and your first commit is in `git log`.
+
+## Part 1. Map the pipeline
+Write the lifecycle stage (source, ingestion, processing, storage, analytics) for each thing. The first row is an example.
+| What happens | Stage |
+| The app writes a `click` event | Source |
+| A job copies new order rows every hour | |
+| Orders are joined with products to get category | |
+| The finance dashboard shows revenue by city | |
+| Raw files are kept in a folder by date | |
+ex 2 | 1.1 (3 min) Draw the BazaarKart pipeline as five boxes with arrows. Under each arrow, write what moves along it.
+ex 1 | 1.2 (1 min) The raw folder for 3 March is empty, but the source has orders. Which stage failed?
+
+## Part 2. Batch or streaming
+| Workload | Who uses it | Freshness needed | Batch or streaming |
+| Daily revenue by city | Finance | next morning | batch |
+| Diwali live sales counter | Marketing | | |
+| Fraud check on payment | Payments | | |
+| Returns model training set | Data science | | |
+| Low-stock alert | Warehouse | | |
+ex 2 | 2.1 (2 min) The hardest call in the table, and the question you asked to decide it:
+
+## Part 3. ETL or ELT
+ex 2 | 3.1 (2 min) BazaarKart loads raw order files into cloud storage, then a Spark job builds revenue tables. Is it ETL or ELT? Give one reason.
+ex 1 | 3.2 (1 min) One field you would mask or drop before loading the raw zone, and why:
+
+## Part 4. Size the work
+Run `python profile_files.py --dir data/` and fill the table.
+| File | Rows | Size on disk | Size for 3 years (x 156) |
+| `orders.csv` | | | |
+| `order_items.csv` | | | |
+| `clickstream.jsonl` | | | |
+ex 3 | 4.1 (4 min) Design note for the daily revenue report: pattern, size, single node or distributed, and the reason.
+ex 3 | 4.2 (4 min) Design note for the returns model: pattern, size, single node or distributed, and the reason.
+check | Both decisions name one of the four reasons for distribution, or say why none applies.
+
+#### If you finish early
+ex 2 | 4.3 Clickstream is 4.1 lakh rows a week. At what number of weeks would it no longer fit in 4 GB of pandas memory? Show the arithmetic.
+
+#### Final check
+exlist
+1. The five lifecycle stages in order, with one BazaarKart example each:
+2. One workload that needs streaming and one that does not, with the reason:
+3. The question you ask before choosing Spark over pandas:
+
+## Notes
+- The lifecycle: source, ingestion, processing, storage, analytics. Security, data management, DataOps, architecture and orchestration run underneath all of them.
+- Batch collects and processes a period at once. Streaming processes each event as it arrives.
+- ETL transforms before loading; ELT loads raw data first and transforms inside the platform.
+- Distribute when the data does not fit, the deadline cannot be met on one machine, or the data already lives across many machines.

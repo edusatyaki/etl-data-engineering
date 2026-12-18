@@ -1,0 +1,22 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worksheet · Lecture 19: Orchestrating Spark and Databricks pipelines</title><link rel="stylesheet" href="../assets/worksheet.css?v=1797560408"></head><body>
+<div class="tools"><a href="worksheet.pdf" target="_blank">PDF</a><button onclick="print()">Print</button></div>
+<div class="page"><div class="eyebrow">ETL & Data Engineering | Worksheet</div><h1>Lecture 19: Orchestrating Spark and Databricks pipelines</h1><div class="wsub">One DAG for the whole pipeline</div>
+<div class="who"><b style="font-weight:400">Name</b><span></span><b style="font-weight:400">Roll no.</b><span></span><b style="font-weight:400">Date</b><span></span></div>
+<p>Starter files: <code>starter/etl-s19/</code>: <code>dags/bazaarkart_pipeline.py</code>, <code>Makefile</code> with <code>break-silver</code> and <code>fix-silver</code>.</p><h2>Part 1. Choose the operator</h2>
+<table><tr><th>Need</th><th>Operator</th></tr><tr><td>Run the Silver job already defined in Databricks</td><td>DatabricksRunNowOperator</td></tr><tr><td>Run a notebook once on a new cluster</td><td></td></tr><tr><td>Run a Spark script on a YARN cluster</td><td></td></tr><tr><td>Wait until <code>_SUCCESS</code> lands in S3</td><td></td></tr></table>
+<div class="ex"><div class="h">EXERCISE 1</div><div class="q">1.1 (2 min) Why prefer RunNow over SubmitRun for production jobs?<div class="ln"></div><div class="ln"></div></div></div>
+<h2>Part 2. Parameters</h2>
+<table><tr><th>Task</th><th>Parameters passed</th><th>Template used</th></tr><tr><td>build_bronze</td><td></td><td></td></tr><tr><td>build_silver</td><td></td><td></td></tr><tr><td>build_gold</td><td></td><td></td></tr></table>
+<h2>Part 3. Run it</h2>
+<table><tr><th>Task</th><th>State</th><th>Databricks run id or log line</th></tr><tr><td>wait_for_orders</td><td></td><td></td></tr><tr><td>build_bronze</td><td></td><td></td></tr><tr><td>build_silver</td><td></td><td></td></tr><tr><td>build_gold</td><td></td><td></td></tr></table>
+<div class="chk"><div class="h">CHECK</div><div class="q">One green DAG run for 2026-03-04, with links to three Databricks runs.<div class="init"><i></i> Instructor checked <u></u> initials</div></div></div>
+<h2>Part 4. Recover across systems</h2>
+<div class="ex"><div class="h">EXERCISE 2</div><div class="q">4.1 (4 min) What broke in Silver, where you saw it first, what you fixed, which tasks you cleared and which reran:<div class="ln"></div><div class="ln"></div><div class="ln"></div></div></div>
+<div class="ex"><div class="h">EXERCISE 3</div><div class="q">4.2 (2 min) Why was it safe to rerun Silver after a partial failure?<div class="ln"></div><div class="ln"></div></div></div>
+<h4>If you finish early</h4>
+<div class="ex"><div class="h">EXERCISE 4</div><div class="q">4.3 Trigger the DAG with <code>full_refresh = true</code>. Show that the Gold job received it.<div class="ln"></div><div class="ln"></div></div></div>
+<h4>Final check</h4>
+<div class="ex"><div class="h">EXERCISE 5</div><div class="q"><ol><li>What Airflow, Databricks and S3 each own in the pipeline:</li><li>How the run date reaches the Silver notebook:</li><li>The recovery steps when a Databricks task fails:</li></ol><div class="bigbox"></div></div></div>
+<h2>Notes</h2>
+<ul class="notes"><li><code>DatabricksRunNowOperator(job_id=..., job_parameters={&quot;run_date&quot;: &quot;{{ ds }}&quot;})</code>.</li><li>Sensors in <code>reschedule</code> mode free the worker between checks.</li><li>Clear the failed task with Downstream to rerun it and everything after it.</li><li>Set timeouts in Airflow and in Databricks.</li></ul><div class="foot">etl-s19 · ETL & Data Engineering · Lecture 19 worksheet</div></div></body></html>

@@ -1,0 +1,336 @@
+title: PySpark transformations for analytics
+lecture: 6
+week: 3
+co: CO2
+reading: T2 Ch. 5; R2 Ch. 7 and 8
+
+== attendance 10
+Open the notebook. Today we turn raw BazaarKart tables into analysis-ready ones:
+```bash
+cd etl-course/starter/etl-s06
+jupyter lab transformations.ipynb
+```
+
+== homework
+sub: Post-class items from Lecture 5
+[] Note on PushedFilters and ReadSchema for Query 2
+[] One blocked filter rewritten, with both plans
+[] T2 Ch. 3, Catalyst
+> Whose rewrite of `year(order_ts) == 2025` got pushed down? Read it out.
+
+== statement
+Raw tables answer nobody's question. *Joins, aggregations and windows* turn them into answers.
+
+== slide The tables we combine today
+flow: orders::50,000 rows > order_items::1,38,400 rows > products::2,400 rows
+| Table | Key | Joins to |
+| `orders` | `order_id` | `customers` on `customer_id` |
+| `order_items` | (`order_id`, `line_no`) | `orders` on `order_id`, `products` on `product_id` |
+| `products` | `product_id` | |
+| `customers` | `customer_id` | |
+
+== section Joins and aggregations
+
+== slide Join types in PySpark
+```python
+items.join(products, on="product_id", how="inner")
+orders.join(customers, on="customer_id", how="left")
+orders.join(returns, on="order_id", how="left_anti")   # orders never returned
+orders.join(returns, on="order_id", how="left_semi")   # orders that were returned
+```
+| how | Keeps |
+| `inner` | rows with a match on both sides |
+| `left` | every left row; nulls where no match |
+| `left_semi` | left rows that have a match, left columns only |
+| `left_anti` | left rows that have no match |
+
+== watch
+A join on a key that is not unique on one side multiplies rows. Joining `orders` (one row per order) to `order_items` (many rows per order) and then summing `orders.amount` counts each order once per item. Aggregate first or sum the item-level amount.
+
+== predict How many rows?
+```python
+orders.count()                               # 50,000
+items.count()                                # 1,38,400
+orders.join(items, "order_id").count()
+```
+= 1,38,400
+Every item row has exactly one order, so the result has one row per item. The order columns repeat on each of its items.
+
+== slide Aggregations with agg
+```python
+from pyspark.sql import functions as F
+city_rev = (orders.filter(F.col("status") == "DELIVERED")
+    .groupBy("city")
+    .agg(F.count("*").alias("orders"),
+         F.sum("amount").alias("revenue"),
+         F.round(F.avg("amount"), 2).alias("avg_order"),
+         F.countDistinct("customer_id").alias("customers")))
+```
+~ `countDistinct` is exact and expensive. On huge data, `F.approx_count_distinct` is much cheaper with about 5 percent error.
+
+== slide Revenue per category: join, then aggregate
+```python
+cat_rev = (items
+    .join(products.select("product_id", "category"), "product_id")
+    .groupBy("category")
+    .agg(F.sum(F.col("qty") * F.col("unit_price")).alias("revenue"))
+    .orderBy(F.desc("revenue")))
+```
+> Select only the columns you need from the dimension table before the join. Fewer columns means a smaller shuffle.
+
+== key
+Decide the grain of your result first: one row per what? Then join at the grain of the most detailed table and aggregate up. Most wrong totals come from joining at the wrong grain.
+
+== recap
+? Explain | What is the difference between a `left_anti` and a `left` join?
+! `left` keeps all left rows with right columns (null where no match). `left_anti` keeps only left rows that have no match, with left columns only.
+? Apply | Find customers who have never placed an order.
+! `customers.join(orders, "customer_id", "left_anti")`
+
+== section Window functions
+
+== def Window function
+A calculation over a set of rows related to the current row (its window), which returns a value for every row instead of collapsing them like groupBy.
+```python
+from pyspark.sql.window import Window
+w = Window.partitionBy("customer_id").orderBy("order_ts")
+orders.withColumn("order_no", F.row_number().over(w))
+```
+= Each order gets 1, 2, 3 ... within its customer, in time order.
+
+== slide groupBy against a window
+| customer_id | order_ts | amount | groupBy sum | window sum over customer |
+| 7 | 1 Mar | 500 | 1,700 (one row) | 1,700 |
+| 7 | 4 Mar | 400 | | 1,700 |
+| 7 | 9 Mar | 800 | | 1,700 |
+> groupBy returns one row per customer. A window keeps all three rows and adds the total to each.
+
+== slide Windows you will use most
+| Function | BazaarKart use |
+| `row_number()` | first order of each customer; latest record per key |
+| `rank()`, `dense_rank()` | top 3 products per category |
+| `lag()`, `lead()` | days since the previous order |
+| `sum().over(w)` with a frame | running revenue per day |
+| `avg().over(w)` with a frame | 7-day moving average |
+
+== slide Running and moving totals
+```python
+daily = orders.groupBy(F.to_date("order_ts").alias("d")).agg(F.sum("amount").alias("rev"))
+w_run = Window.orderBy("d").rowsBetween(Window.unboundedPreceding, Window.currentRow)
+w_7d  = Window.orderBy("d").rowsBetween(-6, Window.currentRow)
+daily = (daily.withColumn("running_rev", F.sum("rev").over(w_run))
+              .withColumn("rev_7d_avg", F.avg("rev").over(w_7d)))
+```
+~ `rowsBetween(-6, 0)` is the current row and the six before it.
+
+== watch
+A window with `orderBy` but no `partitionBy` puts every row in one partition on one executor. Spark warns: "No Partition Defined for Window operation". Fine for 365 daily rows; fatal for 50 million orders.
+
+== predict What does this return?
+```python
+w = Window.partitionBy("category").orderBy(F.desc("revenue"))
+prod_rev.withColumn("r", F.dense_rank().over(w)).filter("r <= 3")
+```
+= The top 3 products by revenue in each category, ties included
+dense_rank gives tied products the same rank without gaps, so a category can return more than 3 rows when there are ties.
+
+== quiz mid 5 2
+
+== qa q1
+You want each customer's most recent order. Which is best?
+opt: `groupBy("customer_id").max("order_ts")`, then join back
+opt: `row_number()` over customer ordered by `order_ts` desc, keep row 1
+opt: `orderBy("order_ts").limit(1)`
+opt: `distinct()` on customer_id
+ans: B | row_number keeps the whole latest row in one pass. Option A also works but needs a second join and can return two rows on ties.
+
+== qa q2
+Why can summing `orders.amount` after joining orders to order_items give a wrong total?
+opt: Joins drop null amounts
+opt: Each order row repeats once per item, so its amount is counted several times
+opt: Spark rounds amounts in joins
+opt: The join changes the type of amount
+ans: B | The join multiplies order rows to item grain.
+
+== section Cleaning with built-in functions
+
+== slide What is wrong with the raw orders
+| Problem | Example | Count in sample |
+| Duplicate order rows | same `order_id` twice from a retry | 312 |
+| Null city | `city` empty | 418 |
+| City spelling | `mumbai`, ` Mumbai`, `MUMBAI` | 1,206 |
+| Test orders | `customer_id` 0 | 57 |
+| Amount as text | `"1,299.00"` in a CSV copy | in the CSV only |
+
+== slide Built-in functions for cleaning
+```python
+clean = (orders
+  .dropDuplicates(["order_id"])
+  .filter(F.col("customer_id") != 0)
+  .withColumn("city", F.initcap(F.trim(F.col("city"))))
+  .withColumn("city", F.coalesce(F.col("city"), F.lit("Unknown")))
+  .withColumn("amount", F.regexp_replace("amount", ",", "").cast("double"))
+  .withColumn("order_date", F.to_date("order_ts")))
+```
+| Need | Function |
+| null to a default | `coalesce`, `fillna` |
+| text cleanup | `trim`, `lower`, `initcap`, `regexp_replace` |
+| conditional value | `when(...).otherwise(...)` |
+
+== def UDF
+A user-defined function: your own Python function applied row by row. Spark cannot optimise inside it, and each row is sent from the JVM to a Python process and back.
+```python
+@F.udf("string")
+def city_tier(city):
+    return "metro" if city in METROS else "other"
+```
+= Correct, but often 5 to 20 times slower than the same logic in built-ins.
+
+== slide The same logic without a UDF
+```python
+metros = ["Mumbai", "Delhi", "Bengaluru", "Chennai", "Kolkata", "Hyderabad"]
+orders.withColumn("tier",
+    F.when(F.col("city").isin(metros), "metro").otherwise("other"))
+```
+| | Python UDF | Built-in `when` + `isin` |
+| Catalyst can optimise | no | yes |
+| Data leaves the JVM | yes, every row | no |
+| Can be pushed into the scan | no | where possible |
+> Reach for a UDF only when no built-in function can express the logic. If you must, prefer a pandas UDF.
+
+== handson 20 Build the analysis-ready tables
+where: `starter/etl-s06/transformations.ipynb`
+1. Clean `orders`: drop duplicate `order_id`, remove test orders, fix city, add `order_date`.
+2. Build `order_lines`: items joined to clean orders and products, one row per item, with `line_amount`.
+3. Build `customer_orders`: for each order, `order_no` (1, 2, 3...) and `days_since_prev` using `lag`.
+4. Build `top_products`: the top 3 products by revenue in each category.
+5. Write the city tier first as a UDF, then with `when`. Time both on `order_lines`.
+@ Four tables with the row counts in the appendix, and two timings.
+answers: Appendix A2
+
+== checkpoint Checkpoint 1
+? Think | After `dropDuplicates(["order_id"])`, which of two duplicate rows does Spark keep?
+! Any one of them: the choice is not guaranteed. If the duplicates differ (for example a later status), use `row_number()` over `order_id` ordered by an update timestamp and keep row 1.
+
+== takeaways
+Fix the grain of your result before joining, and aggregate at the right level to avoid double counting.
+Window functions add per-row values over related rows: ranks, previous values, running totals.
+Always partition a window over large data; an unpartitioned window runs on one executor.
+Clean with built-in functions; use UDFs only when nothing built in can express the logic.
+
+== statement
+Next lecture: what those joins cost. *Partitions, shuffles and join strategies*.
+
+== quiz end 8 3
+
+== qa q3
+Which window returns days between a customer's consecutive orders?
+opt: `F.datediff("order_ts", F.lag("order_ts").over(Window.partitionBy("customer_id").orderBy("order_ts")))`
+opt: `F.datediff("order_ts", F.lead("order_ts").over(Window.orderBy("order_ts")))`
+opt: `F.sum("order_ts").over(Window.partitionBy("customer_id"))`
+opt: `F.rank().over(Window.partitionBy("customer_id"))`
+ans: A | lag gives the previous order of the same customer in time order.
+
+== qa q4
+Why is a Python UDF usually slower than built-in functions?
+opt: Python is not allowed on executors
+opt: Each row is serialised to a Python worker and back, and Catalyst cannot optimise inside it
+opt: UDFs always run on the driver
+opt: UDFs disable caching
+ans: B | The JVM to Python round trip and the opaque logic cost time.
+
+== qa q5
+`dense_rank` gives ranks 1, 1, 2 to three products. What would `rank` give?
+opt: 1, 1, 2
+opt: 1, 2, 3
+opt: 1, 1, 3
+opt: 0, 0, 1
+ans: C | rank leaves a gap after ties; dense_rank does not.
+
+== explore
++ Learning Spark Ch. 5 | UDFs, pandas UDFs and common DataFrame operations.
++ Spark: The Definitive Guide Ch. 7 and 8 | Aggregations with grouping sets, and every join type with examples.
++ Window functions in Spark SQL | Frames explained with diagrams. | https://spark.apache.org/docs/latest/sql-ref-syntax-qry-select-window.html
+
+== thanks
+- Transformation notebook: all four tables, plus your note on pushdown from Lecture 5 (40 min)
+- Rewrite one UDF from an old project with built-in functions (15 min)
+- Read R2 Ch. 8, Joins (20 min)
+next: Lecture 7: partitions, shuffles and join strategies.
+
+== appendix
+
+== slide A1. Window frames
+| Frame | Meaning |
+| `rowsBetween(Window.unboundedPreceding, Window.currentRow)` | from the first row to this one: running total |
+| `rowsBetween(-6, 0)` | this row and the 6 before |
+| `rangeBetween(-7*86400, 0)` on a timestamp in seconds | the last 7 days by value, not by row count |
+| no frame with `orderBy` | Spark defaults to unbounded preceding to current row |
+
+== slide A2. Check values for the hands-on
+| Table | Rows on the sample |
+| `orders_clean` | 49,631 |
+| `order_lines` | 1,37,380 |
+| `customer_orders` | 49,631 |
+| `top_products` | 36 (12 categories x 3) or more with ties |
+| UDF vs built-in timing | built-in about 6x faster on a laptop |
+
+== slide A3. Latest record per key, the pattern
+```python
+w = Window.partitionBy("order_id").orderBy(F.desc("updated_at"))
+latest = (orders_raw
+          .withColumn("rn", F.row_number().over(w))
+          .filter("rn = 1")
+          .drop("rn"))
+```
+~ We use this exact pattern for deduplication in Lecture 13.
+
+=== worksheet
+sub: From raw tables to analysis-ready tables
+starter: Starter files: `starter/etl-s06/`: `transformations.ipynb` and `data/` (orders, order_items, products, customers).
+
+## Part 1. Grain and joins
+For each result, write the grain (one row per what) and the join type. The first row is an example.
+| Result | Grain | Join type |
+| Revenue per category | one row per category | inner, items to products |
+| Customers with no orders | | |
+| Each order with its customer tier | | |
+| Orders that were returned | | |
+ex 2 | 1.1 (2 min) Joining orders to items and summing `orders.amount` gave 2.8 times the right revenue. Why?
+
+## Part 2. Clean the orders
+| Step | Rows after |
+| Raw orders | 50,000 |
+| Drop duplicate `order_id` | |
+| Remove test orders | |
+| Distinct city values before and after trim and initcap | |
+check | Your `orders_clean` count matches the appendix.
+
+## Part 3. Windows
+| Table | Window spec you used |
+| `customer_orders`: order_no | |
+| `customer_orders`: days_since_prev | |
+| `top_products` | |
+ex 2 | 3.1 (2 min) Customer 1042: list the order numbers and days between them.
+ex 2 | 3.2 (2 min) A category returned 4 rows in `top_products`. Why?
+
+## Part 4. UDF against built-in
+| Version | Time on `order_lines` |
+| Python UDF | |
+| `when` + `isin` | |
+ex 2 | 4.1 (2 min) Why is the built-in version faster? Give two reasons.
+
+#### If you finish early
+ex 2 | 4.2 Compute a 7-day moving average of daily revenue and the day with the biggest jump over its average.
+
+#### Final check
+exlist
+1. The grain of `order_lines` and why it is the right grain to sum revenue:
+2. The difference between groupBy and a window function, with one example:
+3. When a UDF is acceptable:
+
+## Notes
+- Decide the grain first. Joining to a more detailed table repeats rows.
+- `left_semi` keeps matching left rows; `left_anti` keeps non-matching ones.
+- Window: `Window.partitionBy(...).orderBy(...)`, then `F.func().over(w)`.
+- Built-in functions beat Python UDFs: optimisable, no JVM to Python round trip.

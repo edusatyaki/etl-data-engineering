@@ -17,20 +17,22 @@ Every dashboard you have ever trusted sat on top of a *pipeline* that somebody b
 
 == slide Meet BazaarKart
 kicker: The case we follow for 12 weeks
-BazaarKart is an online retail store: groceries, electronics and fashion, shipped to 40 Indian cities.
-- 1.2 lakh orders a day, more during sales such as the Diwali week
-- A web store and an app write order events; a warehouse system writes shipment updates
-- Finance wants daily revenue by city. Marketing wants a live view of the sale. Data science wants a clean history to train a returns model.
+sub: An online retail store selling groceries, electronics and fashion across India.
+stat: 1.2 lakh | orders a day, more in the Diwali sale week | cart
+stat: 40 | Indian cities it ships to | pin
+stat: 3 | categories: groceries, electronics, fashion | box
+flow: :globe: Web store::order events, :phone: App::order events, :warehouse: Warehouse::shipment updates > :workflow: Your pipeline::built over 12 weeks > :rupee: Finance::daily revenue by city, :megaphone: Marketing::live view of the sale, :flask: Data science::clean history for returns model
 > By Week 12 you will have built the pipeline that serves all three.
 
 == slide The files you got today
-| File | Rows | What one row is |
-| `orders.csv` | 50,000 | one order: id, customer, timestamp, status, city, payment |
-| `order_items.csv` | 1,38,400 | one product line inside an order |
-| `products.csv` | 2,400 | one product: category, brand, price |
-| `customers.csv` | 21,000 | one customer: signup date, city, tier |
-| `clickstream.jsonl` | 4,10,000 | one app or web event, as JSON |
-~ A one-week sample. The full history is 3 years and about 180 GB.
+sub: A one-week sample, in rows. The full history is 3 years and about 180 GB.
+stat: 50,000 | `orders.csv`: one order with customer, time, status, city, payment | cart
+stat: 1,38,400 | `order_items.csv`: one product line inside an order | list
+stat: 2,400 | `products.csv`: category, brand, price | box
+stat: 21,000 | `customers.csv`: signup date, city, tier | users
+stat: 4,10,000 | `clickstream.jsonl`: one app or web event, as JSON | stream
+flow: :cart: orders > :list: order_items > :box: products
+~ Orders join to their items on `order_id`, and items join to products on `product_id`.
 
 == activity 03 In pairs | Where does the data go?
 Look at the five files. Draw, on paper, the path from a customer tapping *Place order* to the revenue number on the finance dashboard.

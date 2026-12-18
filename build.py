@@ -7,6 +7,8 @@ Usage:  python3 build.py            build decks, worksheets and hub
 import html, re, shutil, subprocess, sys, json, random, time
 VER = str(int(time.time()))
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import icons as IC
 
 ROOT = Path(__file__).resolve().parent
 SRC, ENG, OUT = ROOT / "sessions", ROOT / "engine", ROOT / "dist"
@@ -80,14 +82,20 @@ def tw(t, fs):  # rough text width
 
 PAL = [("#e8f0fb", "#2f6fb5"), ("#fdf0e6", "#c2652a"), ("#e7f6ee", "#1f8a5b"), ("#f3ecfb", "#7a4bc2"), ("#fdeced", "#c8383e"), ("#fff7df", "#a07c12")]
 
-def box(x, y, w, h, title, sub, pal, fs=17):
+def box(x, y, w, h, title, sub, pal, fs=17, icon=None):
     fill, stroke = pal
-    s = f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="10" fill="{fill}" stroke="{stroke}" stroke-width="2"/>'
+    s = f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="12" fill="{fill}" stroke="{stroke}" stroke-width="2"/>'
+    cx = x + w / 2
+    if icon:
+        r = 17
+        s += f'<circle cx="{x+12+r}" cy="{y+h/2}" r="{r}" fill="#fff" stroke="{stroke}" stroke-width="1.5"/>'
+        s += IC.g(icon, x + 12 + r - 11, y + h / 2 - 11, 22, stroke)
+        cx = x + 12 + 2 * r + (w - 12 - 2 * r) / 2 - 2
     if sub:
-        s += f'<text x="{x+w/2}" y="{y+h/2-4}" text-anchor="middle" font-family="Poppins" font-weight="600" font-size="{fs}" fill="#174374">{html.escape(title)}</text>'
-        s += f'<text x="{x+w/2}" y="{y+h/2+16}" text-anchor="middle" font-family="Open Sans" font-size="{fs-4}" fill="#5a7190">{html.escape(sub)}</text>'
+        s += f'<text x="{cx}" y="{y+h/2-4}" text-anchor="middle" font-family="Poppins" font-weight="600" font-size="{fs}" fill="#174374">{html.escape(title)}</text>'
+        s += f'<text x="{cx}" y="{y+h/2+16}" text-anchor="middle" font-family="Open Sans" font-size="{fs-4}" fill="#5a7190">{html.escape(sub)}</text>'
     else:
-        s += f'<text x="{x+w/2}" y="{y+h/2+6}" text-anchor="middle" font-family="Poppins" font-weight="600" font-size="{fs}" fill="#174374">{html.escape(title)}</text>'
+        s += f'<text x="{cx}" y="{y+h/2+6}" text-anchor="middle" font-family="Poppins" font-weight="600" font-size="{fs}" fill="#174374">{html.escape(title)}</text>'
     return s
 
 ARROW = '<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#7e95b1"/></marker></defs>'
@@ -96,14 +104,23 @@ def split_ts(item):
     t, _, s = item.partition("::")
     return t.strip(), s.strip()
 
+def split_tsi(item):
+    """title::sub with optional ':icon:' prefix -> (title, sub, icon)"""
+    t, s = split_ts(item)
+    ic, t = IC.explicit(t)
+    if ic == None and not item.strip().startswith(":none:"):
+        ic = IC.pick(t, s)
+    if t.startswith(":none:"): t = t[6:].strip()
+    return t, s, ic
+
 def flow_svg(spec):
-    cols = [[split_ts(i) for i in re.split(r",(?!\d)", c)] for c in spec.split(">")]
+    cols = [[split_tsi(i) for i in re.split(r",(?!\d)", c)] for c in spec.split(">")]
     fs = 17
-    widths = [max(max(tw(t, fs), tw(s, fs - 4)) + 34 for t, s in c) for c in cols]
+    widths = [max(max(tw(t, fs), tw(s, fs - 4)) + 34 + (46 if ic else 0) for t, s, ic in c) for c in cols]
     gap = 54
     total = sum(widths) + gap * (len(cols) - 1)
     scale = min(1.0, 1150 / total)
-    h = 70 if any(s for c in cols for _, s in c) else 54
+    h = 70 if any(s for c in cols for _, s, _ in c) else 56
     vg = 18
     maxn = max(len(c) for c in cols)
     H = maxn * h + (maxn - 1) * vg + 20
@@ -114,9 +131,9 @@ def flow_svg(spec):
         colh = len(c) * h + (len(c) - 1) * vg
         y0 = (H - colh) / 2
         cc = []
-        for bi, (t, s) in enumerate(c):
+        for bi, (t, s, ic) in enumerate(c):
             y = y0 + bi * (h + vg)
-            parts.append(box(x, y, w, h, t, s, PAL[ci % len(PAL)], fs))
+            parts.append(box(x, y, w, h, t, s, PAL[ci % len(PAL)], fs, ic))
             cc.append((x, y + h / 2, x + w))
         centers.append(cc)
         x += w + gap
@@ -130,34 +147,37 @@ def flow_svg(spec):
     return f'<svg viewBox="0 0 {W:.0f} {H:.0f}" width="{W*scale:.0f}" height="{H*scale:.0f}">{ARROW}{"".join(lines)}{"".join(parts)}</svg>'
 
 def stack_svg(spec):
-    items = [split_ts(i) for i in spec.split("|")]
+    items = [split_tsi(i) for i in spec.split("|")]
     W, h, g = 760, 62, 12
     H = len(items) * (h + g)
     p = []
-    for i, (t, s) in enumerate(items):
+    for i, (t, s, ic) in enumerate(items):
         inset = i * 26
         pal = PAL[(len(items) - 1 - i) % len(PAL)]
         p.append(f'<rect x="{inset}" y="{i*(h+g)}" width="{W-2*inset}" height="{h}" rx="10" fill="{pal[0]}" stroke="{pal[1]}" stroke-width="2"/>')
-        p.append(f'<text x="{inset+20}" y="{i*(h+g)+h/2+6}" font-family="Poppins" font-weight="700" font-size="19" fill="#174374">{html.escape(t)}</text>')
+        tx = inset + 20
+        if ic:
+            p.append(IC.g(ic, inset + 18, i * (h + g) + h / 2 - 12, 24, pal[1])); tx += 36
+        p.append(f'<text x="{tx}" y="{i*(h+g)+h/2+6}" font-family="Poppins" font-weight="700" font-size="19" fill="#174374">{html.escape(t)}</text>')
         p.append(f'<text x="{W-inset-20}" y="{i*(h+g)+h/2+6}" text-anchor="end" font-family="Open Sans" font-size="15" fill="#5a7190">{html.escape(s)}</text>')
     return f'<svg viewBox="0 0 {W} {H}" width="{W}" height="{H}">{"".join(p)}</svg>'
 
 def tree_svg(spec):
     parent, _, kids = spec.partition(">")
-    pt, ps = split_ts(parent)
-    ks = [split_ts(k) for k in re.split(r",(?!\d)", kids)]
+    pt, ps, pic = split_tsi(parent)
+    ks = [split_tsi(k) for k in re.split(r",(?!\d)", kids)]
     fs = 17
-    kw = max(max(tw(t, fs), tw(s, fs - 4)) + 34 for t, s in ks)
+    kw = max(max(tw(t, fs), tw(s, fs - 4)) + 34 + (46 if ic else 0) for t, s, ic in ks)
     g = 30
     W = max(len(ks) * kw + (len(ks) - 1) * g, 300) + 20
     h = 70
-    pw = max(tw(pt, fs), tw(ps, fs - 4)) + 50
-    p = [box(W / 2 - pw / 2, 10, pw, h, pt, ps, PAL[0], fs)]
+    pw = max(tw(pt, fs), tw(ps, fs - 4)) + 50 + (46 if pic else 0)
+    p = [box(W / 2 - pw / 2, 10, pw, h, pt, ps, PAL[0], fs, pic)]
     x0 = (W - (len(ks) * kw + (len(ks) - 1) * g)) / 2
-    for i, (t, s) in enumerate(ks):
+    for i, (t, s, ic) in enumerate(ks):
         x = x0 + i * (kw + g)
         p.insert(0, f'<path d="M{W/2} {10+h} C{W/2} {10+h+50},{x+kw/2} {150-50},{x+kw/2} {148}" fill="none" stroke="#7e95b1" stroke-width="2" marker-end="url(#ah)"/>')
-        p.append(box(x, 150, kw, h, t, s, PAL[2], fs))
+        p.append(box(x, 150, kw, h, t, s, PAL[2], fs, ic))
     H = 150 + h + 10
     return f'<svg viewBox="0 0 {W:.0f} {H}" width="{W:.0f}" height="{H}">{ARROW}{"".join(p)}</svg>'
 
@@ -182,10 +202,106 @@ def cover_art(seed):
     return "".join(p)
 
 # ---------------------------------------------------------------- body parser
+# ---------------------------------------------------------------- infographic blocks
+def lead(raw):
+    """'**Term**: text' or '**Question?** text' -> (title, text)"""
+    m = re.match(r"^\*\*(.+?)\*\*(:)?\s*(.*)$", raw)
+    if m and (m.group(2) or m.group(1).rstrip().endswith(("?", ".", "!"))) and m.group(3):
+        return m.group(1).rstrip("."), m.group(3)
+    return None, raw
+
+def fill_icons(cards):
+    """numbers for all when most items have no icon; else a neutral arrow for the gaps"""
+    have = sum(1 for c in cards if c[2])
+    if have < len(cards) / 2:
+        return [(t, x, None) for t, x, _ in cards]
+    return [(t, x, ic or "arrow") for t, x, ic in cards]
+
+def icard(title, text, ic, k):
+    bg, col = PAL[k % len(PAL)]
+    ib = f'<span class="ib">{IC.svg(ic)}</span>' if ic else f'<span class="ib num">{k+1}</span>'
+    h = f"<h4>{inline(title)}</h4>" if title else ""
+    p = f"<p>{inline(text)}</p>" if text else ""
+    return f'<div class="ii" style="--bg:{bg};--c:{col}">{ib}<div>{h}{p}</div></div>'
+
+def grid_cols(n, longest, incol):
+    if incol: return 1
+    if n in (2, 3) and longest <= 95: return n
+    if n == 4 and longest <= 45: return 4
+    if n == 4 and longest <= 110: return 2
+    if n in (5, 6) and longest <= 75: return 3
+    if n in (5, 6) and longest <= 110: return 2
+    return 1
+
+def ilist(cards, incol=False, cls=""):
+    """cards: [(title, text, icon)]"""
+    cards = fill_icons(cards)
+    longest = max(len(IC.strip((t or "") + " " + (x or ""))) for t, x, _ in cards)
+    n = grid_cols(len(cards), longest, incol)
+    body = "".join(icard(t, x, ic, k) for k, (t, x, ic) in enumerate(cards))
+    return f'<div class="ilist {cls}" style="--n:{n}">{body}</div>'
+
+def leads(items):
+    """split '**Term**: text' leads only when every item in the list has one"""
+    sp = [lead(x) for x in items]
+    return sp if all(t for t, _ in sp) else [(None, x) for x in items]
+
+def bullet_cards(items):
+    cards = []
+    exp = [IC.explicit(r) for r in items]
+    for (ic, _), (t, x) in zip(exp, leads([r for _, r in exp])):
+        if ic is None: ic = IC.pick(t or x, x)
+        cards.append((t, x, ic))
+    return cards
+
+def step_txt(tx):
+    t, x = tx
+    return (f"<h4>{inline(t)}</h4>" if t else "") + f"<p>{inline(x)}</p>"
+
+def steps_html(items, incol=False):
+    L = max(len(IC.strip(x)) for x in items)
+    if not incol and ((len(items) <= 3 and L <= 120) or (len(items) == 4 and L <= 90) or (len(items) == 5 and L <= 70)):
+        st = "".join(f'<div class="st" style="--c:{PAL[k % len(PAL)][1]};--bg:{PAL[k % len(PAL)][0]}"><b>{k+1}</b><div class="sx">{step_txt(x)}</div></div>' for k, x in enumerate(leads(items)))
+        return f'<div class="steps" style="--n:{len(items)}">{st}</div>'
+    st = "".join(f'<div class="tr" style="--c:{PAL[k % len(PAL)][1]}"><b>{k+1}</b><div class="sx">{step_txt(x)}</div></div>' for k, x in enumerate(leads(items)))
+    return f'<div class="tline">{st}</div>'
+
+NUMERIC = re.compile(r"^[\d,.\s%x×:+\-–]+$")
+
+def table_html(rows, info, incol, dense=False):
+    if (info and not dense and len(rows[0]) == 2 and 2 <= len(rows) - 1 <= 6
+            and all(len(IC.strip(c)) <= 110 for r in rows for c in r)
+            and not any(NUMERIC.match(IC.strip(r[0])) for r in rows[1:])
+            and all(len(r) == 2 for r in rows)):
+        cards = []
+        for r in rows[1:]:
+            ic, t = IC.explicit(r[0])
+            cards.append((t, r[1], ic or IC.pick(t, r[1])))
+        cap = f'<div class="tcap"><span>{inline(rows[0][0])}</span><i></i><span>{inline(rows[0][1])}</span></div>'
+        return cap + ilist(cards, incol, "tcards")
+    first = [IC.strip(r[0]) for r in rows[1:]]
+    picks = [IC.pick(c) for c in first]
+    use_ic = (info and len(rows) <= 9 and max(len(c) for c in first) <= 30
+              and sum(1 for x in picks if x) >= 0.6 * len(picks))
+    h = "".join(f"<th>{inline(c)}</th>" for c in rows[0])
+    b = ""
+    for k, r in enumerate(rows[1:]):
+        tds = []
+        for j, c in enumerate(r):
+            if j == 0 and use_ic:
+                tds.append(f'<td class="c0"><span class="ti">{IC.svg(picks[k] or "arrow")}</span>{inline(c)}</td>')
+            else:
+                tds.append(f'<td{" class=c0" if j == 0 else ""}>{inline(c)}</td>')
+        b += "<tr>" + "".join(tds) + "</tr>"
+    return f'<table class="t"><tr>{h}</tr>{b}</table>'
+
 def render_body(lines, ctx=None):
     """Generic block renderer. Returns HTML string."""
     out, i = [], 0
     para = []
+    info = bool(ctx and ctx.get("info"))
+    incol = False
+    dense = any(l.strip().startswith(("flow:", "stack:", "tree:", "```")) for l in lines)
     def flush():
         if para:
             out.append("<p>" + inline(" ".join(para)) + "</p>")
@@ -206,21 +322,38 @@ def render_body(lines, ctx=None):
         if s.startswith("### "):
             flush(); out.append(f"<h3>{inline(s[4:])}</h3>"); i += 1; continue
         if s == "<<":
-            flush(); cls = "two"
+            flush(); incol = True
             out.append('<div class="two"><div>'); i += 1; continue
         if s == "<<<":
-            flush(); out.append('<div class="two wide-left"><div>'); i += 1; continue
+            flush(); incol = True; out.append('<div class="two wide-left"><div>'); i += 1; continue
         if s == "||":
             flush(); out.append('</div><div>'); i += 1; continue
         if s == ">>":
-            flush(); out.append('</div></div>'); i += 1; continue
+            flush(); incol = False; out.append('</div></div>'); i += 1; continue
+        if s.startswith("stat:"):
+            flush(); st = []
+            while i < len(lines) and lines[i].strip().startswith("stat:"):
+                b = [x.strip() for x in lines[i].strip()[5:].split("|")]
+                ic = b[2] if len(b) > 2 and b[2] in IC.ICONS else IC.pick(b[1] if len(b) > 1 else b[0])
+                st.append((b[0], b[1] if len(b) > 1 else "", ic)); i += 1
+            h = ""
+            for k, (v, l, ic) in enumerate(st):
+                bg, col = PAL[k % len(PAL)]
+                h += (f'<div class="stat" style="--bg:{bg};--c:{col}">' + (f'<span class="ib">{IC.svg(ic)}</span>' if ic else "")
+                      + f'<div class="sv">{inline(v)}</div><div class="sl">{inline(l)}</div></div>')
+            out.append(f'<div class="stats" style="--n:{len(st)}">{h}</div>'); continue
+        if s.startswith("* "):
+            flush(); cards = []
+            while i < len(lines) and lines[i].strip().startswith("* "):
+                b = [x.strip() for x in lines[i].strip()[2:].split("|")]
+                ic = b[2] if len(b) > 2 and b[2] in IC.ICONS else IC.pick(b[0], b[1] if len(b) > 1 else "")
+                cards.append((b[0], b[1] if len(b) > 1 else "", ic)); i += 1
+            out.append(ilist(cards, incol)); continue
         if s.startswith("|"):
             flush(); rows = []
             while i < len(lines) and lines[i].strip().startswith("|"):
                 rows.append([c.strip() for c in lines[i].strip().strip("|").split("|")]); i += 1
-            h = "".join(f"<th>{inline(c)}</th>" for c in rows[0])
-            b = "".join("<tr>" + "".join(f"<td>{inline(c)}</td>" for c in r) + "</tr>" for r in rows[1:])
-            out.append(f'<table class="t"><tr>{h}</tr>{b}</table>'); continue
+            out.append(table_html(rows, info, incol, dense)); continue
         m = re.match(r"^(\d+)\.\s+(.*)", s)
         if s.startswith("- ") or m:
             flush(); tag = "ol" if m else "ul"; items = []
@@ -231,6 +364,10 @@ def render_body(lines, ctx=None):
                 elif tag == "ol" and mm: items.append(mm.group(2))
                 else: break
                 i += 1
+            if info and tag == "ul" and 2 <= len(items) <= 6:
+                out.append(ilist(bullet_cards(items), incol)); continue
+            if info and tag == "ol" and 2 <= len(items) <= 7:
+                out.append(steps_html(items, incol)); continue
             out.append(f"<{tag}>" + "".join(f"<li>{inline(x)}</li>" for x in items) + f"</{tag}>"); continue
         if s.startswith("[] "):
             flush(); items = []
@@ -329,7 +466,8 @@ def render_slide(kind, arg, lines, meta, num):
                  f'<div class="meta">Lecture {meta["lecture"]} · Week {meta["week"]} · {meta.get("co","")}</div></div>')
         return cls, inner
     if kind == "section":
-        return "section", f'<div class="c"><h2>{inline(arg)}</h2></div>'
+        sic = f'<div class="sic">{IC.svg(IC.pick(arg) or "arrow")}</div>'
+        return "section", f'<div class="c">{sic}<h2>{inline(arg)}</h2></div>'
     if kind == "statement":
         return "statement", f'<div class="c"><h2>{inline(" ".join(l.strip() for l in lines if l.strip()))}</h2></div>'
     if kind == "attendance":
@@ -340,8 +478,9 @@ def render_slide(kind, arg, lines, meta, num):
         return "", f'<div class="body"><h2>Homework check</h2>' + (f'<p class="sub">{inline(sub)}</p>' if sub else "") + render_body(lines) + "</div>"
     if kind in ("key", "watch", "note"):
         lbl = {"key": "Key idea", "watch": "Watch out", "note": "Note"}[kind]
+        bic = IC.svg({"key": "idea", "watch": "alert", "note": "book"}[kind], "bic")
         title = f"<h2>{inline(arg)}</h2>" if arg else ""
-        return "", f'<div class="body">{title}<div class="box {kind}"><div class="lbl">{lbl}</div>{render_body(lines)}</div></div>'
+        return "", f'<div class="body">{title}<div class="box {kind}">{bic}<div class="lbl">{lbl}</div>{render_body(lines)}</div></div>'
     if kind == "def":
         outs, rest = split_out(lines)
         code = []
@@ -415,7 +554,7 @@ def render_slide(kind, arg, lines, meta, num):
     kick, lines = pull(lines, "kicker:")
     sub, lines = pull(lines, "sub:")
     head = (f'<div class="kicker">{inline(kick)}</div>' if kick else "") + (f"<h2>{inline(arg)}</h2>" if arg else "") + (f'<p class="sub">{inline(sub)}</p>' if sub else "")
-    return "", f'<div class="body">{head}{render_body(lines)}</div>'
+    return "", f'<div class="body">{head}{render_body(lines, {"info": True})}</div>'
 
 def parse_session(path):
     text = path.read_text()

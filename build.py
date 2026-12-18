@@ -603,9 +603,19 @@ def build_ws(meta, ws_txt):
     i = 0
     while i < len(lines) and re.match(r"^(sub|starter):", lines[i].strip()):
         k, _, v = lines[i].strip().partition(":"); wmeta[k] = v.strip(); i += 1
+    # first pass: parts and counts for the header and roadmap
+    parts = []
+    for l in lines[i:]:
+        m = re.match(r"^## Part (\d+)\.\s*(.*)$", l.strip())
+        if m: parts.append((m.group(1), m.group(2)))
+    n_ex = sum(1 for l in lines if l.strip().startswith(("ex ", "exlist")))
+    n_chk = sum(1 for l in lines if l.strip().startswith("check |"))
+    mins = sum(int(x) for x in re.findall(r"\((\d+) min\)", ws_txt))
+    pal = PAL[0]
     para = []
     def flush():
         if para: body.append("<p>" + inline(" ".join(para)) + "</p>"); para.clear()
+    def sty(pl): return f'style="--bg:{pl[0]};--c:{pl[1]}"'
     while i < len(lines):
         s = lines[i].strip()
         if not s: flush(); i += 1; continue
@@ -614,43 +624,76 @@ def build_ws(meta, ws_txt):
             while i < len(lines) and not lines[i].strip().startswith("```"):
                 buf.append(lines[i]); i += 1
             body.append("<pre>" + html.escape("\n".join(buf)) + "</pre>"); i += 1; continue
-        if s.startswith("## "): flush(); body.append(f"<h2>{inline(s[3:])}</h2>")
-        elif s.startswith("#### "): flush(); body.append(f"<h4>{inline(s[5:])}</h4>")
+        if s.startswith("## "):
+            flush()
+            m = re.match(r"^Part (\d+)\.\s*(.*)$", s[3:])
+            if m:
+                k = int(m.group(1)) - 1; pal = PAL[k % len(PAL)]
+                ic = IC.pick(m.group(2)) or "pencil"
+                body.append(f'<h2 class="part" {sty(pal)}><b>{m.group(1)}</b><span class="pi">{IC.svg(ic)}</span><span><small>Part {m.group(1)}</small>{inline(m.group(2))}</span></h2>')
+            else:
+                ic = "book" if s[3:].strip().lower() == "notes" else (IC.pick(s[3:]) or "arrow")
+                pal = PAL[0]
+                body.append(f'<h2 class="part plain" {sty(pal)}><span class="pi">{IC.svg(ic)}</span><span>{inline(s[3:])}</span></h2>')
+        elif s.startswith("#### "):
+            flush(); t = s[5:]
+            ic, pl = ("star", PAL[5]) if "early" in t.lower() else (("target", PAL[2]) if "final" in t.lower() else ("arrow", PAL[0]))
+            body.append(f'<h4 class="sh" {sty(pl)}><span class="pi">{IC.svg(ic)}</span>{inline(t)}</h4>')
         elif s.startswith("ex "):
             flush(); exn += 1
-            n, _, q = s[3:].partition("|")
-            body.append(f'<div class="ex"><div class="h">EXERCISE {exn}</div><div class="q">{inline(q.strip())}' + '<div class="ln"></div>' * int(n.strip() or 1) + "</div></div>")
+            n, _, q = s[3:].partition("|"); q = q.strip()
+            tm = re.match(r"^([\d.]+)?\s*\((\d+) min\)\s*(.*)$", q)
+            num, pill = "", ""
+            if tm:
+                num = tm.group(1) or ""; pill = f'<span class="pill">{IC.svg("clock")}{tm.group(2)} min</span>'; q = tm.group(3)
+            else:
+                nm = re.match(r"^([\d.]+)\s+(.*)$", q)
+                if nm: num, q = nm.group(1), nm.group(2)
+            body.append(f'<div class="ex" {sty(pal)}><div class="h"><span class="pi">{IC.svg("pencil")}</span>EXERCISE {exn}'
+                        + (f'<em>{num}</em>' if num else "") + f'{pill}</div><div class="q">{inline(q)}'
+                        + '<div class="ln"></div>' * int(n.strip() or 1) + "</div></div>")
         elif s.startswith("exlist"):
             flush(); exn += 1; items = []; i += 1
             while i < len(lines) and re.match(r"^\d+\.", lines[i].strip()):
                 items.append(re.sub(r"^\d+\.\s*", "", lines[i].strip())); i += 1
-            body.append(f'<div class="ex"><div class="h">EXERCISE {exn}</div><div class="q"><ol>' + "".join(f"<li>{inline(x)}</li>" for x in items) + '</ol><div class="bigbox"></div></div></div>'); continue
+            body.append(f'<div class="ex final" {sty(PAL[2])}><div class="h"><span class="pi">{IC.svg("target")}</span>EXERCISE {exn}</div><div class="q"><ol>' + "".join(f"<li>{inline(x)}</li>" for x in items) + '</ol><div class="bigbox"></div></div></div>'); continue
         elif s.startswith("check |"):
-            flush(); body.append(f'<div class="chk"><div class="h">CHECK</div><div class="q">{inline(s[7:].strip())}<div class="init"><i></i> Instructor checked <u></u> initials</div></div></div>')
+            flush(); body.append(f'<div class="chk"><div class="h"><span class="pi">{IC.svg("check")}</span>CHECK</div><div class="q">{inline(s[7:].strip())}<div class="init"><i></i> Instructor checked <u></u> initials</div></div></div>')
         elif s.startswith("|"):
             flush(); rows = []
             while i < len(lines) and lines[i].strip().startswith("|"):
                 rows.append([c.strip() for c in lines[i].strip().strip("|").split("|")]); i += 1
             h = "".join(f"<th>{inline(c)}</th>" for c in rows[0])
             b = "".join("<tr>" + "".join(f"<td>{inline(c)}</td>" for c in r) + "</tr>" for r in rows[1:])
-            body.append(f"<table><tr>{h}</tr>{b}</table>"); continue
+            body.append(f'<table {sty(pal)}><tr>{h}</tr>{b}</table>'); continue
         elif s.startswith("- "):
             flush(); items = []
             while i < len(lines) and lines[i].strip().startswith("- "):
                 items.append(lines[i].strip()[2:]); i += 1
-            body.append('<ul class="notes">' + "".join(f"<li>{inline(x)}</li>" for x in items) + "</ul>"); continue
+            cards = "".join(f'<div class="nc" {sty(PAL[k % len(PAL)])}><span class="pi">{IC.svg(IC.pick(x) or "idea")}</span><p>{inline(x)}</p></div>' for k, x in enumerate(items))
+            body.append(f'<div class="notes">{cards}</div>'); continue
         else:
             para.append(s)
         i += 1
     flush()
-    starter = f'<p>{inline(wmeta["starter"])}</p>' if wmeta.get("starter") else ""
+    starter = f'<div class="starter"><span class="pi">{IC.svg("file")}</span><p>{inline(wmeta["starter"])}</p></div>' if wmeta.get("starter") else ""
+    road = ""
+    if parts:
+        road = '<div class="road">' + "".join(
+            f'<div class="rs" {sty(PAL[(int(n)-1) % len(PAL)])}><b>{n}</b><span class="pi">{IC.svg(IC.pick(t) or "pencil")}</span><p>{inline(t)}</p></div>'
+            for n, t in parts) + "</div>"
+    pl = lambda n, w: f"{w}{'' if n == 1 else 's'}"
+    facts = [(str(len(parts)), pl(len(parts), "part"), "layers"), (str(n_ex), pl(n_ex, "exercise"), "pencil"), (str(n_chk), pl(n_chk, "check"), "check")]
+    if mins: facts.append((f"{mins}", "min of timed work", "clock"))
+    fx = "".join(f'<div class="fact"><span class="pi">{IC.svg(ic)}</span><b>{v}</b><small>{l}</small></div>' for v, l, ic in facts)
     t = f'Lecture {meta["lecture"]}: {meta["title"]}'
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Worksheet · {html.escape(re.sub(r"[*`]", "", t))}</title><link rel="stylesheet" href="../assets/worksheet.css?v={VER}"></head><body>
 <div class="tools"><a href="worksheet.pdf" target="_blank">PDF</a><button onclick="print()">Print</button></div>
-<div class="page"><div class="eyebrow">{COURSE} | Worksheet</div><h1>{inline(t)}</h1><div class="wsub">{inline(wmeta.get("sub",""))}</div>
+<div class="page"><div class="band"><div class="lno"><small>Lecture</small>{meta["lecture"]}</div><div class="bt"><div class="eyebrow">{COURSE} · Worksheet · Week {meta["week"]} · {meta.get("co","")}</div><h1>{inline(meta["title"])}</h1><div class="wsub">{inline(wmeta.get("sub",""))}</div></div></div>
+<div class="facts">{fx}</div>
 <div class="who"><b style="font-weight:400">Name</b><span></span><b style="font-weight:400">Roll no.</b><span></span><b style="font-weight:400">Date</b><span></span></div>
-{starter}{chr(10).join(body)}<div class="foot">etl-{meta["id"]} · {COURSE} · Lecture {meta["lecture"]} worksheet</div></div></body></html>'''
+{starter}{road}{chr(10).join(body)}<div class="foot">etl-{meta["id"]} · {COURSE} · Lecture {meta["lecture"]} worksheet</div></div></body></html>'''
 
 # ---------------------------------------------------------------- hub
 def build_hub(entries):

@@ -1,203 +1,276 @@
-title: Idempotency, duplicates and late data
+title: Cloud data architecture
 lecture: 20
-co: CO3
-reading: T1 Ch. 7; R3 Ch. 5
+co: CO4
+reading: T1 Ch. 4; T1 Ch. 6
 
 == attendance 3
-Sit with the same partner as last class.
-1. Open the same starter folder as in the last lecture.
-2. Keep your Lecture 19 worksheet beside you.
-3. Compare one answer with your partner.
+Sign in to the AWS console with the course account (or your own free-tier account). Open S3 and check you can see the bucket list. Do not create anything yet.
 
 == homework
 sub: Post-class items from Lecture 19
-[] Write the MERGE for one day of changes, with the dedup step first
-[] Read R3 Ch. 5
-> One thing that did not work? Say it now. Someone else had the same problem.
+[] Lab 6: scheduled job, rerun-safety test
+[] Permissions matrix for the case-study tables
+[] T3 Ch. 13
+> Who granted SELECT on all of Silver to analysts? We talk about why that is risky today.
 
-== story office | Did we sell everything twice?
-where: Friday, 8:30 AM · finance desk
-Farah: Thursday's revenue is exactly double. To the last rupee.
-Kabir: The job failed at 2 AM, so I ran it again. That is all I did!
-Meera: And it had already written the rows before it failed.
-Kabir: So a rerun is dangerous?
-Meera: Only if the job was not built for it.
-> Today: jobs you can run twice without fear.
+== story serverroom | Do we buy more servers?
+where: Budget meeting · slide 14
+Joseph: Storage is full. Kabir says we need twelve more servers.
+Farah: But the servers sit idle for twenty-two hours a day!
+Kabir: They hold the data. If we switch them off, the data goes too.
+Meera: That was true in 2010. In the cloud, the data stays and the machines come and go.
+> Split storage from compute, and the budget looks different.
 
-== section Idempotency, duplicates and late data
+== section Separating storage from compute
 
-== real elevator | Press the lift button five times
-One press: the lift comes = Run once
-Five presses: still one lift = Idempotent: same result
-A vending machine gives five drinks = Append: five copies
-Nervous people press again = Schedulers retry after failure
-> Build jobs like lift buttons, not like vending machines.
+== real warehouse | Own the godown, hire the trucks
+Godown keeps goods day and night = Object storage
+Trucks hired only for delivery hours = Compute clusters
+Ten transporters, one godown = Many engines, one copy of data
+Goods must travel to the truck = Every read crosses the network
+> You do not buy a truck for every shelf you add.
 
-== def Idempotent pipeline
-A pipeline that gives the same final result whether a run happens once or many times with the same input. Reruns after a failure are then safe.
-```text
-run 1 for 2026-03-04  -> Silver has 49,631 + 1,860 rows
-run 2 for 2026-03-04  -> Silver still has 49,631 + 1,860 rows
-```
-= MERGE on a key is idempotent. A plain append is not.
+== slide The old way: storage and compute together
+- Hadoop clusters stored data (HDFS) on the same machines that processed it
+- To store more, you bought more machines, even if CPUs sat idle
+- To process faster, you bought more machines, and had to rebalance the data
+- Turning the cluster off meant losing access to the data
+> BazaarKart's data grows 60 GB a month; its heavy processing happens 2 hours a night. Paying for both all day is wasteful.
+
+== slide The cloud way: separate them
+flow: Spark job cluster, Databricks SQL warehouse, Airflow worker > Network > Object storage::S3 · ADLS · GCS
+| | Storage | Compute |
+| Lifetime | permanent | minutes to hours |
+| Scales by | bytes stored | cores and memory while running |
+| Pay for | GB per month | per second or hour of running |
+| Shared by | every engine and team | one job or one team |
 
 == mcq q1
-Which one is idempotent?
-opt: Send an email
-opt: Add 1 to a counter
-opt: Overwrite the partition for that day
-opt: Append the day's rows
-ans: C | Overwriting the same day gives the same table every time you run it.
+Which is a benefit of separating storage from compute?
+opt: Storage becomes more expensive but faster
+opt: Data is deleted when the cluster stops
+opt: Many engines can share one copy of the data, and compute can be shut down when idle
+opt: Reads never cross the network
+ans: C | Independent scaling and shared storage are the point.
 
-== slide Append is not idempotent
-| Operation | Run the same batch twice |
-| `mode("append")` | every row twice |
-| `mode("overwrite")` of the whole table | correct, but rewrites all history |
-| Overwrite only that day's partition | correct and cheap |
-| MERGE on the business key | correct |
-```python
-(day_df.write.mode("overwrite")
-   .option("replaceWhere", "order_date = '2026-03-04'")
-   .saveAsTable("bazaarkart.silver.orders_daily"))
+== key
+Separation means many engines can read one copy of the data, compute can be sized per job and shut down after, and storage grows without buying servers. The cost is that every read crosses the network.
+
+== slide What the separation buys BazaarKart
+| Workload | Compute | Runs |
+| Nightly Silver and Gold | job cluster, 8 workers | 2 hours a night |
+| Analyst SQL | SQL warehouse, auto-stop 10 min | office hours |
+| Returns model training | GPU cluster | weekly, 3 hours |
+| Diwali live view | small streaming cluster | sale week only |
+> All four read the same tables in S3. None of them needs the others to be running.
+
+== section Object storage in a data lake
+
+== real lockers | A locker room, not a bookshelf
+You hand over the bag, you get a number = Put an object, get a key
+You cannot fold one shirt inside a locked bag = No partial edits
+To change it: take it out, put a new one = Write the whole object again
+"Folder" is only what you write on the tag = Prefix in the key
+> Simple, cheap and huge. But it is not a hard disk.
+
+== def Object storage
+A storage service that keeps data as objects (bytes plus metadata) in buckets, addressed by a key. It is cheap, very durable and scales without limits, but you cannot edit part of an object or rename a folder cheaply.
+```text
+s3://bazaarkart-lake/raw/orders/order_date=2026-03-03/part-0001.json
+     bucket          key ------------------------------------------>
 ```
+= S3 is designed for 99.999999999 percent (11 nines) durability.
+
+== slide Object storage against a file system
+| | Local or network file system | Object storage |
+| Folders | real directories | only a prefix in the key |
+| Rename a folder | instant | copy every object, then delete |
+| Edit part of a file | yes | no: write the whole object again |
+| Listing a million files | fast | slow, paginated |
+| Capacity | fixed by disks | practically unlimited |
+| Cost per TB-month | high | low |
 
 == mcq q2
-A job appends the day's orders to Silver. It fails after writing and is rerun. What is the result?
-opt: Correct: Delta prevents duplicates
-opt: The first write is rolled back automatically
-opt: The rerun fails
-opt: That day's orders appear twice
-ans: D | The first append committed. Append is not idempotent; use MERGE or replaceWhere.
+Why is renaming a "folder" slow on S3?
+opt: S3 has a limit of 10 folders
+opt: Renames need a Spark cluster
+opt: S3 encrypts folders
+opt: Folders are only key prefixes, so every object must be copied to a new key and deleted
+ans: D | There are no real directories in object storage.
 
-== slide Where duplicates come from
-- The source sends the same event twice (a retry after a timeout)
-- The same file is dropped into the landing folder twice
-- A pipeline run fails after writing and is rerun
-- A CDC tool replays from an earlier position after a restart
-> Assume every source will send duplicates eventually. Deduplicate on a business key, never on "the whole row looks the same".
+== slide Why table formats matter here
+- No atomic rename on object storage means "write to temp, rename" commits are unsafe
+- Delta's log commits by writing one new log file, which object stores do atomically
+- Listing thousands of files is slow; Delta reads the file list from the log instead
+- Immutable objects suit Delta's "never edit, add new files" design
+> The lakehouse table formats were designed around object storage limits.
 
 == mcq q3
-How should you remove duplicate orders?
-opt: By row number in the file
-opt: By the business key, order_id
-opt: By file name
-opt: Compare the whole row
-ans: B | A retry can differ in one column, such as load time. The business key does not change.
+Why does Delta read its file list from the log instead of listing S3?
+opt: Listing many objects is slow and does not show which files are committed
+opt: S3 deletes files after listing
+opt: Listing is not allowed on S3
+opt: The log is encrypted
+ans: A | The log is faster and is the source of truth for committed files.
 
-== real letterbox | A letter posted on the 3rd, delivered on the 6th
-Date written on the letter = Business date (order_date)
-Date it reached you = Arrival date (ingest date)
-You add it to the story of the 3rd = MERGE into the right day
-Then you correct the old summary = Rebuild Gold for that date
-> Late is normal. Ignoring late is the bug.
-
-== def Late-arriving data
-Records that arrive after the run for their business date has finished, for example a shipment update for 3 March that lands on 6 March.
-```text
-order 88004  order_date 2026-03-03  arrives 2026-03-06
-```
-= If Gold for 3 March was built on 4 March, it is now wrong.
-
-== slide Handling late data
-| Approach | How |
-| MERGE into Silver by key | late updates land in the right row whatever day they arrive |
-| Reprocess a window of Gold | each run rebuilds Gold for the last N days, not only yesterday |
-| Track affected dates | collect the `order_date` values in today's changes and rebuild only those |
-| Set a cut-off | after N days, corrections go to an adjustments table |
-```python
-dates = [r.order_date for r in changes_today.select("order_date").distinct().collect()]
-rebuild_gold_for(dates)
-```
+== slide Zones in the lake
+stack: Curated::Gold tables · consumers read here | Processed::Silver tables · clean Delta | Raw::Bronze · exact copies of source data | Landing::files as sources drop them
+| Zone | Prefix | Format | Retention |
+| Landing | `s3://bazaarkart-landing/` | CSV, JSON as sent | 7 days |
+| Raw | `s3://bazaarkart-lake/raw/` | Delta (Bronze) | years |
+| Processed | `s3://bazaarkart-lake/silver/` | Delta | years |
+| Curated | `s3://bazaarkart-lake/gold/` | Delta | as consumers need |
 
 == mcq q4
-Which design best handles shipment updates that arrive up to 5 days late?
-opt: Rebuild Gold only for yesterday
-opt: Append late records to Gold
-opt: MERGE Silver by key and rebuild Gold for the dates in the day's changes
-opt: Drop late records
-ans: C | Silver is fixed by key; Gold is rebuilt for every affected date.
+Which zone should external sources be allowed to write to?
+opt: Curated
+opt: Landing only
+opt: Processed
+opt: All zones
+ans: B | Sources drop files in landing; only the pipeline writes the lake zones.
 
-== predict What happens to Gold?
-```text
-Gold daily_city_revenue is rebuilt only for yesterday each night.
-On 6 March, 120 delivered updates arrive for orders dated 3 March.
-```
-= 3 March stays wrong forever
-Silver is correct after the MERGE, but Gold for 3 March is never rebuilt. Rebuild the affected dates, or a rolling window such as the last 7 days.
+== section Connecting storage to Spark and Databricks
 
-== handson 15 Make the load incremental
-where: Lab 6 notebook `03_incremental` · start in class, finish at home
-1. Read the three new batches from the landing volume into Bronze (append, with `_ingested_at` and `_source_file`).
-2. Select changes since the watermark in `ops.load_state`.
-3. Deduplicate to the latest change per `order_id`.
-4. MERGE into Silver with delete, newer-wins update and insert. Then advance the watermark.
-5. Rerun step 2 to 4 with the same batch. Compare `COUNT(*)` and a checksum of Silver before and after.
+== slide Spark reads S3 through a connector
 ```python
-checksum = spark.table(t).select(F.sum(F.hash(*cols))).first()[0]
+# open-source Spark with the hadoop-aws (s3a) connector
+spark = (SparkSession.builder
+  .config("spark.hadoop.fs.s3a.aws.credentials.provider",
+          "com.amazonaws.auth.InstanceProfileCredentialsProvider")
+  .getOrCreate())
+orders = spark.read.json("s3a://bazaarkart-landing/orders/2026-03-03/")
 ```
-@ The second run leaves Silver with the same row count and checksum.
-answers: Extra slides A1
+~ `s3a://` is the Hadoop connector scheme. On EMR and Databricks, `s3://` paths work directly.
 
-== checkpoint Checkpoint 1
-? Think | Batch 2 was dropped into landing twice under different file names. Does your pipeline double count?
-! Bronze holds both copies (it keeps everything), but the dedup on `order_id` and the MERGE make Silver correct. If you deduplicated on file name only, you would double count.
-
-== takeaways
-Idempotent steps make reruns safe; rebuild Gold for the dates late data touched.
-Deduplicate on the business key, never on the file name or the whole row.
-Late data is normal: record the arrival date, and file it under the business date.
+== slide Databricks and S3 with Unity Catalog
+flow: IAM role::trusts Databricks > Storage credential::wraps the role > External location::s3 path + credential > Tables and volumes
+```sql
+CREATE EXTERNAL LOCATION bk_lake
+  URL 's3://bazaarkart-lake/'
+  WITH (STORAGE CREDENTIAL bk_lake_role);
+GRANT READ FILES, WRITE FILES ON EXTERNAL LOCATION bk_lake TO `etl_service`;
+```
+~ No access keys in notebooks: the credential is an IAM role that Databricks assumes.
 
 == mcq q5
-A shipment update for 3 March arrives on 6 March. Which Gold date do you rebuild?
-opt: 3 March
-opt: 6 March
-opt: Only yesterday
-opt: None
-ans: A | Gold is by business date, so the day the order belongs to must be rebuilt.
+How should a Databricks job get access to an S3 bucket?
+opt: Make the bucket public
+opt: Email the files
+opt: Access keys in the notebook
+opt: An IAM role through a storage credential or instance profile
+ans: D | Roles give temporary credentials without secrets in code.
 
-== statement
-Next lecture: running this every night by itself. *Databricks Workflows and governance*.
+== watch
+Never paste AWS access keys into a notebook or commit them to Git. Bots scan public GitHub for keys within minutes, and the bill arrives before you notice. Use IAM roles, instance profiles or Unity Catalog storage credentials.
 
-== explore
-+ Delta change data feed | Read row-level changes from a Delta table for the next layer. | https://docs.delta.io/latest/delta-change-data-feed.html
+== predict Where should this job run?
+```text
+Bucket: s3://bazaarkart-lake in ap-south-1 (Mumbai)
+Option A: Databricks workspace in ap-south-1
+Option B: Databricks workspace in us-east-1 (cheaper compute)
+Job reads 400 GB a night
+```
+= Option A
+Cross-region transfer is charged per GB and adds latency on every read. 400 GB a night across regions costs more than the compute saving.
+
+== handson 12 Sketch the cloud architecture
+where: `starter/etl-s15/architecture.md` (or paper), in pairs · start in class, finish at home
+1. Draw the BazaarKart platform: sources, landing bucket, lake bucket with zones, Databricks compute, Airflow, consumers.
+2. Label each arrow with what moves and how often.
+3. For each compute box, write when it runs and when it is off.
+4. Mark where credentials live: which role reads which bucket.
+5. List the S3 prefixes for each zone with the partition columns.
+@ One diagram with every box labelled, arrows with frequencies, and a prefix list. This becomes the Lab 7 deliverable.
+answers: Extra slides A2
+
+== takeaways
+Cloud platforms keep data in object storage and spin compute up and down per workload.
+Object storage is cheap and durable but has no real folders, no partial edits and slow listings.
+Table formats like Delta commit through a log because object storage cannot rename atomically.
+Connect compute to storage with roles, never keys, and keep both in the same region.
 
 == thanks
-- Rerun-safety test: same batch run twice, identical row count and checksum, with screenshots (20 min)
-- Add late-data handling: rebuild Gold for affected dates (20 min)
-- Read R3 Ch. 5 (25 min)
-next: Lecture 21: Databricks Workflows and governance.
+- Finish the architecture diagram with prefixes and credentials (20 min)
+- Read T1 Ch. 4, the section on cost and separation (20 min)
+next: Lecture 21: AWS S3, data layout and access.
 
 == appendix
 
-== slide A1. Check values for Lab 6
-| Item | Value |
-| Rows in the three batches | 3,950 |
-| After dedup to latest per order | 3,418 |
-| MERGE: inserted / updated / deleted | 1,860 / 1,512 / 46 |
-| Silver rows after | 51,445 |
-| Silver rows after the rerun | 51,445, same checksum |
+== slide A1. Object storage services
+| Cloud | Service | URI scheme |
+| AWS | S3 | `s3://bucket/key` |
+| Azure | ADLS Gen2 | `abfss://container@account.dfs.core.windows.net/path` |
+| Google Cloud | Cloud Storage | `gs://bucket/key` |
+
+== slide A2. A model architecture
+flow: App DB · App events · Warehouse CSV > Landing bucket > Bronze · Silver · Gold::lake bucket > BI · ML · Apps
+| Compute | When it runs |
+| Databricks job cluster | 02:00 to 04:00 nightly |
+| SQL warehouse | 09:00 to 20:00, auto-stop |
+| Airflow scheduler | always on, small |
+
+== slide A3. Prefix plan
+```text
+s3://bazaarkart-landing/orders/ingest_date=2026-03-03/
+s3://bazaarkart-landing/clicks/ingest_date=2026-03-03/hour=09/
+s3://bazaarkart-lake/raw/orders/            (Delta, Bronze)
+s3://bazaarkart-lake/silver/orders_clean/   (Delta, partitioned by order_date)
+s3://bazaarkart-lake/gold/daily_city_revenue/
+```
+
+== watch
+Separate storage makes egress and request costs matter. Reading S3 from compute in another region, or another cloud, adds transfer fees and latency. Keep compute in the same region as the bucket.
+
+== checkpoint Checkpoint 1
+? Think | A teammate suggests one bucket for everything "to keep it simple". What would you split, and why?
+! Landing from the lake: different writers (external sources) and different retention (7 days). Separate buckets make it easy to give sources write-only access to landing and nothing else.
+
+== explore
++ Fundamentals of Data Engineering Ch. 4 | Choosing technologies: cost, separation of storage and compute, serverless.
++ Fundamentals of Data Engineering Ch. 6 | Object storage, its consistency and why it underpins the lake.
++ Databricks external locations | How Unity Catalog connects to S3 with storage credentials. | https://docs.databricks.com/aws/en/connect/unity-catalog/cloud-storage/
 
 === worksheet
-sub: The rerun-safe incremental load
-starter: Starter: Lab 6 notebook `starter/etl-s13/03_incremental`, your landing volume and `ops.load_state`.
+sub: The BazaarKart cloud architecture
+starter: Starter files: `starter/etl-s15/architecture.md`. Use paper for the diagram if you prefer.
 
-## Part 1. Rerun-safety test
-| | Row count | Checksum |
-| Silver after run 1 | | |
-| Silver after run 2 (same batch) | | |
-check | Both rows are identical.
-ex 2 | 1.1 (2 min) Replace the MERGE with an append and repeat the test. What changes?
+## Part 1. Storage and compute
+| Workload | Compute type | When it runs | Reads which zone |
+| Nightly Silver and Gold | job cluster | 02:00 to 04:00 | raw, processed |
+| Analyst SQL | | | |
+| Returns model training | | | |
+| Diwali live view | | | |
+ex 2 | 1.1 (2 min) One thing separation gives you and one thing it costs:
 
-## Part 2. Late data
-ex 3 | 2.1 (4 min) Batch 3 contains updates for orders dated 3 March. Write the code that finds the affected dates and rebuilds Gold only for them.
+## Part 2. Object storage
+| Operation | Cheap or expensive on S3 | Why |
+| Write a new object | | |
+| Rename a prefix with 10,000 objects | | |
+| Change one line inside an object | | |
+| List 1 million objects | | |
+
+## Part 3. Architecture diagram
+ex 6 | 3.1 (8 min) Draw the platform: sources, landing, lake zones, compute, Airflow, consumers. Label every arrow with what moves and how often. Mark where each role has access.
+check | Every compute box says when it is off.
+
+## Part 4. Prefixes
+| Zone | Bucket and prefix | Format | Partition columns | Retention |
+| Landing | | | | |
+| Raw | | | | |
+| Processed | | | | |
+| Curated | | | | |
 
 #### If you finish early
-ex 2 | 2.2 Rewrite Bronze ingestion with Auto Loader (`availableNow`). Drop the same file twice. How many times is it loaded?
+ex 2 | 4.1 Estimate the monthly S3 storage cost for 3 years of orders as Delta (38 GB a year) at 0.025 USD per GB-month.
 
 #### Final check
 exlist
-1. What makes a step idempotent, with one example that is and one that is not:
-2. How your pipeline handles a late update for an earlier date:
+1. Why compute and storage are separated in the cloud:
+2. Two limits of object storage and how Delta works around them:
+3. Where credentials live in your design, and why not in notebooks:
 
 ## Notes
-- Append is not idempotent; MERGE on a key and `replaceWhere` overwrites are.
+- Storage: permanent, cheap, shared. Compute: temporary, sized per job.
+- Object storage has keys, not folders. Renames copy; objects are not edited in place.
+- Zones: landing, raw, processed, curated. Sources write only to landing.
+- Same region for compute and storage. Roles, not keys.

@@ -1,7 +1,7 @@
-title: Designing Gold tables, and mid-semester review
+title: Idempotency, duplicates and late data
 lecture: 18
 co: CO3
-reading: T3 Ch. 9; T1 Ch. 8
+reading: T1 Ch. 7; R3 Ch. 5
 
 == attendance 3
 Sit with the same partner as last class.
@@ -11,174 +11,193 @@ Sit with the same partner as last class.
 
 == homework
 sub: Post-class items from Lecture 17
-[] Write the row rules for Silver and what happens when each fails
-[] Check that good plus quarantined equals the candidates
+[] Write the MERGE for one day of changes, with the dedup step first
+[] Read R3 Ch. 5
 > One thing that did not work? Say it now. Someone else had the same problem.
 
-== story whiteboard | Make me a table with everything
-where: Wednesday, 3 PM · request number 47
-Arjun: Just give me one table with everything in it.
-Meera: What decision will you take with it?
-Arjun: Which city gets the next campaign.
-Meera: Then you need one row per city per week, and three numbers. Not everything.
-> Start from the question. The table designs itself.
+== story office | Did we sell everything twice?
+where: Friday, 8:30 AM · finance desk
+Farah: Thursday's revenue is exactly double. To the last rupee.
+Kabir: The job failed at 2 AM, so I ran it again. That is all I did!
+Meera: And it had already written the rows before it failed.
+Kabir: So a rerun is dangerous?
+Meera: Only if the job was not built for it.
+> Today: jobs you can run twice without fear.
 
-== section Designing Gold outputs
+== section Idempotency, duplicates and late data
 
-== real scoreboard | A scoreboard answers one question
-Who is winning? = The question behind the Gold table
-One line per batter = The grain
-Runs, balls, wickets = The measures
-Ball-by-ball notes stay in the scorer's book = Details stay in Silver
-> Nobody wants 300 deliveries on the board. They want the score.
+== real elevator | Press the lift button five times
+One press: the lift comes = Run once
+Five presses: still one lift = Idempotent: same result
+A vending machine gives five drinks = Append: five copies
+Nervous people press again = Schedulers retry after failure
+> Build jobs like lift buttons, not like vending machines.
 
-== slide Start from the question
-1. Who uses it, and what decision does it support?
-2. What is the grain: one row per what?
-3. Which measures, with which exact definitions?
-4. How fresh must it be, and how far back?
-5. Which Silver tables feed it?
-> "Revenue" must be defined once: delivered orders only? Including shipping? After returns? Write it in the table comment.
+== def Idempotent pipeline
+A pipeline that gives the same final result whether a run happens once or many times with the same input. Reruns after a failure are then safe.
+```text
+run 1 for 2026-03-04  -> Silver has 49,631 + 1,860 rows
+run 2 for 2026-03-04  -> Silver still has 49,631 + 1,860 rows
+```
+= MERGE on a key is idempotent. A plain append is not.
 
 == mcq q1
-Which is the best grain for a finance dashboard showing revenue per city per day?
-opt: One row per order line
-opt: One row per customer
-opt: One row per date and city
-opt: One row per order
-ans: C | The grain matches how the dashboard reads the data.
+Which one is idempotent?
+opt: Send an email
+opt: Add 1 to a counter
+opt: Overwrite the partition for that day
+opt: Append the day's rows
+ans: C | Overwriting the same day gives the same table every time you run it.
 
-== slide A Gold table, defined
-```sql sm
-CREATE OR REPLACE TABLE bazaarkart.gold.daily_city_revenue
-COMMENT 'Delivered order revenue in INR, excluding shipping and returns, by order date and city'
-AS SELECT order_date, city,
-          COUNT(*)                      AS delivered_orders,
-          SUM(amount)                   AS revenue_inr,
-          COUNT(DISTINCT customer_id)   AS customers,
-          ROUND(SUM(amount) / COUNT(*), 2) AS avg_order_value
-FROM bazaarkart.silver.orders_clean
-WHERE status = 'DELIVERED'
-GROUP BY order_date, city;
+== slide Append is not idempotent
+| Operation | Run the same batch twice |
+| `mode("append")` | every row twice |
+| `mode("overwrite")` of the whole table | correct, but rewrites all history |
+| Overwrite only that day's partition | correct and cheap |
+| MERGE on the business key | correct |
+```python
+(day_df.write.mode("overwrite")
+   .option("replaceWhere", "order_date = '2026-03-04'")
+   .saveAsTable("bazaarkart.silver.orders_daily"))
 ```
 
 == mcq q2
-What must be written in the comment of a revenue Gold table?
-opt: The exact definition of revenue
-opt: The cluster size
-opt: The password
-opt: Who likes it
-ans: A | Delivered only? With shipping? After returns? Define it once, in words.
+A job appends the day's orders to Silver. It fails after writing and is rerun. What is the result?
+opt: Correct: Delta prevents duplicates
+opt: The first write is rolled back automatically
+opt: The rerun fails
+opt: That day's orders appear twice
+ans: D | The first append committed. Append is not idempotent; use MERGE or replaceWhere.
 
-== slide Dimensional thinking in Gold
-| Fact | Dimensions |
-| order lines: qty, amount | date, product, customer, city, seller |
-- Facts are events with numbers; dimensions describe them
-- Gold tables are often a fact joined to its dimensions, aggregated to a grain
-- Keep dimension tables (products, customers) in Silver or Gold for reuse
-~ T1 Ch. 8 covers Kimball, Inmon and Data Vault models. For this course, facts, dimensions and grain are enough.
+== slide Where duplicates come from
+- The source sends the same event twice (a retry after a timeout)
+- The same file is dropped into the landing folder twice
+- A pipeline run fails after writing and is rerun
+- A CDC tool replays from an earlier position after a restart
+> Assume every source will send duplicates eventually. Deduplicate on a business key, never on "the whole row looks the same".
 
 == mcq q3
-In "orders by city and date", what is CITY?
-opt: A primary key
-opt: A dimension
-opt: A fact
-opt: A file format
-ans: B | Facts are events with numbers. Dimensions describe them: city, date, product.
+How should you remove duplicate orders?
+opt: By row number in the file
+opt: By the business key, order_id
+opt: By file name
+opt: Compare the whole row
+ans: B | A retry can differ in one column, such as load time. The business key does not change.
 
-== real jewellery | Gold is shaped for one customer
-Gold bar in the vault = Silver data, reusable
-Ring made for one finger = Gold table made for one use
-The bill lists weight and purity = Table comment defines the measures
-New customer? Make a new ring = New use case, new Gold table
-> Do not melt finance's ring to make marketing's necklace.
+== real letterbox | A letter posted on the 3rd, delivered on the 6th
+Date written on the letter = Business date (order_date)
+Date it reached you = Arrival date (ingest date)
+You add it to the story of the 3rd = MERGE into the right day
+Then you correct the old summary = Rebuild Gold for that date
+> Late is normal. Ignoring late is the bug.
 
-== handson 15 Finish the medallion for orders
-where: Lab 5 notebook `02_medallion` · start in class, finish at home
-1. Rebuild `silver.orders_clean` from Bronze with deduplication on `order_id` (latest `_ingested_at`).
-2. Add the four row rules. Route failures to `silver.orders_quarantine` with a `_reason`. Use coalesce so nulls fail.
-3. Check that good plus quarantined equals the candidates.
-4. Build `silver.order_lines` (items joined to clean orders and products).
-5. Build `gold.daily_city_revenue` with a table comment that defines revenue.
-@ Counts that add up, a quarantine table with reasons, and one Gold table with a comment.
-answers: Extra slides A2
+== def Late-arriving data
+Records that arrive after the run for their business date has finished, for example a shipment update for 3 March that lands on 6 March.
+```text
+order 88004  order_date 2026-03-03  arrives 2026-03-06
+```
+= If Gold for 3 March was built on 4 March, it is now wrong.
 
-== checkpoint Checkpoint 1
-? Think | Marketing wants revenue including cancelled orders "to see demand". Change the Gold table?
-! No. Create a separate Gold table (for example `gold.daily_city_demand`) with its own definition. Changing the existing one would silently change finance's numbers.
+== slide Handling late data
+| Approach | How |
+| MERGE into Silver by key | late updates land in the right row whatever day they arrive |
+| Reprocess a window of Gold | each run rebuilds Gold for the last N days, not only yesterday |
+| Track affected dates | collect the `order_date` values in today's changes and rebuild only those |
+| Set a cut-off | after N days, corrections go to an adjustments table |
+```python
+dates = [r.order_date for r in changes_today.select("order_date").distinct().collect()]
+rebuild_gold_for(dates)
+```
 
 == mcq q4
-Silver is wrong because a cleaning rule had a bug. What do you do?
-opt: Fix Gold by hand
-opt: Ask the source team to resend three years of data
-opt: Delete Bronze
-opt: Fix the rule and rebuild Silver from Bronze, then Gold from Silver
-ans: D | Layers make the fix a rebuild, not a manual patch.
+Which design best handles shipment updates that arrive up to 5 days late?
+opt: Rebuild Gold only for yesterday
+opt: Append late records to Gold
+opt: MERGE Silver by key and rebuild Gold for the dates in the day's changes
+opt: Drop late records
+ans: C | Silver is fixed by key; Gold is rebuilt for every affected date.
+
+== predict What happens to Gold?
+```text
+Gold daily_city_revenue is rebuilt only for yesterday each night.
+On 6 March, 120 delivered updates arrive for orders dated 3 March.
+```
+= 3 March stays wrong forever
+Silver is correct after the MERGE, but Gold for 3 March is never rebuilt. Rebuild the affected dates, or a rolling window such as the last 7 days.
+
+== handson 15 Make the load incremental
+where: Lab 6 notebook `03_incremental` · start in class, finish at home
+1. Read the three new batches from the landing volume into Bronze (append, with `_ingested_at` and `_source_file`).
+2. Select changes since the watermark in `ops.load_state`.
+3. Deduplicate to the latest change per `order_id`.
+4. MERGE into Silver with delete, newer-wins update and insert. Then advance the watermark.
+5. Rerun step 2 to 4 with the same batch. Compare `COUNT(*)` and a checksum of Silver before and after.
+```python
+checksum = spark.table(t).select(F.sum(F.hash(*cols))).first()[0]
+```
+@ The second run leaves Silver with the same row count and checksum.
+answers: Extra slides A1
+
+== checkpoint Checkpoint 1
+? Think | Batch 2 was dropped into landing twice under different file names. Does your pipeline double count?
+! Bronze holds both copies (it keeps everything), but the dedup on `order_id` and the MERGE make Silver correct. If you deduplicated on file name only, you would double count.
 
 == takeaways
-Design each Gold table from its consumer: grain, measures with exact definitions, freshness.
-Consumers read Gold; each layer can be rebuilt from the one below.
+Idempotent steps make reruns safe; rebuild Gold for the dates late data touched.
+Deduplicate on the business key, never on the file name or the whole row.
+Late data is normal: record the arrival date, and file it under the business date.
 
 == mcq q5
-Quick revision: which operation causes a shuffle?
-opt: withColumn
-opt: filter
-opt: select
-opt: groupBy
-ans: D | groupBy is a wide transformation. Rows with the same key must meet in one partition.
+A shipment update for 3 March arrives on 6 March. Which Gold date do you rebuild?
+opt: 3 March
+opt: 6 March
+opt: Only yesterday
+opt: None
+ans: A | Gold is by business date, so the day the order belongs to must be rebuilt.
 
 == statement
-Mid-semester exam next: Lectures 1 to 18. After it, we make the pipeline *incremental*.
+Next lecture: running this every night by itself. *Databricks Workflows and governance*.
 
 == explore
-+ What is the medallion architecture | Databricks' short reference page. | https://docs.databricks.com/aws/en/lakehouse/medallion
++ Delta change data feed | Read row-level changes from a Delta table for the next layer. | https://docs.delta.io/latest/delta-change-data-feed.html
 
 == thanks
-- Graded assignment 2: medallion design with layer rules, validation checks and one Gold table for analytics. Due Sunday 11:59 PM (3 hours)
-- Revise Lectures 1 to 18 for the mid-semester exam
-next: Mid-semester exam on Lectures 1 to 18, then Lecture 19: Incremental loads, CDC and MERGE.
+- Rerun-safety test: same batch run twice, identical row count and checksum, with screenshots (20 min)
+- Add late-data handling: rebuild Gold for affected dates (20 min)
+- Read R3 Ch. 5 (25 min)
+next: Lecture 19: Databricks Workflows and governance.
 
 == appendix
 
-== slide A1. Assignment 2 rubric
-| Criterion | Marks |
-| Layer rules written for Bronze, Silver and Gold | 2 |
-| Bronze to Silver code with dedup and typed columns | 2 |
-| Validation: row and table rules, quarantine, counts add up | 3 |
-| Gold table: grain, definitions in a comment, correct numbers | 2 |
-| Short design note: why this grain and these rules | 1 |
-| Total | 10 |
-
-== slide A2. Check values for the hands-on
-| Item | Value on the sample |
-| Silver candidates after dedup | 49,940 |
-| Good rows (with test orders removed) | 49,631 |
-| Quarantined rows, including null-rule rows | 309 |
-| `gold.daily_city_revenue` rows | 280 (7 days x 40 cities) |
-
-== slide A3. Mid-semester exam scope
-| Lectures | Topics |
-| 1 to 3 | lifecycle, batch and streaming, ETL and ELT, distribution trade-offs |
-| 4 and 5 | driver and executors, jobs, stages, tasks, lazy evaluation |
-| 6 to 9 | DataFrames, plans, pushdown, joins, windows, UDFs |
-| 10 to 12 | partitions, broadcast, skew, caching, tuning method |
-| 13 to 18 | Databricks, storage layout, Delta Lake, medallion |
+== slide A1. Check values for Lab 6
+| Item | Value |
+| Rows in the three batches | 3,950 |
+| After dedup to latest per order | 3,418 |
+| MERGE: inserted / updated / deleted | 1,860 / 1,512 / 46 |
+| Silver rows after | 51,445 |
+| Silver rows after the rerun | 51,445, same checksum |
 
 === worksheet
-sub: The medallion for BazaarKart orders
-starter: Starter: workspace notebook `02_medallion` (Lab 5) and your Bronze and Silver tables from Lecture 16.
+sub: The rerun-safe incremental load
+starter: Starter: Lab 6 notebook `starter/etl-s13/03_incremental`, your landing volume and `ops.load_state`.
 
-## Part 1. Gold
-ex 3 | 1.1 (4 min) Write the table comment for `gold.daily_city_revenue`: the exact definition of revenue and the grain.
-ex 2 | 1.2 (2 min) Marketing wants revenue including cancelled orders. What do you build, and why not change your table?
+## Part 1. Rerun-safety test
+| | Row count | Checksum |
+| Silver after run 1 | | |
+| Silver after run 2 (same batch) | | |
+check | Both rows are identical.
+ex 2 | 1.1 (2 min) Replace the MERGE with an append and repeat the test. What changes?
+
+## Part 2. Late data
+ex 3 | 2.1 (4 min) Batch 3 contains updates for orders dated 3 March. Write the code that finds the affected dates and rebuilds Gold only for them.
 
 #### If you finish early
-ex 2 | 1.3 Add a table rule: today's row count within 30 percent of the 7-day average. What should the pipeline do when it fails?
+ex 2 | 2.2 Rewrite Bronze ingestion with Auto Loader (`availableNow`). Drop the same file twice. How many times is it loaded?
 
 #### Final check
 exlist
-1. The five questions you ask before designing a Gold table:
+1. What makes a step idempotent, with one example that is and one that is not:
+2. How your pipeline handles a late update for an earlier date:
 
 ## Notes
-- Bronze: raw plus metadata. Silver: clean, typed, deduplicated, conformed. Gold: purpose-built aggregates.
-- Define every Gold measure in words, in the table comment.
+- Append is not idempotent; MERGE on a key and `replaceWhere` overwrites are.

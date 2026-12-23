@@ -1,201 +1,375 @@
-title: Delta Lake: MERGE, time travel and housekeeping
+title: Medallion architecture and Gold tables
 lecture: 16
 co: CO3
-reading: T2 Ch. 9; T3 Ch. 3
+reading: T3 Ch. 9; T1 Ch. 8
 
 == attendance 3
-Sit with the same partner as last class.
-1. Open the same starter folder as in the last lecture.
-2. Keep your Lecture 15 worksheet beside you.
-3. Compare one answer with your partner.
+Open your Lab 5 notebook `02_medallion`. Check that `bronze.orders` and `silver.orders_clean` exist in your schema:
+```sql
+SHOW TABLES IN bazaarkart.<your_schema>;
+```
 
 == homework
 sub: Post-class items from Lecture 15
-[] Open `_delta_log` of one table and read two commit files
-[] Produce the schema enforcement error on purpose and save it
-[] Read T3 Ch. 3
-> One thing that did not work? Say it now. Someone else had the same problem.
+[] Lab 5 part 1: Bronze and Silver orders, enforcement error, MERGE
+[] Graded assignment 2 started
+[] T3 Ch. 3
+> How many rows did your MERGE update? If it was not 2,214, check your join key.
 
-== story office | Can you undo last night?
-where: Thursday, 8 AM · somebody ran the wrong script
-Kabir: I may have loaded yesterday's file into Silver with all amounts multiplied by 100.
-Farah: May have?!
-Kabir: Definitely have.
-Meera: Breathe. Delta remembers every version. We can go back to last night in one line.
-> Update, insert and undo, safely.
+== story meeting | Four teams, four revenue numbers
+where: Monthly review · CEO in the room
+Farah: Revenue is 4.1 crore.
+Arjun: My sheet says 4.9.
+Nandini: I have 3.8, after returns.
+Meera: Everyone read a different table. We need layers, and one place that is allowed to answer.
+> Three layers, three levels of trust.
 
-== section MERGE and time travel
+== section Bronze, Silver and Gold
 
-== real trainboard | How a reservation list gets updated
-Waiting list becomes confirmed = WHEN MATCHED: UPDATE
-New passenger books = WHEN NOT MATCHED: INSERT
-PNR number = The merge key
-One final chart for the coach = One atomic commit
-> Nobody writes a second list with the changes. The same list is updated.
+== real cotton | From the cotton field to your shirt
+Raw cotton, seeds and all = Bronze: exactly as it arrived
+Clean, even yarn = Silver: cleaned and deduplicated
+A shirt in your size = Gold: made for one use
+Shirt does not fit? Go back to the yarn = Rebuild Gold from Silver
+> Nobody wears raw cotton. Nobody throws it away either.
 
-== def MERGE
-An upsert: match incoming rows to the table on a key, update the matches and insert the rest, in one atomic commit.
-```sql
-MERGE INTO bazaarkart.silver.orders_clean AS t
-USING updates AS s
-ON t.order_id = s.order_id
-WHEN MATCHED THEN UPDATE SET *
-WHEN NOT MATCHED THEN INSERT *;
-```
-= Status changes (PLACED to DELIVERED) update rows; new orders insert.
+== slide The medallion layers
+stack: Gold::business-ready aggregates for one purpose | Silver::cleaned · conformed · deduplicated · joined | Bronze::raw data as it arrived · plus load metadata
+flow: Sources > Bronze > Silver > Gold > BI · ML · apps
+~ T3 Ch. 9. The names come from Databricks; the idea (raw, staged, curated) is older.
+
+== slide What each layer promises
+| | Bronze | Silver | Gold |
+| Content | exactly what the source sent | clean, typed, deduplicated records | aggregates and features for a use case |
+| Grain | as the source | one row per business entity or event | one row per reporting unit (day, city) |
+| Schema | loose, source columns plus metadata | enforced, documented | stable, agreed with consumers |
+| Who reads it | data engineers | engineers, analysts, data scientists | dashboards, reports, models |
+| Rebuildable from | the source (sometimes not at all) | Bronze | Silver |
 
 == mcq q1
-What does `WHEN NOT MATCHED THEN INSERT *` do in a MERGE?
-opt: Inserts source rows whose key is not in the target
-opt: Fails the MERGE
-opt: Deletes rows not in the source
-opt: Updates every row
-ans: A | Unmatched source rows are new and get inserted.
+Which layer should keep every record exactly as the source sent it?
+opt: Bronze
+opt: Gold
+opt: Silver
+opt: None of them
+ans: A | Bronze is the complete raw record, with load metadata.
 
-== slide MERGE in Python
-```python
-from delta.tables import DeltaTable
-t = DeltaTable.forName(spark, "bazaarkart.silver.orders_clean")
-(t.alias("t")
-  .merge(updates.alias("s"), "t.order_id = s.order_id")
-  .whenMatchedUpdate(condition="s.updated_at > t.updated_at", set={"status": "s.status", "updated_at": "s.updated_at"})
-  .whenNotMatchedInsertAll()
-  .execute())
-```
-~ The condition stops an older update from overwriting a newer one. Lecture 19 builds on this.
+== slide Silver: the work of cleaning
+- Cast types and parse timestamps
+- Deduplicate on the business key (`order_id`), keeping the latest version
+- Standardise values: cities, payment methods, statuses
+- Drop or quarantine records that fail rules (test orders, negative amounts)
+- Join reference data: product category, customer tier
+> Silver is where most of the engineering effort goes, and where most quality checks live (Lecture 25).
+
+== slide Gold: built for a question
+| Gold table | Grain | Consumer |
+| `gold.daily_city_revenue` | date, city | finance dashboard |
+| `gold.category_sales_weekly` | week, category | category managers |
+| `gold.customer_features` | customer | returns model |
+| `gold.diwali_live` | 5-minute window, city | marketing live view |
+> Many small, clear Gold tables beat one giant table that tries to answer everything.
+
+== key
+Each layer is a contract about trust. Bronze promises completeness, Silver promises correctness at the record level, Gold promises meaning for one use. Write the rules down; that is assignment 2.
 
 == mcq q2
-In MERGE ... ON t.order_id = s.order_id, what is order_id?
-opt: A file name
-opt: The key that matches old and new rows
-opt: A partition
-opt: A password
-ans: B | Matching keys are updated. Keys not found in the table are inserted.
+The CEO's dashboard should read from...
+opt: Kabir's laptop
+opt: Gold
+opt: Bronze
+opt: Landing files
+ans: B | Gold tables have an agreed definition. That is why everyone gets the same number.
 
-== real album | Turn back the pages of the album
-Each photo has a date = Each version has a timestamp
-Look at the house in 2010 = VERSION AS OF
-Compare then and now = Audit a change
-Throw away old albums, lose the memory = VACUUM removes old versions
-> You can only visit the pages you kept.
+== section Moving and validating data between layers
 
-== def Time travel
-Querying a table as it was at an earlier version or timestamp, by replaying the log only up to that point.
-```sql
-DESCRIBE HISTORY bazaarkart.silver.orders_clean;
-SELECT COUNT(*) FROM bazaarkart.silver.orders_clean VERSION AS OF 3;
-SELECT * FROM bazaarkart.silver.orders_clean TIMESTAMP AS OF '2026-03-03 06:00';
-RESTORE TABLE bazaarkart.silver.orders_clean TO VERSION AS OF 3;
+== real mailsort | What the post office does with a bad address
+Letter with a clear PIN code = Row that passes the rules
+Address cannot be read = Row that fails a rule
+Kept aside with a note, not burned = Quarantine table with _reason
+Corrected and sent again = Fixed and replayed
+> A lost letter is a complaint. A quarantined letter is a to-do item.
+
+== slide Bronze to Silver, as code
+```python sm
+w = Window.partitionBy("order_id").orderBy(F.desc("_ingested_at"))
+silver = (spark.table("bazaarkart.bronze.orders")
+  .withColumn("rn", F.row_number().over(w)).filter("rn = 1").drop("rn")
+  .filter(F.col("customer_id") != 0)
+  .withColumn("city", F.initcap(F.trim("city")))
+  .withColumn("amount", F.col("amount").cast("double"))
+  .withColumn("order_date", F.to_date("order_ts")))
 ```
-= Undo a bad load, audit a change, or reproduce last week's report.
+
+== slide Validation rules at the boundary
+| Rule | Type | Action on failure |
+| `order_id` not null and unique | key | quarantine the row |
+| `amount` between 1 and 5,00,000 | validity | quarantine |
+| `status` in the allowed set | validity | quarantine |
+| `order_ts` not in the future | validity | quarantine |
+| Row count today within 30 percent of last 7-day average | volume | stop the pipeline, alert |
+~ Row rules decide what happens to one record. Table rules decide whether the whole batch may continue.
+
+== def Quarantine table
+A table that holds records which failed validation, with the reason, so they are not lost and can be fixed and replayed.
+```python
+rules = (F.col("order_id").isNotNull() & F.col("amount").between(1, 500000)
+         & F.col("status").isin(STATUSES))
+good = silver_candidates.filter(rules)
+bad  = silver_candidates.filter(~rules).withColumn("_reason", reason_expr)
+bad.write.mode("append").saveAsTable("bazaarkart.silver.orders_quarantine")
+```
+= Nothing disappears silently.
 
 == mcq q3
-Which command restores a table after a bad load at version 12?
-opt: `OPTIMIZE t`
-opt: `DROP TABLE t`
-opt: `RESTORE TABLE t TO VERSION AS OF 11`
-opt: `VACUUM t RETAIN 0 HOURS`
-ans: C | RESTORE rewinds the table to an earlier version in a new commit.
+A rule rejects orders with amount above 5 lakh. What should happen to those rows?
+opt: Move them to Gold
+opt: Delete them
+opt: Write them to a quarantine table with the reason
+opt: Keep them in Silver anyway
+ans: C | Quarantine keeps them visible and replayable without polluting Silver.
 
-== slide Housekeeping: OPTIMIZE and VACUUM
-| Command | What it does |
-| `OPTIMIZE t` | compacts small files into larger ones (a new version, same data) |
-| `OPTIMIZE t ZORDER BY (city)` | compacts and co-locates by city for better skipping |
-| `VACUUM t RETAIN 168 HOURS` | deletes files no longer referenced by versions newer than 7 days |
-| `DESCRIBE HISTORY t` | lists versions, operations and who ran them |
+== section Designing Gold outputs
+
+== real scoreboard | A scoreboard answers one question
+Who is winning? = The question behind the Gold table
+One line per batter = The grain
+Runs, balls, wickets = The measures
+Ball-by-ball notes stay in the scorer's book = Details stay in Silver
+> Nobody wants 300 deliveries on the board. They want the score.
+
+== slide Start from the question
+1. Who uses it, and what decision does it support?
+2. What is the grain: one row per what?
+3. Which measures, with which exact definitions?
+4. How fresh must it be, and how far back?
+5. Which Silver tables feed it?
+> "Revenue" must be defined once: delivered orders only? Including shipping? After returns? Write it in the table comment.
 
 == mcq q4
-Which command joins many small files into bigger ones?
-opt: OPTIMIZE
-opt: DESCRIBE HISTORY
-opt: VACUUM
-opt: RESTORE
-ans: A | OPTIMIZE compacts files. VACUUM deletes files that no version needs.
+Which is the best grain for a finance dashboard showing revenue per city per day?
+opt: One row per order line
+opt: One row per customer
+opt: One row per date and city
+opt: One row per order
+ans: C | The grain matches how the dashboard reads the data.
 
-== watch
-VACUUM removes the files old versions need. After `VACUUM t RETAIN 168 HOURS`, time travel to versions older than 7 days fails. The default retention is 7 days for a reason; do not lower it to "save space" on a table someone may need to restore.
+== slide A Gold table, defined
+```sql sm
+CREATE OR REPLACE TABLE bazaarkart.gold.daily_city_revenue
+COMMENT 'Delivered order revenue in INR, excluding shipping and returns, by order date and city'
+AS SELECT order_date, city,
+          COUNT(*)                      AS delivered_orders,
+          SUM(amount)                   AS revenue_inr,
+          COUNT(DISTINCT customer_id)   AS customers,
+          ROUND(SUM(amount) / COUNT(*), 2) AS avg_order_value
+FROM bazaarkart.silver.orders_clean
+WHERE status = 'DELIVERED'
+GROUP BY order_date, city;
+```
+
+== slide Dimensional thinking in Gold
+| Fact | Dimensions |
+| order lines: qty, amount | date, product, customer, city, seller |
+- Facts are events with numbers; dimensions describe them
+- Gold tables are often a fact joined to its dimensions, aggregated to a grain
+- Keep dimension tables (products, customers) in Silver or Gold for reuse
+~ T1 Ch. 8 covers Kimball, Inmon and Data Vault models. For this course, facts, dimensions and grain are enough.
 
 == mcq q5
-You ran VACUUM with 7 days retention. Can you query the version from 20 days ago?
-opt: Yes, always
-opt: Yes, but slowly
-opt: Only on weekends
-opt: No, its files may be gone
-ans: D | VACUUM deletes the old files that time travel depends on.
+In "orders by city and date", what is CITY?
+opt: A primary key
+opt: A dimension
+opt: A fact
+opt: A file format
+ans: B | Facts are events with numbers. Dimensions describe them: city, date, product.
 
-== handson 15 Your first Bronze, Silver and Gold
-where: notebook `delta_basics`, then Lab 5 notebook `02_medallion` · start in class, finish at home
-1. Load raw orders into `bronze.orders` as Delta, exactly as they arrived, plus `_ingested_at`.
-2. Build `silver.orders_clean` from Bronze with your Lecture 8 cleaning.
-3. Try appending a batch where `amount` is a string. Copy the error. Then append the batch with `coupon_code` using `mergeSchema`.
-4. MERGE `updates_0304.csv` (status changes and new orders) into Silver. Record rows updated and inserted from `DESCRIBE HISTORY`.
-5. Query Silver `VERSION AS OF` the version before the MERGE. Compare delivered counts.
-@ Three Delta tables, the enforcement error, a MERGE with counts and a time-travel query.
+== handson 12 Finish the medallion for orders
+where: Lab 5 notebook `02_medallion` · start in class, finish at home
+1. Rebuild `silver.orders_clean` from Bronze with deduplication on `order_id` (latest `_ingested_at`).
+2. Add the four row rules. Route failures to `silver.orders_quarantine` with a `_reason`. Use coalesce so nulls fail.
+3. Check that good plus quarantined equals the candidates.
+4. Build `silver.order_lines` (items joined to clean orders and products).
+5. Build `gold.daily_city_revenue` with a table comment that defines revenue.
+@ Counts that add up, a quarantine table with reasons, and one Gold table with a comment.
 answers: Extra slides A2
 
-== checkpoint Checkpoint 1
-? Think | The MERGE ran twice by mistake with the same updates file. What happened to the table?
-! The second run matched every row to the same values: updates rewrote identical data and nothing new was inserted. The result is the same table (with one more version). MERGE on a key is naturally safe to rerun, which is why we use it in Lecture 19.
-
 == takeaways
-MERGE upserts on a key in one commit; time travel reads or restores earlier versions.
-OPTIMIZE compacts files; VACUUM deletes unreferenced files and limits how far back you can travel.
-
-== statement
-Next lecture: organising Delta tables into layers. *Bronze, Silver, Gold*.
-
-== explore
-+ Delta Lake transaction log protocol | The exact format of the log, if you are curious. | https://github.com/delta-io/delta/blob/master/PROTOCOL.md
+Bronze keeps everything as it arrived; Silver holds clean, deduplicated records; Gold answers specific questions.
+Validate at the boundary into Silver with row rules and table rules, and quarantine failures instead of dropping them.
+Design each Gold table from its consumer: grain, measures with exact definitions, freshness.
+Consumers read Gold; each layer can be rebuilt from the one below.
 
 == thanks
-- Lab 5, part 1: Bronze and Silver for orders, with the enforcement error and MERGE (30 min)
-- Start Graded assignment 2: medallion design, due before Lecture 19
-- Read T3 Ch. 3 (25 min)
-next: Lecture 17: Medallion architecture: Bronze, Silver and Gold.
+- Graded assignment 2: medallion design with layer rules, validation checks and one Gold table for analytics. Due Sunday 11:59 PM (3 hours)
+- Revise Lectures 1 to 16 for the mid-semester exam
+next: Mid-semester exam on Lectures 1 to 16, then Lecture 17: Incremental loads, CDC and MERGE.
 
 == appendix
 
-== slide A1. Delta commands from today
-| Command | Purpose |
-| `DESCRIBE DETAIL t` | location, format, size, number of files |
-| `DESCRIBE HISTORY t` | versions and operations |
-| `SELECT ... VERSION AS OF n` | read an old version |
-| `RESTORE TABLE t TO VERSION AS OF n` | roll back |
-| `OPTIMIZE t [ZORDER BY (c)]` | compact files |
-| `VACUUM t RETAIN 168 HOURS` | delete old unreferenced files |
+== slide A1. Assignment 2 rubric
+| Criterion | Marks |
+| Layer rules written for Bronze, Silver and Gold | 2 |
+| Bronze to Silver code with dedup and typed columns | 2 |
+| Validation: row and table rules, quarantine, counts add up | 3 |
+| Gold table: grain, definitions in a comment, correct numbers | 2 |
+| Short design note: why this grain and these rules | 1 |
+| Total | 10 |
 
 == slide A2. Check values for the hands-on
 | Item | Value on the sample |
-| `bronze.orders` rows | 50,000 |
-| `silver.orders_clean` rows | 49,631 |
-| MERGE: rows updated | 2,214 |
-| MERGE: rows inserted | 1,860 |
-| Delivered before / after MERGE | 38,904 / 41,118 |
+| Silver candidates after dedup | 49,940 |
+| Good rows (with test orders removed) | 49,631 |
+| Quarantined rows, including null-rule rows | 309 |
+| `gold.daily_city_revenue` rows | 280 (7 days x 40 cities) |
+
+== slide A3. Mid-semester exam scope
+| Lectures | Topics |
+| 1 and 2 | lifecycle, batch and streaming, ETL and ELT, distribution trade-offs |
+| 3 and 4 | driver and executors, jobs, stages, tasks, lazy evaluation |
+| 5 to 8 | DataFrames, plans, pushdown, joins, windows, UDFs |
+| 9 to 11 | partitions, broadcast, skew, caching, tuning method |
+| 12 to 16 | Databricks, storage layout, Delta Lake, medallion |
+
+== def Bronze layer
+The landing zone in table form: source data stored with minimal change, plus columns that say where and when it came from. Nothing is dropped.
+```python
+(raw.withColumn("_ingested_at", F.current_timestamp())
+    .withColumn("_source_file", F.col("_metadata.file_path"))
+    .write.mode("append").saveAsTable("bazaarkart.bronze.orders"))
+```
+= If the cleaning logic was wrong, you rebuild Silver from Bronze. If Bronze was wrong, you may have lost the data for good.
+
+== mcq x1
+Where do we remove duplicate orders?
+opt: In the dashboard
+opt: In Bronze
+opt: On the way from Bronze to Silver
+opt: We never remove them
+ans: C | Bronze keeps everything. Silver has one clean row per order.
+
+== watch
+Do not let dashboards read Bronze or Silver directly "just this once". The day the cleaning rule changes, the dashboard breaks or shows numbers nobody agreed on. Consumers read Gold, or a Silver table that is explicitly published.
+
+== recap
+? Explain | Why does Bronze keep records that are obviously bad, such as test orders?
+! Bronze is the complete record of what arrived. If a rule is wrong (a real customer flagged as test), you can rebuild Silver from Bronze. Filtering at Bronze loses that ability.
+? Apply | Which layer should the finance dashboard's revenue by city come from?
+! Gold: a table such as `gold.daily_city_revenue` with an agreed definition of revenue.
+
+== watch
+`filter(~rules)` misses rows where a rule evaluates to null, for example `amount` null in `between`. Neither `good` nor `bad` gets them. Wrap rules with `F.coalesce(rule, F.lit(False))` so null counts as a failure.
+
+== predict Do the counts add up?
+```text
+silver_candidates:   49,940
+good (passed rules): 49,631
+bad (quarantine):       262
+```
+= No: 47 rows are missing
+49,631 + 262 = 49,893. The 47 rows had a null in a rule, so they matched neither filter. The coalesce fix sends them to quarantine.
+
+== mcq x2
+Why do rows sometimes vanish between `filter(rules)` and `filter(~rules)`?
+opt: Quarantine tables have a row limit
+opt: The filters run on different executors
+opt: Spark drops duplicates
+opt: Rules that evaluate to null are neither true nor false, so both filters exclude the row
+ans: D | Null in a boolean expression is excluded by filter; coalesce it to false.
+
+== story whiteboard | Make me a table with everything
+where: Wednesday, 3 PM · request number 47
+Arjun: Just give me one table with everything in it.
+Meera: What decision will you take with it?
+Arjun: Which city gets the next campaign.
+Meera: Then you need one row per city per week, and three numbers. Not everything.
+> Start from the question. The table designs itself.
+
+== mcq x3
+What must be written in the comment of a revenue Gold table?
+opt: The exact definition of revenue
+opt: The cluster size
+opt: The password
+opt: Who likes it
+ans: A | Delivered only? With shipping? After returns? Define it once, in words.
+
+== real jewellery | Gold is shaped for one customer
+Gold bar in the vault = Silver data, reusable
+Ring made for one finger = Gold table made for one use
+The bill lists weight and purity = Table comment defines the measures
+New customer? Make a new ring = New use case, new Gold table
+> Do not melt finance's ring to make marketing's necklace.
+
+== checkpoint Checkpoint 1
+? Think | Marketing wants revenue including cancelled orders "to see demand". Change the Gold table?
+! No. Create a separate Gold table (for example `gold.daily_city_demand`) with its own definition. Changing the existing one would silently change finance's numbers.
+
+== mcq x4
+Silver is wrong because a cleaning rule had a bug. What do you do?
+opt: Fix Gold by hand
+opt: Ask the source team to resend three years of data
+opt: Delete Bronze
+opt: Fix the rule and rebuild Silver from Bronze, then Gold from Silver
+ans: D | Layers make the fix a rebuild, not a manual patch.
+
+== mcq x5
+Quick revision: which operation causes a shuffle?
+opt: withColumn
+opt: filter
+opt: select
+opt: groupBy
+ans: D | groupBy is a wide transformation. Rows with the same key must meet in one partition.
+
+== explore
++ Delta Lake: The Definitive Guide Ch. 9 | Architecting your lakehouse: the medallion architecture in depth.
++ Fundamentals of Data Engineering Ch. 8 | Queries, modelling and transformation: grain, facts, dimensions.
++ What is the medallion architecture | Databricks' short reference page. | https://docs.databricks.com/aws/en/lakehouse/medallion
 
 === worksheet
-sub: Delta tables for the retail case
-starter: Starter: workspace notebooks `starter/etl-s11/delta_basics` and `02_medallion`, files `updates_0304.csv`, `orders_bad_type.csv`, `orders_with_coupon.csv`.
+sub: The medallion for BazaarKart orders
+starter: Starter: workspace notebook `02_medallion` (Lab 5) and your Bronze and Silver tables from Lecture 15.
 
-## Part 1. MERGE
-| Metric from DESCRIBE HISTORY | Value |
-| numTargetRowsUpdated | |
-| numTargetRowsInserted | |
-| Silver rows after | |
-ex 2 | 1.1 (2 min) Run the MERGE a second time. What changed in the table, and why?
+## Part 1. Which layer
+| Table or rule | Layer |
+| Raw orders with `_ingested_at` and `_source_file` | Bronze |
+| Orders deduplicated on `order_id` | |
+| Revenue per city per day for finance | |
+| Order lines joined with product category | |
+| Customer features for the returns model | |
+ex 2 | 1.1 (2 min) Why must Bronze keep test orders?
 
-## Part 2. Time travel
-| Query | Delivered count |
-| Silver `VERSION AS OF` before the MERGE | |
-| Silver now | |
-ex 2 | 2.1 (2 min) After `VACUUM RETAIN 168 HOURS`, which of these queries could stop working, and when?
+## Part 2. Rules
+Write each rule as a PySpark expression. The first row is an example.
+| Rule | Expression |
+| order_id present | `F.col("order_id").isNotNull()` |
+| amount between 1 and 5,00,000 | |
+| status in the allowed set | |
+| order_ts not in the future | |
+
+## Part 3. Counts
+| Item | Count |
+| Silver candidates | |
+| Good rows | |
+| Quarantined rows | |
+| Good plus quarantined | |
+check | Good plus quarantined equals the candidates.
+ex 2 | 3.1 (2 min) The most common `_reason` in your quarantine table, and an example row:
+
+## Part 4. Gold
+ex 3 | 4.1 (4 min) Write the table comment for `gold.daily_city_revenue`: the exact definition of revenue and the grain.
+ex 2 | 4.2 (2 min) Marketing wants revenue including cancelled orders. What do you build, and why not change your table?
 
 #### If you finish early
-ex 2 | 2.2 Run `OPTIMIZE` on Silver. How many files before and after (`DESCRIBE DETAIL`)?
+ex 2 | 4.3 Add a table rule: today's row count within 30 percent of the 7-day average. What should the pipeline do when it fails?
 
 #### Final check
 exlist
-1. One use of time travel in a real pipeline:
+1. What Bronze, Silver and Gold each promise:
+2. Why failed records go to quarantine instead of being dropped:
+3. The five questions you ask before designing a Gold table:
 
 ## Notes
-- `MERGE INTO ... WHEN MATCHED UPDATE ... WHEN NOT MATCHED INSERT` upserts atomically.
-- `VERSION AS OF`, `TIMESTAMP AS OF`, `RESTORE`. VACUUM limits how far back you can go.
+- Bronze: raw plus metadata. Silver: clean, typed, deduplicated, conformed. Gold: purpose-built aggregates.
+- Row rules route records; table rules stop the batch.
+- Coalesce rule expressions so null counts as a failure.
+- Define every Gold measure in words, in the table comment.

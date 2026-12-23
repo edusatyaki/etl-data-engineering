@@ -1,327 +1,326 @@
-title: Spark performance tuning
+title: Working in Databricks
 lecture: 12
-co: CO2
-reading: T2 Ch. 7; R2 Ch. 18 and 19
+co: CO3
+reading: R3 Ch. 1
 
 == attendance 3
-Open the notebook and the assignment brief side by side:
-```bash
-cd etl-course/starter/etl-s08
-jupyter lab tuning.ipynb
-open assignment1_brief.md
+Sign in to the course Databricks workspace (Free Edition is fine). Import the starter folder:
+```text
+Workspace > Import > URL: <course-repo-url>/starter/etl-s09
 ```
+Your instructor shares the workspace link on the LMS.
 
 == homework
 sub: Post-class items from Lecture 11
-[] Four-run table: baseline, AQE off, broadcast, salted
-[] Graded assignment 1 started
-[] T2 Ch. 7, joins
-> Which run won? By how much? Without the number, the claim does not count.
+[] Graded assignment 1 submitted
+[] R2 Ch. 19
+> One change in your report that did not help: what did the metrics say?
 
-== story nightoffice | "I changed five settings and it is faster!"
-where: Wednesday, 9 PM · office
-Kabir: I changed five settings and the job is faster!
-Meera: Which one helped?
-Kabir: ...all of them?
-Farah: In finance, if I say "some expense went down", I lose my job.
-> No measurement, no claim. Today we tune with evidence.
+== story coworking | It works on my laptop
+where: Monday, 10 AM · the shared table
+Nandini: Your notebook does not run on my machine.
+Kabir: It works on mine!
+Dev: Which Spark version? Which Java? Which folder?
+Meera: Enough. We are moving to one shared workspace, where someone else looks after the machines.
+> Same Spark you know. Less plumbing.
 
-== slide Graded assignment 1
-kicker: Due before Lecture 13
-Take the BazaarKart daily pipeline (clean orders, join items, products and sellers, revenue by category and seller) and make it faster.
-- A **baseline** run with its time and Spark UI evidence
-- At least **three changes**, each run and measured on its own
-- For each change: what you changed, why you expected it to help, what the UI showed
-- A final optimised run and a one-page report
-> Marks come from the evidence, not the speed-up. A 2x gain with clear proof beats a 10x claim with none.
+== slide What Databricks adds to Spark
+| You had to do it yourself | Databricks gives you |
+| Install Spark, Java and Python on machines | managed compute, started with a click or an API call |
+| Jupyter notebooks on a laptop | shared notebooks with comments and revision history |
+| Files on local disk | managed tables and volumes on cloud storage |
+| cron or Airflow for schedules | Workflows (Jobs), Lecture 19 |
+| Ad hoc permissions | Unity Catalog, Lecture 19 |
+| Plain Parquet | Delta Lake by default, Lecture 14 |
+~ R3 Ch. 1. Databricks was founded by the people who created Spark.
 
-== section Caching and persistence
+== real coworking | Rent a desk or build an office?
+Buy land, wiring, furniture = Install Spark and Java yourself
+Walk in and start working = Managed cluster in one click
+Shared rooms and whiteboards = Shared notebooks
+Entry card decides your floor = Unity Catalog permissions
+> You still do your own work. Somebody else fixes the lights.
 
-== real spices | Why the masala dabba sits next to the stove
-Spices you use in every dish = DataFrame used by many actions
-Kept within arm's reach = cache() in executor memory
-The big sacks stay in the store room = Source data on S3
-Keep every item on the counter, no space to cook = Caching everything
-> Keep close what you use again and again. Put the rest back.
+== section Workspace, notebooks, data objects
 
-== def cache() and persist()
-Ask Spark to keep a DataFrame's partitions after the next action computes them, so later actions reuse them instead of recomputing from the source.
+== slide The workspace
+- **Workspace browser**: folders of notebooks, files and Git folders
+- **Catalog Explorer**: catalogs, schemas, tables, volumes
+- **Compute**: clusters and SQL warehouses
+- **Workflows**: scheduled jobs
+- **SQL editor**: queries and dashboards
+> One workspace per team or environment. Our course workspace has a folder per student.
+
+== slide Notebooks in Databricks
 ```python
-clean = orders_raw.dropDuplicates(["order_id"]).filter("customer_id != 0")
-clean.cache()          # lazy: nothing happens yet
-clean.count()          # computes and stores
-clean.groupBy("city").count().show()   # reads from cache
+# cell 1: Python is the default language of this notebook
+orders = spark.read.table("bazaarkart.bronze.orders")
+display(orders.limit(10))
 ```
-= Storage tab: `clean`, 100 percent cached, about 3 MB in memory.
-
-== slide Storage levels
-| Level | Where | Cost |
-| `MEMORY_ONLY` | executor memory, as objects | fastest; partitions that do not fit are recomputed |
-| `MEMORY_AND_DISK` | memory, spill to disk | the default for DataFrame `cache()` |
-| `DISK_ONLY` | local disk | slower, but frees memory |
-| `*_2` variants | two copies | survives losing an executor, doubles space |
-```python
-from pyspark import StorageLevel
-clean.persist(StorageLevel.DISK_ONLY)
-clean.unpersist()      # free it when done
+```sql
+%sql
+SELECT city, COUNT(*) AS orders
+FROM bazaarkart.bronze.orders
+GROUP BY city ORDER BY orders DESC
 ```
+- `%sql`, `%python`, `%md`, `%sh` switch the language of one cell
+- `display()` shows a sortable table with a built-in chart
+- `spark` and `dbutils` already exist
 
-== slide When caching is worth it
-<<
-### Cache
-- The DataFrame is used by two or more actions
-- It is expensive to compute: many joins, a big shuffle
-- It is much smaller than its inputs (after a heavy filter)
-- Iterative work: ML training loops, exploration
-||
-### Do not cache
-- Used once, then written out
-- Cheap to recompute: a filter on Parquet
-- Larger than the memory you have: it evicts other data and spills
-- "Just in case" on every DataFrame
->>
+== def Three-level namespace
+In Unity Catalog every table is addressed as catalog.schema.table. A catalog groups schemas; a schema (also called a database) groups tables, views and volumes.
+```sql
+SELECT * FROM bazaarkart.silver.orders_clean;
+USE CATALOG bazaarkart;
+USE SCHEMA silver;
+SELECT * FROM orders_clean;
+```
+= Same table both ways.
+
+== slide Data objects
+| Object | What it is | BazaarKart example |
+| Catalog | top level, often one per environment or domain | `bazaarkart` |
+| Schema | a group of related objects | `bronze`, `silver`, `gold` |
+| Managed table | Databricks manages data and metadata | `silver.orders_clean` |
+| External table | data at a path you manage | `bronze.clicks` on S3 |
+| View | a saved query | `gold.v_daily_revenue` |
+| Volume | governed files, any format | `/Volumes/bazaarkart/raw/landing/` |
 
 == mcq q1
-After `df.cache()`, when is the data actually stored?
-opt: When the application ends
-opt: Never, until persist() is called
-opt: Immediately when cache() is called
-opt: When the next action computes the DataFrame
-ans: D | cache is lazy; the first action materialises it.
+Which object governs non-tabular files with catalog permissions?
+opt: A widget
+opt: A managed table
+opt: A view
+opt: A volume
+ans: D | Volumes hold files under Unity Catalog governance.
 
 == mcq q2
-A DataFrame is computed once and immediately written to Parquet. Should it be cached?
-opt: No, it is used by only one action
-opt: Only with DISK_ONLY
-opt: Yes, caching always speeds Spark up
-opt: Yes, so the write is faster
-ans: A | Caching pays off only when the result is reused.
+You `DROP TABLE bronze.clicks`, an external table. What happens to the files on S3?
+opt: They are converted to Delta
+opt: They are deleted
+opt: They stay; only the table definition is removed
+opt: They move to a trash folder in Databricks
+ans: C | External tables leave the data where it is.
 
-== section Diagnosing bottlenecks
+== section Compute
 
-== real bloodpressure | A doctor measures before prescribing
-Check pressure, pulse, temperature = Read the Spark UI
-Find the cause, not only the pain = Locate the slow stage
-One medicine at a time = Change one setting
-Check again next week = Measure again
-> Five medicines at once and you never know which one worked.
+== real autorickshaw | The meter keeps running
+Asking the auto to wait outside all day = All-purpose cluster left on
+Book, ride, pay, done = Job cluster
+"Bhaiya, leave after 20 minutes" = Auto-termination
+Paying for the wait, not the ride = Idle hours on the bill
+> An idle cluster is an auto waiting outside with the meter on.
 
-== slide A method, not a guess
-1. **Measure** the baseline: total time, and which job and stage take most of it.
-2. **Locate**: open the slowest stage. Is it reading, shuffling, spilling or skewed?
-3. **Explain**: read the plan for that stage. Which operator and why?
-4. **Change one thing** that targets that cause.
-5. **Measure again** under the same conditions, and keep or revert.
-> Changing five settings at once means you cannot say which one helped, or which one hurt.
+== slide All-purpose compute against job compute
+<<
+### All-purpose cluster
+- Started by you for interactive work in notebooks
+- Shared by several users and notebooks
+- Stays up until it auto-terminates after idle minutes
+- Costs more per hour
+||
+### Job cluster
+- Created when a scheduled job starts, deleted when it ends
+- Runs one workload, isolated
+- Cheaper per hour
+- What production pipelines use
+>>
+~ There are also serverless compute and SQL warehouses for SQL and BI work.
 
-== slide What the UI tells you
-| Symptom on the stage page | Likely cause | Try |
-| Large Input, long scan | reading too much | pruning, pushdown, Parquet, partition filters |
-| Large Shuffle Write/Read | big shuffle | filter earlier, broadcast, fewer columns |
-| Spill (Memory) and Spill (Disk) | partitions too big for memory | more shuffle partitions, more memory |
-| Max far above 75th percentile | skew | Lecture 11 fixes |
-| Thousands of tiny tasks | too many partitions | fewer shuffle partitions, AQE coalesce |
-| Long GC time | memory pressure | smaller partitions, fewer cached objects |
-
-== def Spill
-When a task's data does not fit in its execution memory, Spark writes part of it to local disk and reads it back. It works, but it is slow.
-```text
-Stage 7, task 112
-Spill (Memory): 3.4 GB
-Spill (Disk):   1.1 GB
-Duration:       6.2 min (median 14 s)
-```
-= Fix by making partitions smaller (more of them) or giving executors more memory.
-
-== mcq q3
-The slowest stage shows 4 GB of disk spill on many tasks. What do you try first?
-opt: Turn off AQE
-opt: Broadcast every table
-opt: Increase the number of shuffle partitions so each partition is smaller
-opt: coalesce(1)
-ans: C | Spill means partitions are too large for memory; smaller partitions fix most cases.
-
-== slide Choosing the number of shuffle partitions
-- Aim for shuffle partitions of about **100 to 200 MB** each
-- Total shuffle size from the UI divided by 150 MB gives a starting point
-- At least 2 to 3 times the number of cores, so every core stays busy
-- With AQE on, set a generous number and let Spark coalesce small ones
-| Shuffle size | Suggested partitions |
-| 2 GB | 16 to 32 |
-| 60 GB | 400 |
-| 1 TB | 6,000 to 8,000 |
-
-== mcq q4
-A stage has 20,000 tasks that each take 30 ms. What is the likely problem?
-opt: Spill to disk
-opt: Too many tiny partitions: scheduling overhead dominates
-opt: The driver is too large
-opt: Skew
-ans: B | Fewer, larger partitions (or AQE coalescing) cut the overhead.
+== slide Choosing a cluster
+| Setting | Meaning | For our labs |
+| Runtime version | Spark, Scala, Python and library versions | latest LTS |
+| Worker type | memory and cores per machine | smallest general purpose |
+| Workers / autoscaling | fixed count or a min to max range | 1 to 2, autoscale |
+| Auto-termination | stop after idle minutes | 20 minutes |
+| Access mode | who can attach and how they are isolated | standard (shared) or dedicated |
 
 == key
-Most Spark jobs are slow for one of four reasons: they read too much, shuffle too much, spill, or are skewed. The UI tells you which; the plan tells you why.
+Develop on all-purpose compute; run production on job compute. Auto-termination is not optional on a student budget: an idle 4-node cluster left on over a weekend costs more than the whole lab.
 
-== section Benchmarking a change
+== mcq q3
+A nightly pipeline should run on which compute?
+opt: A job cluster created for each run
+opt: The SQL editor
+opt: A laptop
+opt: An all-purpose cluster left running
+ans: A | Job compute is isolated, cheaper and exists only while the job runs.
 
-== slide A fair comparison
-- Same input data, same cluster size and type, same Spark version
-- Run each version at least **3 times** and report the median
-- Ignore the very first run if it warms caches or JIT compilation
-- Clear caches between runs (`spark.catalog.clearCache()`)
-- Record the metrics, not just the wall-clock time
-> A single run that happened to be fast is an anecdote. Three medians are evidence.
+== predict Where does the cost go?
+```text
+All-purpose cluster, 4 workers, started 10 AM Friday
+Notebook work finished 11 AM
+Auto-termination: disabled
+```
+= 59 idle hours until Monday 9 AM
+A 20-minute auto-termination would have cost 20 minutes of idle time instead.
+
+== section Running a Spark workload in Databricks
+
+== slide Porting the Lecture 8 notebook
+| On your laptop | In Databricks |
+| `SparkSession.builder...getOrCreate()` | delete it: `spark` exists |
+| `spark.read.csv("data/orders.csv")` | `spark.read.table("bazaarkart.bronze.orders")` or a volume path |
+| `df.write.parquet("out/x/")` | `df.write.saveAsTable("bazaarkart.silver.x")` |
+| `df.show()` | `display(df)` |
+| `pip install` in a terminal | `%pip install` in a cell, or cluster libraries |
+
+== mcq q4
+What does `display(df)` do that `df.show()` does not?
+opt: Runs on the driver only
+opt: Shows a sortable table with built-in charts in the notebook
+opt: Caches the DataFrame
+opt: Writes the DataFrame to a table
+ans: B | display is the Databricks notebook renderer.
+
+== slide Files in volumes
+```python
+dbutils.fs.ls("/Volumes/bazaarkart/raw/landing/orders/")
+raw = (spark.read
+       .option("header", True)
+       .schema(order_schema)
+       .csv("/Volumes/bazaarkart/raw/landing/orders/2026-03-03/"))
+raw.write.mode("append").saveAsTable("bazaarkart.bronze.orders")
+```
+~ Volumes give files the same catalog permissions as tables. Older workspaces use `dbfs:/` paths, which are being phased out.
+
+== slide Organising the work
+- One Git folder per project, linked to GitHub: commit from the workspace
+- Notebooks for exploration; Python files and small notebooks for pipeline steps
+- Parameters with widgets, so one notebook runs for any date
+```python
+dbutils.widgets.text("run_date", "2026-03-03")
+run_date = dbutils.widgets.get("run_date")
+```
+> A notebook that only works with the dates typed into its cells cannot be scheduled. Lecture 19 schedules ours.
 
 == mcq q5
-Which is a fair benchmark?
-opt: Comparing a laptop run with a cluster run
-opt: The fastest run of each version
-opt: Three runs of each version on the same cluster and data, comparing medians
-opt: One run of each version on different days
-ans: C | Same conditions and repeated runs make the comparison meaningful.
+Why parameterise the run date with a widget?
+opt: To hide the date from users
+opt: So the notebook runs faster
+opt: Because Databricks forbids hard-coded dates
+opt: So the same notebook can be scheduled for any date without editing code
+ans: D | Parameters make the notebook a reusable, schedulable step.
 
-== slide What to record for each run
-| Metric | Where |
-| Total job time | Jobs tab, or `time.perf_counter()` around the action |
-| Slowest stage and its time | Stages tab |
-| Input size | Stages tab, Input column |
-| Shuffle read and write | Stages tab |
-| Spill | stage Summary Metrics |
-| Max and 75th percentile task time | stage Summary Metrics |
-
-== slide How a result reads in the report
-| Change | Why expected | Median time | Shuffle write | Kept? |
-| Baseline | | 212 s | 9.8 GB | |
-| Broadcast products and sellers | two dimension joins without shuffle | 131 s | 4.1 GB | yes |
-| Select 6 of 22 columns before joins | smaller shuffle rows | 104 s | 2.6 GB | yes |
-| Cache `orders_clean` | used by two outputs | 96 s | 2.6 GB | yes |
-| Shuffle partitions 200 to 2,000 | | 118 s | 2.6 GB | no: tiny tasks |
-~ Example numbers. Yours come from your own runs.
-
-== handson 12 Baseline and first change
-where: `starter/etl-s08/tuning.ipynb` · start in class, finish at home
-1. Run the baseline pipeline three times with `bench`. Record the median.
-2. In the UI, find the slowest stage. Write its input, shuffle, spill and max vs 75th task time.
-3. Name the cause from the symptom table.
-4. Make one change that targets that cause. Benchmark it three times.
-5. Fill the first two rows of your report table.
-@ Two rows of the report table, each with a median time and the UI metrics, and one sentence of cause.
+== handson 12 Port the pipeline to Databricks
+where: course workspace, your folder, notebook `01_port_pipeline` · start in class, finish at home
+1. Start (or attach to) the lab cluster. Check the runtime version and number of workers.
+2. Upload the five BazaarKart files into your volume: `/Volumes/bazaarkart/raw/<your_id>/`.
+3. Read `orders` and `order_items` from the volume with explicit schemas.
+4. Run your Lecture 8 cleaning and `order_lines` code. Save both as tables in your schema.
+5. Open the Spark UI from the cluster page and find the job that wrote `order_lines`.
+```python
+lines.write.mode("overwrite").saveAsTable(f"bazaarkart.{user}.order_lines")
+```
+@ Two tables visible in Catalog Explorer with the same row counts as your laptop run.
 answers: Extra slides A2
 
 == takeaways
-Cache only DataFrames reused by several actions, and unpersist them after.
-Tune with a method: measure, locate the slow stage, explain from the plan, change one thing, measure again.
-Read, shuffle, spill and skew explain most slow jobs; the stage metrics tell you which.
-Benchmark fairly: same conditions, at least three runs, medians and metrics in a table.
+Databricks runs managed Spark with notebooks, catalogs, compute and schedules in one workspace.
+Tables are addressed as catalog.schema.table; managed tables own their data, external tables do not.
+Use all-purpose compute for development and job compute for production; always set auto-termination.
+Port code by removing session setup, reading tables or volumes, and writing with saveAsTable.
 
 == thanks
-- Graded assignment 1: performance report, baseline against optimised, with evidence for every decision. Due Sunday 11:59 PM (3 to 4 hours)
-- Read R2 Ch. 19 (30 min)
-next: Lecture 13: Working in Databricks.
+- Finish the port: two tables in your schema, row counts checked (20 min)
+- Link your workspace folder to your GitHub repo and push (10 min)
+- Read R3 Ch. 1 (25 min)
+next: Lecture 13: Lakehouse storage design.
 
 == appendix
 
-== slide A1. Assignment 1 rubric
-| Criterion | Marks |
-| Baseline measured with UI evidence | 2 |
-| Three or more changes, each with cause, expectation and measurement | 4 |
-| Correct reading of the plan and stage metrics | 2 |
-| Report: clear table, honest about changes that did not help | 2 |
-| Total | 10 |
+== slide A1. dbutils you will use
+```python
+dbutils.fs.ls(path)                 # list files
+dbutils.fs.cp(src, dst, recurse=True)
+dbutils.fs.rm(path, recurse=True)   # careful
+dbutils.widgets.text("name", "default")
+dbutils.widgets.get("name")
+dbutils.notebook.run("child_nb", 600, {"run_date": "2026-03-03"})
+```
 
 == slide A2. Check values for the hands-on
-| Item | Typical on the sample |
-| Baseline median | 35 to 50 s on a laptop |
-| Slowest stage | the items to orders join |
-| Likely first change | broadcast products and sellers, or prune columns |
-| Expected gain from broadcast | 25 to 40 percent |
+| Item | Value |
+| `bronze` orders rows | 50,000 |
+| `orders_clean` rows | 49,631 |
+| `order_lines` rows | 1,37,380 |
+| Jobs for the `order_lines` write | 1 to 3 depending on AQE |
 
-== slide A3. Useful settings
-| Setting | Meaning |
-| `spark.sql.shuffle.partitions` | partitions after a shuffle |
-| `spark.sql.adaptive.advisoryPartitionSizeInBytes` | AQE target partition size, 64 MB |
-| `spark.executor.memory` | heap per executor |
-| `spark.memory.fraction` | share of heap for execution and storage, 0.6 |
-| `spark.sql.files.maxPartitionBytes` | input partition size, 128 MB |
-
-== predict Does caching help here?
-```python
-lines = items.join(orders, "order_id").join(products, "product_id")
-lines.cache()
-lines.write.parquet("out/order_lines/")
-```
-= No
-`lines` is used by one action only. Caching costs memory and time to store, and nothing reads it again. Remove the cache.
+== slide A3. Laptop to Databricks cheat sheet
+| Laptop | Databricks |
+| `pyspark` shell | notebook attached to a cluster |
+| `localhost:4040` | Spark UI link on the cluster page |
+| `spark-submit job.py` | a job task of type Python script |
+| local folder | volume or table |
+| `git commit` in a terminal | Git folder, Commit and push |
 
 == watch
-Caching hides the source from the plan. After `cache()`, the plan shows `InMemoryTableScan`, and pushdown into the original files no longer happens for later filters. Cache after the filters, not before.
+Dropping a **managed** table deletes its data. Dropping an **external** table deletes only the metadata; the files stay at their path. Know which one you are dropping.
 
-== slide A tiny benchmark harness
-```python sm
-import time, statistics
-def bench(label, build_df, runs=3):
-    times = []
-    for _ in range(runs):
-        spark.catalog.clearCache()
-        t0 = time.perf_counter()
-        build_df().write.mode("overwrite").format("noop").save()
-        times.append(time.perf_counter() - t0)
-    print(f"{label}: median {statistics.median(times):.1f}s  runs {[round(t,1) for t in times]}")
-```
-~ The `noop` format runs the whole query but writes nothing, so you time the work, not the disk.
+== recap
+? Explain | Why does Databricks use catalog.schema.table instead of just a table name?
+! Many teams share one workspace. The catalog and schema give each table a unique, governed address and let permissions be set at each level.
+? Apply | Write the full name of the clean orders table in the silver schema of the bazaarkart catalog.
+! `bazaarkart.silver.orders_clean`
+
+== watch
+Notebooks make it easy to run cells out of order. A notebook that works only because cell 7 ran before cell 3 will fail as a job. Before you commit, use **Run all** on a fresh cluster.
 
 == checkpoint Checkpoint 1
-? Think | A change cut median time from 212 s to 200 s. Your three runs were 180, 200 and 230 s. Is it an improvement?
-! Not clearly. The spread (50 s) is larger than the gain (12 s). Run more times, or show the change in a metric that moves with less noise, such as shuffle bytes.
+? Think | Your notebook works when you run it, but fails for a classmate with "table not found". Name two likely reasons.
+! The code uses your schema name or a path typed into a cell, or the classmate lacks permission on your schema. Use parameters for names and grant access (Lecture 19).
 
 == explore
-+ Learning Spark Ch. 7 | Caching and persistence, and the Spark UI walk-through.
-+ Spark: The Definitive Guide Ch. 18 and 19 | Monitoring, debugging and a checklist for performance tuning.
-+ Spark tuning guide | Memory, serialisation and the settings that matter. | https://spark.apache.org/docs/latest/tuning.html
++ Databricks Certified DE Associate Study Guide Ch. 1 | Workspace, clusters, notebooks and Git folders, with exam-style questions.
++ Databricks Academy: Get Started with Data Engineering | Free self-paced course on the same workspace. | https://www.databricks.com/learn/training
++ Databricks Free Edition | Sign up to practise outside the course workspace. | https://www.databricks.com/learn/free-edition
 
 === worksheet
-sub: Measure, change one thing, measure again
-starter: Starter files: `starter/etl-s08/`: `tuning.ipynb`, `assignment1_brief.md` and `data/`.
+sub: The pipeline on Databricks
+starter: Starter: course workspace, folder `starter/etl-s09/`, and your volume `/Volumes/bazaarkart/raw/<your_id>/`.
 
-## Part 1. Cache or not
-| Situation | Cache? | Why |
-| A cleaned table used by three reports in the same job | yes | reused by three actions |
-| A join result written once to Parquet | | |
-| A 400 GB table on a cluster with 200 GB of memory | | |
-| A filtered sample explored in a notebook | | |
-ex 2 | 1.1 (2 min) Why should you cache after filters rather than before?
+## Part 1. Find your way around
+Fill the table from the workspace.
+| Item | Where you found it | Value |
+| Runtime version of the lab cluster | Compute | |
+| Auto-termination minutes | | |
+| Number of workers or the autoscale range | | |
+| Schemas in the `bazaarkart` catalog | Catalog Explorer | |
+ex 2 | 1.1 (2 min) One difference between all-purpose and job compute that matters for cost:
 
-## Part 2. Baseline
-| Run | Time (s) |
-| 1 | |
-| 2 | |
-| 3 | |
-| Median | |
-| Slowest stage: input, shuffle write, spill, max task, 75th task | |
-ex 2 | 2.1 (2 min) The cause, using the symptom table, and the line in the plan that supports it:
-check | Your baseline has three runs and a median.
+## Part 2. Data objects
+| Object | Managed or external, table or view or volume |
+| `bazaarkart.bronze.orders` | |
+| `bazaarkart.bronze.clicks` | |
+| `/Volumes/bazaarkart/raw/landing` | |
+| `bazaarkart.gold.v_daily_revenue` | |
+ex 2 | 2.1 (2 min) What happens to the data when each of the first two is dropped?
 
-## Part 3. One change
-| Change | Why you expect it to help | Median time | Metric that moved |
-| | | | |
-ex 2 | 3.1 (3 min) Did it help? Compare the gain with the spread between your runs.
+## Part 3. Port the pipeline
+| Laptop line | Databricks line you wrote |
+| `SparkSession.builder.getOrCreate()` | |
+| `spark.read.csv("data/orders.csv", ...)` | |
+| `lines.write.parquet("out/order_lines/")` | |
+| Table | Rows on laptop | Rows in Databricks |
+| `orders_clean` | | |
+| `order_lines` | | |
+check | Both tables are visible in Catalog Explorer under your schema.
 
-## Part 4. Plan the rest of the assignment
-| Change you will try next | Symptom it targets |
-| | |
-| | |
+## Part 4. Make it schedulable
+ex 2 | 4.1 (3 min) Add a `run_date` widget and use it to read one day's folder. Paste the two lines.
+ex 2 | 4.2 (2 min) Run all on a fresh cluster. Did it work first time? If not, what was out of order?
 
 #### If you finish early
-ex 2 | 4.1 Set shuffle partitions to 2,000 and benchmark. What happened to the number and size of tasks?
+ex 2 | 4.3 Open the Spark UI for the `order_lines` write. Compare the stage count with your laptop trace from Lecture 4.
 
 #### Final check
 exlist
-1. Two situations where caching helps and one where it hurts:
-2. The five steps of the tuning method:
-3. What makes a benchmark fair:
+1. The three levels of a table name and what each groups:
+2. Managed against external table, in one sentence each:
+3. Two changes you made to port the notebook from a laptop:
 
 ## Notes
-- `cache()` is lazy and uses MEMORY_AND_DISK for DataFrames. Call `unpersist()` when done.
-- Slow jobs: too much read, too much shuffle, spill, skew.
-- Shuffle partitions of 100 to 200 MB each; at least 2 to 3 times the cores.
-- Benchmark with three runs and medians; record input, shuffle, spill and task spread.
+- Tables: `catalog.schema.table`. Volumes: `/Volumes/catalog/schema/volume/path`.
+- Managed tables own their data; external tables point at a path you own.
+- All-purpose compute for development; job compute for production; always set auto-termination.
+- In notebooks: `spark`, `dbutils` and `display` already exist.

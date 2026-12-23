@@ -1,237 +1,229 @@
-title: Window functions and UDFs
+title: Partitions, shuffles and broadcast joins
 lecture: 9
 co: CO2
-reading: T2 Ch. 5; R2 Ch. 7 and 8
+reading: T2 Ch. 7; R2 Ch. 8
 
 == attendance 3
-Sit with the same partner as last class.
-1. Open the same starter folder as in the last lecture.
-2. Keep your Lecture 8 worksheet beside you.
-3. Compare one answer with your partner.
+Open the notebook. It generates a skewed copy of the order items, so give it two minutes:
+```bash
+cd etl-course/starter/etl-s07
+jupyter lab joins_skew.ipynb
+```
 
 == homework
 sub: Post-class items from Lecture 8
-[] Finish the cleaned orders table and check its row count
-[] Write the grain of three tables you use, in one line each
-[] Read R2 Ch. 8, Joins
-> One thing that did not work? Say it now. Someone else had the same problem.
+[] Transformation notebook with four tables
+[] One UDF rewritten with built-ins
+[] R2 Ch. 8, Joins
+> How many rows did your `order_lines` have? If it was more than 1,37,380, we find out why today.
 
-== story mall | Who is number one in every category?
-where: Friday, 12 noon · campaign planning
-Arjun: I need the top 3 products in each category. For the weekend sale banner.
-Kabir: Easy, groupBy category and take max!
-Arjun: That gives me one product. I said top three, with names.
-Meera: groupBy squashes the rows. You need a function that ranks them and keeps them all.
-> Today: calculations that keep every row.
-
-== section Window functions
-
-== real marathon | A marathon result sheet is full of windows
-Rank among all runners = rank() over everyone
-Rank within your age group = partitionBy("age_group")
-Gap to the runner ahead = lag()
-Every runner still gets a line = Rows are not collapsed
-> groupBy gives one line per age group. A window gives every runner their own rank.
-
-== def Window function
-A calculation over a set of rows related to the current row (its window), which returns a value for every row instead of collapsing them like groupBy.
-```python
-from pyspark.sql.window import Window
-w = Window.partitionBy("customer_id").orderBy("order_ts")
-orders.withColumn("order_no", F.row_number().over(w))
-```
-= Each order gets 1, 2, 3 ... within its customer, in time order.
-
-== slide groupBy against a window
-| customer_id | order_ts | amount | groupBy sum | window sum over customer |
-| 7 | 1 Mar | 500 | 1,700 (one row) | 1,700 |
-| 7 | 4 Mar | 400 | | 1,700 |
-| 7 | 9 Mar | 800 | | 1,700 |
-> groupBy returns one row per customer. A window keeps all three rows and adds the total to each.
-
-== mcq q1
-50 orders go into a window function. How many rows come out?
-opt: One per customer
-opt: 50
-opt: 100
-opt: 1
-ans: B | A window adds a value to every row. It does not collapse rows.
-
-== slide Windows you will use most
-| Function | BazaarKart use |
-| `row_number()` | first order of each customer; latest record per key |
-| `rank()`, `dense_rank()` | top 3 products per category |
-| `lag()`, `lead()` | days since the previous order |
-| `sum().over(w)` with a frame | running revenue per day |
-| `avg().over(w)` with a frame | 7-day moving average |
-
-== mcq q2
-You want each customer's most recent order. Which is best?
-opt: `distinct()` on customer_id
-opt: `orderBy("order_ts").limit(1)`
-opt: `row_number()` over customer ordered by `order_ts` desc, keep row 1
-opt: `groupBy("customer_id").max("order_ts")`, then join back
-ans: C | row_number keeps the whole latest row in one pass. Grouping and joining back also works but needs a second join and can return two rows on ties.
-
-== slide Running and moving totals
-```python
-daily = orders.groupBy(F.to_date("order_ts").alias("d")).agg(F.sum("amount").alias("rev"))
-w_run = Window.orderBy("d").rowsBetween(Window.unboundedPreceding, Window.currentRow)
-w_7d  = Window.orderBy("d").rowsBetween(-6, Window.currentRow)
-daily = (daily.withColumn("running_rev", F.sum("rev").over(w_run))
-              .withColumn("rev_7d_avg", F.avg("rev").over(w_7d)))
-```
-~ `rowsBetween(-6, 0)` is the current row and the six before it.
-
-== mcq q3
-Which window returns days between a customer's consecutive orders?
-opt: `F.datediff("order_ts", F.lead("order_ts").over(Window.orderBy("order_ts")))`
-opt: `F.rank().over(Window.partitionBy("customer_id"))`
-opt: `F.datediff("order_ts", F.lag("order_ts").over(Window.partitionBy("customer_id").orderBy("order_ts")))`
-opt: `F.sum("order_ts").over(Window.partitionBy("customer_id"))`
-ans: C | lag gives the previous order of the same customer in time order.
-
-== watch
-A window with `orderBy` but no `partitionBy` puts every row in one partition on one executor. Spark warns: "No Partition Defined for Window operation". Fine for 365 daily rows; fatal for 50 million orders.
-
-== predict What does this return?
-```python
-w = Window.partitionBy("category").orderBy(F.desc("revenue"))
-prod_rev.withColumn("r", F.dense_rank().over(w)).filter("r <= 3")
-```
-= The top 3 products by revenue in each category, ties included
-dense_rank gives tied products the same rank without gaps, so a category can return more than 3 rows when there are ties.
-
-== mcq q4
-`dense_rank` gives ranks 1, 1, 2 to three products. What would `rank` give?
-opt: 1, 1, 2
-opt: 1, 2, 3
-opt: 1, 1, 3
-opt: 0, 0, 1
-ans: C | rank leaves a gap after ties; dense_rank does not.
-
-== section UDFs against built-in functions
-
-== real interpreter | Every sentence through an interpreter
-Speaker and audience share a language = Built-in functions stay in the JVM
-Interpreter in the booth = Python UDF
-Each sentence goes in, is translated, comes out = Each row is sent to Python and back
-A small delay on every sentence = 5 to 20 times slower
-> Use an interpreter when you truly need one, not to say hello.
-
-== def UDF
-A user-defined function: your own Python function applied row by row. Spark cannot optimise inside it, and each row is sent from the JVM to a Python process and back.
-```python
-@F.udf("string")
-def city_tier(city):
-    return "metro" if city in METROS else "other"
-```
-= Correct, but often 5 to 20 times slower than the same logic in built-ins.
-
-== slide The same logic without a UDF
-```python
-metros = ["Mumbai", "Delhi", "Bengaluru", "Chennai", "Kolkata", "Hyderabad"]
-orders.withColumn("tier",
-    F.when(F.col("city").isin(metros), "metro").otherwise("other"))
-```
-| | Python UDF | Built-in `when` + `isin` |
-| Catalyst can optimise | no | yes |
-| Data leaves the JVM | yes, every row | no |
-| Can be pushed into the scan | no | where possible |
-> Reach for a UDF only when no built-in function can express the logic. If you must, prefer a pandas UDF.
-
-== mcq q5
-Why is a Python UDF usually slower than built-in functions?
-opt: UDFs disable caching
-opt: UDFs always run on the driver
-opt: Python is not allowed on executors
-opt: Each row is serialised to a Python worker and back, and Catalyst cannot optimise inside it
-ans: D | The JVM to Python round trip and the opaque logic cost time.
-
-== handson 15 Build the analysis-ready tables
-where: `starter/etl-s06/transformations.ipynb` · start in class, finish at home
-1. Clean `orders`: drop duplicate `order_id`, remove test orders, fix city, add `order_date`.
-2. Build `order_lines`: items joined to clean orders and products, one row per item, with `line_amount`.
-3. Build `customer_orders`: for each order, `order_no` (1, 2, 3...) and `days_since_prev` using `lag`.
-4. Build `top_products`: the top 3 products by revenue in each category.
-5. Write the city tier first as a UDF, then with `when`. Time both on `order_lines`.
-@ Four tables with the row counts in the extra slides, and two timings.
-answers: Extra slides A2
-
-== checkpoint Checkpoint 1
-? Think | After `dropDuplicates(["order_id"])`, which of two duplicate rows does Spark keep?
-! Any one of them: the choice is not guaranteed. If the duplicates differ (for example a later status), use `row_number()` over `order_id` ordered by an update timestamp and keep row 1.
-
-== takeaways
-Window functions add per-row values over related rows: ranks, previous values, running totals.
-Always partition a window over large data; an unpartitioned window runs on one executor.
-Clean with built-in functions; use UDFs only when nothing built in can express the logic.
+== story diwali | 4 minutes in January, 47 at Diwali
+where: Diwali sale, day 1 · 11 PM
+Arjun: The sale is a hit! Where is my category report?
+Kabir: Still running. It normally takes four minutes. It has been forty-seven.
+Joseph: Same code?
+Meera: Same code, same cluster. The shape of the data changed. Let us open the Spark UI.
+> Two lectures, one slow job. Today: partitions and joins.
 
 == statement
-Next lecture: what those joins cost. *Partitions, shuffles and join strategies*.
+The fastest shuffle is the one you *never run*.
+
+== slide The slow job
+kicker: One slow job, two lectures
+BazaarKart's daily "revenue by category and seller" job took 4 minutes in January. During the Diwali sale it took 47 minutes and then failed.
+- Same code, same cluster
+- Items for one mega-seller grew 30 times during the sale
+- The Spark UI shows one task in the join stage running for 40 minutes
+> This lecture and the next are about finding and fixing exactly this.
+
+== section Repartition and coalesce
+
+== real toll | Lanes at the toll plaza
+Lanes = Partitions
+Open more lanes and re-queue every car = repartition: a full shuffle
+Close lanes, cars merge into the next one = coalesce: cheap merge
+One lane for the whole highway = coalesce(1): a traffic jam
+> Too few lanes, long queues. Too many lanes, empty booths you still pay for.
+
+== slide Controlling the number of partitions
+| Call | What it does | Shuffle? |
+| `df.repartition(64)` | exactly 64 partitions, rows spread evenly | yes, full shuffle |
+| `df.repartition(64, "city")` | 64 partitions, rows hashed by city | yes |
+| `df.coalesce(8)` | merges into 8 partitions, no rebalancing | no |
+| `spark.sql.shuffle.partitions` | partitions after every shuffle | sets the default |
+
+== slide When to use which
+<<
+### repartition
+- Too few partitions for your cores (a 1 GB file read as 2 partitions)
+- Badly uneven partitions after a filter
+- Before writing, to control files per partition key
+||
+### coalesce
+- Reduce the number of output files after a big filter
+- Cheap: just merges neighbouring partitions
+- Can create uneven partitions, and pulls parallelism down for the whole stage
+>>
+
+== mcq q1
+Which call reduces the number of output files without a shuffle?
+opt: `distinct()`
+opt: `coalesce(8)`
+opt: `repartition(8)`
+opt: `orderBy("city")`
+ans: B | coalesce merges existing partitions without moving rows across the network.
+
+== predict How many files?
+```python
+(orders.filter(F.col("city") == "Pune")   # 400 input partitions
+       .write.parquet("out/pune/"))
+```
+= 400 files, most of them tiny
+Writing keeps the partition count. A filter that keeps 2 percent of rows still has 400 partitions. Add `.coalesce(4)` before the write.
+
+== mcq q2
+Why is coalesce(1) dangerous on big data?
+opt: One core must do all the work
+opt: It encrypts the file
+opt: It deletes rows
+opt: It needs a UDF
+ans: A | One partition means one task on one core. Everything else waits.
+
+== watch
+`coalesce(1)` to get "one nice file" forces the whole stage before it to run on one core. On the 3-year history, that is hours. Only coalesce small results to 1.
+
+== mcq q3
+products is 3 GB. Should you broadcast it to 40 executors?
+opt: Yes, if you also coalesce
+opt: Yes, broadcast is always faster
+opt: No: the driver must collect it and 120 GB would be sent over the network
+opt: No, because products has no key
+ans: C | Broadcast only small tables; 3 GB per executor is too big.
+
+== section Shuffles and broadcast joins
+
+== real newspapers | Deliver the paper, do not move the city
+Print one small copy for each home = Broadcast the small table
+Everyone travels to one library to read = Shuffle the big table
+A paper is thin, so copying is cheap = Small table under 10 MB
+Try delivering an encyclopedia daily = Broadcasting a 3 GB table
+> Copy the small thing to everyone. Leave the big thing where it is.
+
+== slide Sort-merge join
+flow: orders::shuffle by order_id, items::shuffle by order_id > Sort::both sides > Merge::matching keys > Result
+- Both sides are shuffled so that equal keys land in the same partition
+- Each partition is sorted, then merged
+- Works for any size; costs two shuffles
+~ Physical plan: `SortMergeJoin` with an `Exchange hashpartitioning` under each side.
+
+== def Broadcast hash join
+The small table is copied whole to every executor. Each executor joins its own partitions of the big table locally, so the big table is never shuffled.
+```python
+from pyspark.sql.functions import broadcast
+items.join(broadcast(products), "product_id")
+```
+= Physical plan: `BroadcastHashJoin` and `BroadcastExchange` on products only.
+
+== slide Shuffle against broadcast
+| | Sort-merge | Broadcast hash |
+| Big table shuffled | yes | no |
+| Small table moved | shuffled | copied to every executor |
+| Size limit | none | small side must fit in executor and driver memory |
+| Auto threshold | | `spark.sql.autoBroadcastJoinThreshold`, 10 MB |
+| BazaarKart fit | items with orders | items with products (2,400 rows) |
+
+== mcq q4
+Why is a broadcast join faster than a sort-merge join for items and products?
+opt: It skips the join keys
+opt: The big table is never shuffled; only the small one is copied to executors
+opt: It writes less output
+opt: It uses more executors
+ans: B | Removing the shuffle of the big side is the whole gain.
+
+== key
+Broadcast whenever one side is small: dimension tables such as products, cities, sellers. It turns a two-shuffle join into a no-shuffle join. AQE can switch to broadcast at runtime when it sees a side is small.
+
+== watch
+Broadcasting a big table is worse than shuffling it: the driver collects it first, then sends a copy to every executor. A 2 GB "small" table on 50 executors is 100 GB of network traffic and often a driver out-of-memory error.
+
+== predict Which join will Spark pick?
+```python
+items      # 1,38,400 rows, about 6 MB
+orders     # 50,000 rows, about 2 MB
+items.join(orders, "order_id").explain()
+```
+= BroadcastHashJoin
+Both are under the 10 MB threshold, so the smaller side (orders) is broadcast. On the full history (orders about 40 GB) it would be a SortMergeJoin.
+
+== mcq q5
+Items: 13 crore rows. Products: 2,400 rows. Best join?
+opt: Sort-merge join
+opt: Broadcast the items table
+opt: Cross join
+opt: Broadcast the products table
+ans: D | Copy the tiny table to every executor and the big one never moves.
+
+== handson 8 Worksheet sprint
+where: today's worksheet, on paper, in pairs
+1. Repartition or coalesce
+2. Join strategies
+@ Every table filled, and one answer you can explain to the next pair.
+
+== takeaways
+repartition shuffles to set an exact count; coalesce merges cheaply to fewer partitions.
+Sort-merge joins shuffle both sides; broadcast joins shuffle neither when one side is small.
 
 == explore
-+ Window functions in Spark SQL | Frames explained with diagrams. | https://spark.apache.org/docs/latest/sql-ref-syntax-qry-select-window.html
++ Learning Spark Ch. 7 | A family of Spark joins: broadcast, shuffle hash, sort-merge and when Spark chooses each.
++ AQE in Spark 3 | How coalescing partitions, switching joins and skew handling work at runtime. | https://spark.apache.org/docs/latest/sql-performance-tuning.html#adaptive-query-execution
 
 == thanks
-- Transformation notebook: all four tables, plus your note on pushdown from Lecture 7 (40 min)
-- Rewrite one UDF from an old project with built-in functions (15 min)
-- Read R2 Ch. 8, Joins (20 min)
-next: Lecture 10: Partitions, shuffles and broadcast joins.
+- Force a sort-merge join and a broadcast join on the same query, and save both plans (20 min)
+- Read T2 Ch. 7, the sections on joins (20 min)
+next: Lecture 10: Data skew and salting.
 
 == appendix
 
-== slide A1. Window frames
-| Frame | Meaning |
-| `rowsBetween(Window.unboundedPreceding, Window.currentRow)` | from the first row to this one: running total |
-| `rowsBetween(-6, 0)` | this row and the 6 before |
-| `rangeBetween(-7*86400, 0)` on a timestamp in seconds | the last 7 days by value, not by row count |
-| no frame with `orderBy` | Spark defaults to unbounded preceding to current row |
-
-== slide A2. Check values for the hands-on
-| Table | Rows on the sample |
-| `orders_clean` | 49,631 |
-| `order_lines` | 1,37,380 |
-| `customer_orders` | 49,631 |
-| `top_products` | 36 (12 categories x 3) or more with ties |
-| UDF vs built-in timing | built-in about 6x faster on a laptop |
-
-== slide A3. Latest record per key, the pattern
+== slide A1. Join hints
 ```python
-w = Window.partitionBy("order_id").orderBy(F.desc("updated_at"))
-latest = (orders_raw
-          .withColumn("rn", F.row_number().over(w))
-          .filter("rn = 1")
-          .drop("rn"))
+items.join(broadcast(products), "product_id")
+items.hint("broadcast").join(products, "product_id")
+spark.sql("SELECT /*+ BROADCAST(p) */ * FROM items i JOIN products p USING (product_id)")
+spark.sql("SELECT /*+ MERGE(o) */ * FROM items i JOIN orders o USING (order_id)")
 ```
-~ We use this exact pattern for deduplication in Lecture 19.
+
+== slide A2. Settings from today
+| Setting | Default |
+| `spark.sql.autoBroadcastJoinThreshold` | 10 MB (`-1` disables) |
+| `spark.sql.adaptive.enabled` | true |
+| `spark.sql.adaptive.skewJoin.enabled` | true |
+| `spark.sql.adaptive.skewJoin.skewedPartitionFactor` | 5 (times the median) |
+| `spark.sql.adaptive.coalescePartitions.enabled` | true |
 
 === worksheet
-sub: From raw tables to analysis-ready tables
-starter: Starter files: `starter/etl-s06/`: `transformations.ipynb` and `data/` (orders, order_items, products, customers).
+sub: The Diwali seller join
+starter: Starter files: `starter/etl-s07/`: `joins_skew.ipynb`, `data/items_skewed/` and `data/sellers.csv`.
 
-## Part 1. Windows
-| Table | Window spec you used |
-| `customer_orders`: order_no | |
-| `customer_orders`: days_since_prev | |
-| `top_products` | |
-ex 2 | 1.1 (2 min) Customer 1042: list the order numbers and days between them.
-ex 2 | 1.2 (2 min) A category returned 4 rows in `top_products`. Why?
+## Part 1. Repartition or coalesce
+| Situation | Your choice | Why |
+| 400 partitions after a filter that kept 2 percent of rows, before writing | coalesce | merges without a shuffle |
+| A 1 GB CSV read as 2 partitions on a 16-core cluster | | |
+| Write orders so each city's rows are together | | |
+ex 2 | 1.1 (2 min) Why is `coalesce(1)` on a large DataFrame dangerous?
 
-## Part 2. UDF against built-in
-| Version | Time on `order_lines` |
-| Python UDF | |
-| `when` + `isin` | |
-ex 2 | 2.1 (2 min) Why is the built-in version faster? Give two reasons.
-
-#### If you finish early
-ex 2 | 2.2 Compute a 7-day moving average of daily revenue and the day with the biggest jump over its average.
+## Part 2. Join strategies
+| Join | Size of each side | Strategy you expect | Strategy in the plan |
+| items with products | | | |
+| items with orders | | | |
+| full history items with orders | 120 GB and 40 GB | | n/a |
+check | You can point to `BroadcastExchange` in one plan and two `Exchange hashpartitioning` in another.
 
 #### Final check
 exlist
-1. The difference between groupBy and a window function, with one example:
-2. When a UDF is acceptable:
+1. When repartition is right and when coalesce is right:
+2. Why a broadcast join avoids shuffling the big table, and its size limit:
 
 ## Notes
-- Window: `Window.partitionBy(...).orderBy(...)`, then `F.func().over(w)`.
-- Built-in functions beat Python UDFs: optimisable, no JVM to Python round trip.
+- `repartition(n)` shuffles; `coalesce(n)` merges without a shuffle.
+- Sort-merge join: shuffle and sort both sides. Broadcast hash join: copy the small side to every executor.
+- `spark.sql.autoBroadcastJoinThreshold` is 10 MB by default.

@@ -1,235 +1,201 @@
-title: Delta Lake: the transaction log and schemas
+title: Delta Lake: MERGE, time travel and housekeeping
 lecture: 15
 co: CO3
 reading: T2 Ch. 9; T3 Ch. 3
 
 == attendance 3
-Open `starter/etl-s11/delta_basics` in the workspace and attach it to the lab cluster. Run the first cell: it creates your schema for Lab 5.
+Sit with the same partner as last class.
+1. Open the same starter folder as in the last lecture.
+2. Keep your Lecture 14 worksheet beside you.
+3. Compare one answer with your partner.
 
 == homework
 sub: Post-class items from Lecture 14
-[] Storage-layout decision note with measurements
-[] T3 Ch. 1
-> Which layout did you choose, and which number convinced you?
+[] Open `_delta_log` of one table and read two commit files
+[] Produce the schema enforcement error on purpose and save it
+[] Read T3 Ch. 3
+> One thing that did not work? Say it now. Someone else had the same problem.
 
-== story meeting | A total that never existed
-where: Tuesday, 6 AM · two jobs, one table
-Farah: At 6:00 revenue was 41 lakh. At 6:05 it was 58 lakh. At 6:10, 41 again.
-Kabir: Another job was writing the same folder. You read it halfway.
-Farah: So I reported a number that never existed?
-Meera: Yes. Files alone cannot tell you when a write is finished. We need a log.
-> Meet the file that tells every reader the truth.
+== story office | Can you undo last night?
+where: Thursday, 8 AM · somebody ran the wrong script
+Kabir: I may have loaded yesterday's file into Silver with all amounts multiplied by 100.
+Farah: May have?!
+Kabir: Definitely have.
+Meera: Breathe. Delta remembers every version. We can go back to last night in one line.
+> Update, insert and undo, safely.
 
-== slide The problem from Lecture 14, made concrete
-Two BazaarKart jobs write `silver/orders_clean` at the same time:
-- Job A is halfway through writing 40 new files when it crashes
-- Job B starts reading: it sees 17 of Job A's files and the old ones
-- An analyst runs `SUM(amount)` and gets a number that never existed
-> With plain Parquet there is no way to tell which files belong to a finished write. Delta records it.
+== section MERGE and time travel
 
-== section The transaction log
+== real trainboard | How a reservation list gets updated
+Waiting list becomes confirmed = WHEN MATCHED: UPDATE
+New passenger books = WHEN NOT MATCHED: INSERT
+PNR number = The merge key
+One final chart for the coach = One atomic commit
+> Nobody writes a second list with the changes. The same list is updated.
 
-== real ledger | The shop's account book never lies
-Goods on the shelf = Parquet data files
-Every entry written in order = Commits in _delta_log
-Not in the book means it did not happen = Uncommitted files are invisible
-Never tear a page, add a correction = Files are never edited, only added or removed
-> To know the truth, read the book, not the shelf.
-
-== def Delta transaction log
-A folder named `_delta_log` next to the data files. Each commit adds one JSON file listing the data files added and removed. The current table is the result of replaying the log.
-```text
-orders_clean/
-  _delta_log/
-    00000000000000000000.json   <- create table, add 8 files
-    00000000000000000001.json   <- append, add 2 files
-    00000000000000000002.json   <- update, remove 1 file, add 1 file
-  part-0000....parquet ...
+== def MERGE
+An upsert: match incoming rows to the table on a key, update the matches and insert the rest, in one atomic commit.
+```sql
+MERGE INTO bazaarkart.silver.orders_clean AS t
+USING updates AS s
+ON t.order_id = s.order_id
+WHEN MATCHED THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *;
 ```
-= A reader sees a file only if a committed log entry added it and none removed it.
-
-== slide What a commit looks like
-```json sm
-{"commitInfo": {"operation": "WRITE", "operationParameters": {"mode": "Append"}}}
-{"add": {"path": "part-00008-1f2a.snappy.parquet", "size": 10485760,
-         "stats": "{\"numRecords\":52000,\"minValues\":{\"order_date\":\"2026-03-03\"}}",
-         "dataChange": true}}
-{"add": {"path": "part-00009-9c4b.snappy.parquet", "size": 9961472, "dataChange": true}}
-```
-~ Every 10 commits Delta writes a Parquet checkpoint of the log so readers do not replay thousands of JSON files.
+= Status changes (PLACED to DELIVERED) update rows; new orders insert.
 
 == mcq q1
-Where does Delta record which Parquet files belong to the current table?
-opt: In the `_delta_log` folder
-opt: In the Spark driver memory
-opt: In the file names
-opt: In each Parquet footer
-ans: A | The transaction log is the source of truth.
+What does `WHEN NOT MATCHED THEN INSERT *` do in a MERGE?
+opt: Inserts source rows whose key is not in the target
+opt: Fails the MERGE
+opt: Deletes rows not in the source
+opt: Updates every row
+ans: A | Unmatched source rows are new and get inserted.
 
-== slide ACID on files
-| Property | How Delta provides it |
-| Atomicity | a commit file appears completely or not at all; a crashed write leaves files nobody references |
-| Consistency | schema and constraints are checked before the commit |
-| Isolation | readers use a snapshot (one log version); writers use optimistic concurrency |
-| Durability | data and log are on durable object storage |
+== slide MERGE in Python
+```python
+from delta.tables import DeltaTable
+t = DeltaTable.forName(spark, "bazaarkart.silver.orders_clean")
+(t.alias("t")
+  .merge(updates.alias("s"), "t.order_id = s.order_id")
+  .whenMatchedUpdate(condition="s.updated_at > t.updated_at", set={"status": "s.status", "updated_at": "s.updated_at"})
+  .whenNotMatchedInsertAll()
+  .execute())
+```
+~ The condition stops an older update from overwriting a newer one. Lecture 17 builds on this.
 
 == mcq q2
-A write crashes halfway. What do readers of the Delta table see?
-opt: An empty table
-opt: The table as it was before the write
-opt: Half of the new data
-opt: An error for every query
-ans: B | No commit, no change. The half-written files are never referenced.
+In MERGE ... ON t.order_id = s.order_id, what is order_id?
+opt: A file name
+opt: The key that matches old and new rows
+opt: A partition
+opt: A password
+ans: B | Matching keys are updated. Keys not found in the table are inserted.
 
-== key
-Writers never change existing Parquet files. They write new files and commit a log entry that adds the new ones and removes the old ones. That is why updates, deletes and time travel are possible on immutable files.
+== real album | Turn back the pages of the album
+Each photo has a date = Each version has a timestamp
+Look at the house in 2010 = VERSION AS OF
+Compare then and now = Audit a change
+Throw away old albums, lose the memory = VACUUM removes old versions
+> You can only visit the pages you kept.
 
-== predict What does the reader see?
-```text
-Version 4: table has files f1..f8
-Job A writes f9, f10, f11 and crashes before committing version 5
-A reader queries the table now
-```
-= Files f1 to f8, version 4
-f9 to f11 exist on storage but no committed log entry adds them, so they are invisible. VACUUM cleans them up later.
-
-== section Creating and writing Delta tables
-
-== slide Create, write, read
-```python
-(orders_clean.write.format("delta")
-   .mode("overwrite")
-   .saveAsTable("bazaarkart.silver.orders_clean"))
-```
+== def Time travel
+Querying a table as it was at an earlier version or timestamp, by replaying the log only up to that point.
 ```sql
-CREATE TABLE IF NOT EXISTS bazaarkart.silver.orders_clean (
-  order_id BIGINT, customer_id BIGINT, order_ts TIMESTAMP,
-  status STRING, city STRING, amount DOUBLE, order_date DATE)
-USING DELTA PARTITIONED BY (order_date);
-DESCRIBE DETAIL bazaarkart.silver.orders_clean;
+DESCRIBE HISTORY bazaarkart.silver.orders_clean;
+SELECT COUNT(*) FROM bazaarkart.silver.orders_clean VERSION AS OF 3;
+SELECT * FROM bazaarkart.silver.orders_clean TIMESTAMP AS OF '2026-03-03 06:00';
+RESTORE TABLE bazaarkart.silver.orders_clean TO VERSION AS OF 3;
 ```
-~ On Databricks, Delta is the default format: `saveAsTable` without `format` also creates Delta.
-
-== section Schema enforcement and evolution
-
-== real turnstile | The metro gate checks before you enter
-Valid card: the gate opens = Schema matches: write accepted
-Wrong card: the gate stays shut = Schema enforcement rejects
-Station adds a new pass type officially = Schema evolution with mergeSchema
-Leaving the gate open for everyone = mergeSchema turned on everywhere
-> It is better to stop one person at the gate than to search the whole train.
-
-== def Schema enforcement
-Delta rejects a write whose columns or types do not match the table schema, instead of silently writing incompatible files.
-```python
-bad = new_orders.withColumn("amount", F.col("amount").cast("string"))
-bad.write.format("delta").mode("append").saveAsTable("bazaarkart.silver.orders_clean")
-```
-= AnalysisException: Failed to merge fields 'amount' and 'amount'. Failed to merge incompatible data types DoubleType and StringType
-
-== slide What enforcement checks
-| Change in the new data | Default behaviour |
-| Extra column not in the table | rejected |
-| Missing column | allowed: filled with null |
-| Different type for a column | rejected, unless it is a safe widening you allow |
-| Column name differs only in case | rejected |
-> Enforcement is the reason one bad upstream file cannot poison the Silver table.
+= Undo a bad load, audit a change, or reproduce last week's report.
 
 == mcq q3
-A write fails with "Failed to merge incompatible data types DoubleType and StringType". What feature stopped it?
-opt: Time travel
-opt: Z-ordering
-opt: Schema enforcement
-opt: VACUUM
-ans: C | Delta rejected a type that does not match the table schema.
+Which command restores a table after a bad load at version 12?
+opt: `OPTIMIZE t`
+opt: `DROP TABLE t`
+opt: `RESTORE TABLE t TO VERSION AS OF 11`
+opt: `VACUUM t RETAIN 0 HOURS`
+ans: C | RESTORE rewinds the table to an earlier version in a new commit.
 
-== def Schema evolution
-Allowing a write to add new columns (and some type changes) to the table schema on purpose.
-```python
-(new_orders_with_coupon.write.format("delta")
-   .mode("append")
-   .option("mergeSchema", "true")
-   .saveAsTable("bazaarkart.silver.orders_clean"))
-```
-= The table gains a `coupon_code` column; old rows read it as null.
+== slide Housekeeping: OPTIMIZE and VACUUM
+| Command | What it does |
+| `OPTIMIZE t` | compacts small files into larger ones (a new version, same data) |
+| `OPTIMIZE t ZORDER BY (city)` | compacts and co-locates by city for better skipping |
+| `VACUUM t RETAIN 168 HOURS` | deletes files no longer referenced by versions newer than 7 days |
+| `DESCRIBE HISTORY t` | lists versions, operations and who ran them |
 
 == mcq q4
-The app team adds a new column on purpose. What do you use?
-opt: coalesce(1)
-opt: DROP TABLE
+Which command joins many small files into bigger ones?
+opt: OPTIMIZE
+opt: DESCRIBE HISTORY
 opt: VACUUM
-opt: Schema evolution (mergeSchema)
-ans: D | mergeSchema adds the new column in the one job that expects it. Old rows read null.
+opt: RESTORE
+ans: A | OPTIMIZE compacts files. VACUUM deletes files that no version needs.
 
 == watch
-Do not turn on `mergeSchema` everywhere "so writes never fail". Then a typo such as `ammount` adds a new column instead of failing, and the real column fills with nulls. Evolve on purpose, in the step that expects the change.
+VACUUM removes the files old versions need. After `VACUUM t RETAIN 168 HOURS`, time travel to versions older than 7 days fails. The default retention is 7 days for a reason; do not lower it to "save space" on a table someone may need to restore.
 
 == mcq q5
-Why is mergeSchema not turned on for every write?
-opt: A typo in a column name would add a new column instead of failing
-opt: It disables time travel
-opt: It deletes old columns
-opt: It is slow
-ans: A | Enforcement exists to catch mistakes; evolve only on purpose.
+You ran VACUUM with 7 days retention. Can you query the version from 20 days ago?
+opt: Yes, always
+opt: Yes, but slowly
+opt: Only on weekends
+opt: No, its files may be gone
+ans: D | VACUUM deletes the old files that time travel depends on.
 
-== recap
-? Explain | Why can a reader never see half of a Delta write?
-! Readers only see files that a committed log entry adds. Until the commit file is written, the new files are invisible.
-? Apply | The app team adds `coupon_code` to orders. What do you change so the Silver append works?
-! Append with `option("mergeSchema", "true")` in that job (or `ALTER TABLE ... ADD COLUMNS`), after checking the new column is expected.
+== handson 15 Your first Bronze, Silver and Gold
+where: notebook `delta_basics`, then Lab 5 notebook `02_medallion` · start in class, finish at home
+1. Load raw orders into `bronze.orders` as Delta, exactly as they arrived, plus `_ingested_at`.
+2. Build `silver.orders_clean` from Bronze with your Lecture 7 cleaning.
+3. Try appending a batch where `amount` is a string. Copy the error. Then append the batch with `coupon_code` using `mergeSchema`.
+4. MERGE `updates_0304.csv` (status changes and new orders) into Silver. Record rows updated and inserted from `DESCRIBE HISTORY`.
+5. Query Silver `VERSION AS OF` the version before the MERGE. Compare delivered counts.
+@ Three Delta tables, the enforcement error, a MERGE with counts and a time-travel query.
+answers: Extra slides A2
 
-== handson 8 Worksheet sprint
-where: today's worksheet, on paper, in pairs
-1. The log
-2. Enforcement and evolution
-@ Every table filled, and one answer you can explain to the next pair.
+== checkpoint Checkpoint 1
+? Think | The MERGE ran twice by mistake with the same updates file. What happened to the table?
+! The second run matched every row to the same values: updates rewrote identical data and nothing new was inserted. The result is the same table (with one more version). MERGE on a key is naturally safe to rerun, which is why we use it in Lecture 17.
 
 == takeaways
-Delta adds a transaction log to Parquet files, giving atomic commits and snapshot reads.
-Schema enforcement blocks bad writes; schema evolution adds columns only when you ask.
+MERGE upserts on a key in one commit; time travel reads or restores earlier versions.
+OPTIMIZE compacts files; VACUUM deletes unreferenced files and limits how far back you can travel.
+
+== statement
+Next lecture: organising Delta tables into layers. *Bronze, Silver, Gold*.
+
+== explore
++ Delta Lake transaction log protocol | The exact format of the log, if you are curious. | https://github.com/delta-io/delta/blob/master/PROTOCOL.md
 
 == thanks
-- Open `_delta_log` of one table and read two commit files (15 min)
-- Produce the schema enforcement error on purpose and save it (15 min)
+- Lab 5, part 1: Bronze and Silver for orders, with the enforcement error and MERGE (30 min)
+- Start Graded assignment 2: medallion design, due before Lecture 17
 - Read T3 Ch. 3 (25 min)
-next: Lecture 16: Delta Lake: MERGE, time travel and housekeeping.
+next: Lecture 16: Medallion architecture and Gold tables.
 
 == appendix
 
-== slide A1. Reading the log yourself
-```python
-log = spark.read.json(f"{table_location}/_delta_log/*.json")
-log.select("commitInfo.operation", "add.path", "remove.path").show(truncate=False)
-```
-~ Use `DESCRIBE DETAIL` to get `table_location`.
+== slide A1. Delta commands from today
+| Command | Purpose |
+| `DESCRIBE DETAIL t` | location, format, size, number of files |
+| `DESCRIBE HISTORY t` | versions and operations |
+| `SELECT ... VERSION AS OF n` | read an old version |
+| `RESTORE TABLE t TO VERSION AS OF n` | roll back |
+| `OPTIMIZE t [ZORDER BY (c)]` | compact files |
+| `VACUUM t RETAIN 168 HOURS` | delete old unreferenced files |
 
-== explore
-+ Learning Spark Ch. 9 | Building reliable data lakes: the problems Delta solves, with examples.
-+ Delta Lake: The Definitive Guide Ch. 3 | Essential operations: create, merge, delete, history, optimize.
+== slide A2. Check values for the hands-on
+| Item | Value on the sample |
+| `bronze.orders` rows | 50,000 |
+| `silver.orders_clean` rows | 49,631 |
+| MERGE: rows updated | 2,214 |
+| MERGE: rows inserted | 1,860 |
+| Delivered before / after MERGE | 38,904 / 41,118 |
 
 === worksheet
 sub: Delta tables for the retail case
 starter: Starter: workspace notebooks `starter/etl-s11/delta_basics` and `02_medallion`, files `updates_0304.csv`, `orders_bad_type.csv`, `orders_with_coupon.csv`.
 
-## Part 1. The log
-ex 2 | 1.1 (2 min) A write crashed after writing 3 Parquet files but before its commit. Can a reader see those files? Why?
-| Version | Operation (from DESCRIBE HISTORY) | Files added | Files removed |
-| 0 | | | |
-| 1 | | | |
-| 2 | | | |
+## Part 1. MERGE
+| Metric from DESCRIBE HISTORY | Value |
+| numTargetRowsUpdated | |
+| numTargetRowsInserted | |
+| Silver rows after | |
+ex 2 | 1.1 (2 min) Run the MERGE a second time. What changed in the table, and why?
 
-## Part 2. Enforcement and evolution
-| Batch | Result of the append | Option you used |
-| `orders_bad_type.csv` | | none |
-| `orders_with_coupon.csv` | | |
-ex 2 | 2.1 (2 min) Copy the first line of the enforcement error:
-check | Silver has a `coupon_code` column and still has `amount` as DOUBLE.
+## Part 2. Time travel
+| Query | Delivered count |
+| Silver `VERSION AS OF` before the MERGE | |
+| Silver now | |
+ex 2 | 2.1 (2 min) After `VACUUM RETAIN 168 HOURS`, which of these queries could stop working, and when?
+
+#### If you finish early
+ex 2 | 2.2 Run `OPTIMIZE` on Silver. How many files before and after (`DESCRIBE DETAIL`)?
 
 #### Final check
 exlist
-1. How the transaction log gives atomic commits:
-2. The difference between schema enforcement and schema evolution:
+1. One use of time travel in a real pipeline:
 
 ## Notes
-- Delta = Parquet files + `_delta_log`. Readers replay committed log entries.
-- Enforcement rejects mismatched columns and types; `mergeSchema` evolves on purpose.
+- `MERGE INTO ... WHEN MATCHED UPDATE ... WHEN NOT MATCHED INSERT` upserts atomically.
+- `VERSION AS OF`, `TIMESTAMP AS OF`, `RESTORE`. VACUUM limits how far back you can go.

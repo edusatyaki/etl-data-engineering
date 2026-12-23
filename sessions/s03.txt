@@ -1,329 +1,322 @@
-title: Distributed processing fundamentals
+title: Apache Spark architecture
 lecture: 3
-co: CO1
-reading: R1 Ch. 7 Sharding; R1 Ch. 11 Batch Processing
+co: CO2
+reading: T2 Ch. 1; R2 Ch. 15
 
 == attendance 3
-Open the starter folder and start the notebook:
+Start a local Spark shell and leave it running:
 ```bash
-cd etl-course/starter/etl-s02
-jupyter lab partitions.ipynb
+cd etl-course/starter/etl-s03
+pyspark --master "local[4]"
 ```
+Open http://localhost:4040 in your browser. That page is the Spark UI.
 
 == homework
 sub: Post-class items from Lecture 2
-[] Lab 0: PySpark prints a version, first commit pushed
-[] Pipeline design note: five workloads classified
-[] T1 Ch. 2: ingestion and serving sections
-> Who has a design note that chose Spark? Keep it open: we test that choice today.
+[] Partitions notebook with network row counts
+[] Design note: shuffle steps marked
+[] R1 Ch. 11: MapReduce and joins
+> Which step in your design note needs a shuffle? We will find it in the Spark UI today.
 
-== story whiteboard | 180 GB by tomorrow morning
-where: Thursday, 5 PM · the data team whiteboard
-Nandini: I need revenue per customer for all three years. By tomorrow, please.
-Kabir: My laptop has 16 GB of memory. The data is 180 GB. It just froze.
-Nandini: Can ten laptops do it?
-Meera: Ten can read it easily. The hard part is adding up the ten answers.
-> Watch for the moment when data has to move between machines.
+== story serverroom | The day the driver fell over
+where: Friday, 6:30 PM · everyone wants to go home
+Kabir: I only typed toPandas(). The whole application died!
+Meera: How many rows?
+Kabir: Sixty million...
+Meera: You asked sixty million people to stand inside one auto-rickshaw. Let us meet the driver and the executors.
+> Who does the thinking, and who does the lifting?
 
-== slide The 3-year order history
-kicker: Today's question
-Data science wants revenue per customer over 3 years of BazaarKart orders: about 180 GB, in 1,560 files of roughly 115 MB each.
-- One laptop reads at about 500 MB per second from disk: 6 minutes just to read, if memory holds it. It does not.
-- Ten machines each read 156 files: about 36 seconds each, in parallel.
-> Then someone has to add up the ten partial answers. That step decides how fast the job really is.
+== slide What Spark is
+- An engine for processing large data in parallel across many machines
+- One API for batch, SQL, streaming and machine learning
+- Written in Scala, used from Python (PySpark), SQL, Scala, Java and R
+- Keeps intermediate data in memory where it can, unlike classic MapReduce, which wrote every step to disk
+~ T2 Ch. 1: a unified analytics engine. Started at UC Berkeley in 2009, an Apache project since 2013.
 
-== section Parallelism and partitioning
+== section The components
 
-== real checkout | Ten billing counters are faster than one
-Customers waiting to pay = Rows in the dataset
-One queue at one counter = One partition on one worker
-Open ten counters = Ten partitions in parallel
-Ask "total sales today?" and someone visits every counter = The combine step
-> Billing is parallel. The grand total still needs every counter's number.
+== real construction | A Spark cluster is a construction site
+Site engineer with the plan = Driver
+Teams of workers = Executors
+Hands in each team = Cores (task slots)
+Contractor who supplies teams = Cluster manager
+Lay bricks on wall 17 = One task on one partition
+> The engineer never carries bricks. If all the bricks land on the engineer's desk, work stops.
 
-== def Partition
-One slice of a dataset that one worker processes on its own. A dataset of 1,560 files can be 1,560 partitions, or fewer if files are combined.
-```text
-orders/ (180 GB)
-  part-0000.parquet  -> worker 1
-  part-0001.parquet  -> worker 2
-  ...
-  part-1559.parquet  -> worker 10
+== slide Driver, executors, cluster manager
+tree: Driver::your program · plans the work > Executor 1::runs tasks, Executor 2::runs tasks, Executor 3::runs tasks
+The **cluster manager** (YARN, Kubernetes, Spark standalone, or Databricks) gives the driver its executors.
+
+== def Driver
+The process that runs your `main` program. It builds the plan, splits it into tasks, sends tasks to executors and collects results.
+```python
+spark = SparkSession.builder.appName("bk").getOrCreate()
+orders = spark.read.parquet("orders/")
+orders.groupBy("city").count().show()   # driver plans, executors run
 ```
-= Each worker handles about 156 partitions.
+= There is exactly one driver per Spark application.
 
-== slide Embarrassingly parallel work
-Some steps need only the row in front of them. Each worker can do them alone, with no talking.
-| Step | Needs other rows? | Parallel without coordination? |
-| Filter cancelled orders | no | yes |
-| Convert paise to rupees | no | yes |
-| Parse the timestamp | no | yes |
-| Total revenue per customer | yes: all orders of that customer | no |
-| Sort all orders by time | yes: every row | no |
+== def Executor
+A process on a worker machine that runs tasks and holds data in memory for the application. Each executor has a number of cores; each core runs one task at a time.
+```text
+3 executors x 4 cores = 12 tasks in parallel
+executor memory: 8 GB each
+```
+= Executors live for the whole application unless dynamic allocation removes them.
 
 == mcq q1
-Which step needs a shuffle?
-opt: Keep orders with amount above 500
-opt: Add a column amount_rupees = amount_paise / 100
-opt: Rename the column ts to order_ts
-opt: Count orders per city
-ans: D | Counting per city needs every order of a city in one place. The others work row by row.
+An application has 4 executors with 5 cores each. A stage has 100 partitions. How many tasks run at the same time?
+opt: 4
+opt: 5
+opt: 20
+opt: 100
+ans: C | 4 x 5 = 20 cores, one task per core. The 100 tasks run in 5 waves.
 
-== slide Map, then combine
-flow: Partition 1, Partition 2, Partition 3 > Map::filter · convert, Map::filter · convert, Map::filter · convert > Combine::sum per customer > Result
-The map side scales almost perfectly. The combine side needs the right rows to meet in the same place.
-~ This is the MapReduce idea from R1 Ch. 11, which Spark generalises.
+== slide Cluster manager
+| Cluster manager | Where you meet it |
+| Local mode | your laptop: driver and executors in one process |
+| Standalone | Spark's own simple manager |
+| YARN | Hadoop clusters, many on-premise companies |
+| Kubernetes | containers in the cloud |
+| Databricks | manages the cluster for you, from Lecture 12 |
+> Your code does not change between them. Only the `--master` setting and the resources do.
 
 == key
-A step that looks at one row at a time scales with the number of workers. A step that groups, joins or sorts needs data to move between workers first.
-
-== section Data movement and locality
-
-== real dabbawala | Mumbai's dabbawalas do a shuffle every day
-Tiffins collected from homes = Rows sitting on many workers
-Regrouped at the station by destination = Shuffle by key
-Code painted on the lid = The partition key
-All tiffins for one building go together = All rows of one key on one worker
-> Collecting is easy. Sorting and moving at the station takes the effort, just like a shuffle.
-
-== def Shuffle
-Moving rows between workers so that all rows with the same key end up on the same worker. It needs disk writes, network transfer and disk reads.
-```text
-worker 1 has: cust 7, cust 12, cust 7
-worker 2 has: cust 12, cust 3, cust 7
-after shuffle by customer_id:
-  worker A: all cust 3 and cust 7 rows
-  worker B: all cust 12 rows
-```
-= Every row may cross the network once.
-
-== slide Why the shuffle is the expensive part
-| Operation | Typical speed |
-| Read from memory | about 10 GB/s |
-| Read from local SSD | about 1 to 3 GB/s |
-| Send over a data-centre network | about 1 GB/s per machine, shared |
-| Write shuffle files, then read them back | disk twice, plus network |
-> A filter touches each row once in memory. A shuffle writes it to disk, sends it, and reads it again.
+The driver thinks; executors work. If the driver holds large data (for example after `collect()` on 50 million rows), the driver runs out of memory and the whole application dies.
 
 == mcq q2
-Why does a shuffle cost more than reading the same data once?
-opt: It writes rows to disk, sends them over the network and reads them back
-opt: It deletes the input files
-opt: It always uses only one worker
-opt: It converts every row to text
-ans: A | Shuffle data is written to local disk, transferred, then read by the receiving workers.
+A job calls `orders.toPandas()` on 60 million rows and the application dies. Why?
+opt: The cluster manager blocks pandas
+opt: Spark does not support Python
+opt: Executors cannot read Parquet
+opt: All rows are sent to the driver, which runs out of memory
+ans: D | `toPandas()` collects every row into driver memory.
 
-== slide Reduce the rows before you move them
-<<
-### Without a combine step
-Each worker sends every order row to the customer's worker: 180 GB over the network.
-||
-### With a partial sum first
-Each worker first sums revenue per customer for its own rows, then sends one row per customer: about 21,000 rows from each worker.
->>
-> Spark does this partial aggregation for you on `groupBy().sum()`. It cannot do it for every operation.
+== section SparkSession and the application
+
+== def SparkSession
+The entry point to Spark in your program. It holds the connection to the cluster and the configuration, and creates DataFrames.
+```python
+from pyspark.sql import SparkSession
+spark = (SparkSession.builder
+         .appName("bazaarkart-orders")
+         .config("spark.sql.shuffle.partitions", "64")
+         .getOrCreate())
+```
+= In `pyspark` shells and Databricks notebooks, `spark` already exists.
+
+== slide One application, many jobs
+flow: Application::one SparkSession > Job::one per action > Stage::split at shuffles > Task::one per partition
+- An **application** runs from `getOrCreate()` until `spark.stop()`.
+- Each **action** (such as `count()` or `write`) starts a job.
+- The details of jobs, stages and tasks are next lecture.
+
+== slide spark-submit
+How a script becomes an application on a cluster:
+```bash
+spark-submit \
+  --master yarn \
+  --deploy-mode cluster \
+  --num-executors 5 \
+  --executor-cores 4 \
+  --executor-memory 8g \
+  daily_revenue.py --date 2026-03-03
+```
+~ `--deploy-mode cluster` runs the driver on the cluster; `client` runs it on the machine you typed the command on.
 
 == mcq q3
-Revenue per customer is computed on 10 workers. Which change cuts network transfer the most?
-opt: Sort the data first
-opt: Use more workers
-opt: Sum per customer on each worker before the shuffle
-opt: Convert the files to CSV
-ans: C | Partial aggregation sends one row per customer per worker instead of every order.
+Which setting decides whether the driver runs on your machine or on the cluster?
+opt: `--num-executors`
+opt: `--executor-cores`
+opt: `--deploy-mode`
+opt: `spark.sql.shuffle.partitions`
+ans: C | client runs the driver where you submit; cluster runs it on a cluster node.
 
-== section Fault tolerance
+== section Responsibilities
 
-== slide What can fail
-- A machine dies: power, hardware, a spot instance taken back by the cloud
-- A task runs out of memory on a big partition
-- The network drops for a few seconds
-- A disk fills up with shuffle files
-> At 100 machines and a 1 percent chance per machine per hour, there is about a 63 percent chance that at least one fails in an hour.
+== real kitchen | Who does what in a busy kitchen
+Head chef reads the orders and plans = Driver plans the job
+Cooks at their stations = Executors run tasks
+Chopped onions kept ready at each station = Cached data on executors
+Finished plate goes back to the chef = A small result returns to the driver
+> The chef checks the plate. The chef does not cook 400 plates alone.
 
-== slide Two ways to recover
-<<
-### Replicate the data
-Keep copies of every intermediate result on several machines. If one dies, read another copy.
-- Safe, fast recovery
-- Expensive: every step writes many copies
-||
-### Recompute from lineage
-Remember how each partition was made. If one is lost, rerun only the steps for that partition from the input.
-- Cheap while things work
-- Recovery costs some recomputation
->>
-
-== def Lineage
-The recorded chain of steps that produced a dataset from its inputs. Spark keeps it as a graph and replays only the lost partitions.
-```text
-orders.parquet
-  -> filter(status = 'DELIVERED')
-  -> withColumn(amount_rupees)
-  -> groupBy(customer_id).sum()
-```
-= Partition 37 lost? Re-read file 37, filter, convert, re-aggregate.
+== slide Who does what
+| Responsibility | Driver | Executor |
+| Run your Python `main` | yes | |
+| Build and optimise the plan | yes | |
+| Schedule tasks on cores | yes | |
+| Read input partitions | | yes |
+| Run filters, maps, aggregations | | yes |
+| Hold cached data | | yes |
+| Write shuffle files and output | | yes |
+| Collect results of `collect()` | yes | |
 
 == mcq q4
-A Spark job on 50 machines loses one machine halfway. What does lineage-based recovery do?
-opt: Restarts the whole job from the beginning
-opt: Recomputes only the partitions that were on the lost machine, from their inputs
-opt: Skips the lost partitions and returns a partial answer
-opt: Reads a replica of every partition from another machine
-ans: B | Spark replays the recorded steps for just the lost partitions.
+Which process builds the execution plan?
+opt: The storage layer
+opt: The driver
+opt: The cluster manager
+opt: Each executor
+ans: B | The driver turns your code into a plan and tasks; executors only run tasks.
 
-== slide Recomputation needs determinism
-Replaying a step must give the same answer as the first run.
-| Step | Same answer on rerun? |
-| `filter(amount > 500)` | yes |
-| `withColumn("ts", current_timestamp())` | no: a new time each run |
-| random sample without a seed | no |
-| read a file that someone overwrote | no |
-> This is the first appearance of an idea we return to in Lectures 20 and 26: steps that can be rerun safely.
+== slide What happens when you call count()
+1. The driver turns the DataFrame steps into a plan.
+2. It splits the plan into stages and tasks, one task per partition.
+3. It asks for executor slots and sends each task to a free core.
+4. Executors read their partitions, run the steps and send a small count back.
+5. The driver adds the counts and returns one number to you.
+> Only step 5 moves data to the driver, and it is one number per task.
 
 == mcq q5
-Which step breaks safe recomputation?
-opt: `groupBy("city").count()`
-opt: `filter(city = 'Pune')`
-opt: `select("order_id", "amount")`
-opt: `withColumn("loaded_at", current_timestamp())`
-ans: D | Each rerun stamps a different time, so the recomputed partition differs from the original.
+Where is cached data stored?
+opt: In the driver's memory
+opt: In the Spark UI
+opt: In the executors' memory, and on their disk if it spills
+opt: In the cluster manager
+ans: C | Executors hold cached partitions; the driver only knows where they are.
 
-== handson 12 Partition the orders by hand
-where: `starter/etl-s02/partitions.ipynb` · start in class, finish at home
-1. Load `orders.csv` with pandas and split it into 4 partitions with `np.array_split`.
-2. On each partition compute revenue per city (the map side). Time each one.
-3. Combine the four partial results into one table (the combine side).
-4. Count the rows that would cross the network with and without the partial sum.
+== slide The Spark UI tabs
+| Tab | What you look for |
+| Jobs | one row per action, how long it took |
+| Stages | where the shuffle boundaries are, slow stages |
+| Storage | cached DataFrames and their size |
+| Environment | the settings the application actually used |
+| Executors | cores, memory, failed tasks per executor |
+| SQL / DataFrame | the query plan as a diagram |
+~ Local: http://localhost:4040. On Databricks: the Spark UI link on the cluster page.
+
+== handson 12 Find the driver and executors
+where: `starter/etl-s03/first_app.py`, then the Spark UI · start in class, finish at home
+1. Run `spark-submit --master "local[4]" first_app.py`. It reads `orders.csv` and counts orders per city.
+2. While it runs (the script sleeps 60 seconds at the end), open http://localhost:4040.
+3. On the Executors tab, write how many cores the driver has and how much memory it has.
+4. On the Jobs tab, write how many jobs ran and which line of code started each.
+5. Change to `local[2]` and rerun. Compare the duration of the longest stage.
 ```python
-parts = np.array_split(orders, 4)
-partials = [p.groupby("city")["amount"].sum() for p in parts]
-total = pd.concat(partials).groupby(level=0).sum()
+orders = spark.read.csv("data/orders.csv", header=True, inferSchema=True)
+orders.groupBy("city").count().orderBy("count", ascending=False).show(5)
 ```
-@ Your total matches `orders.groupby("city")["amount"].sum()`, and you have both row counts.
+@ You can name the line behind each job and say what changed with fewer cores.
 answers: Extra slides A2
 
 == takeaways
-Row-by-row steps scale with the number of workers; grouping, joining and sorting need a shuffle.
-A shuffle writes, sends and re-reads data, so it is usually the slowest part of a distributed job.
-Reduce the data before it moves: filter early, aggregate partially, select only needed columns.
-Spark recovers lost work by replaying lineage, which only works if each step is deterministic.
+A Spark application is one driver and many executors, provided by a cluster manager.
+The driver plans and schedules; executors read data, run tasks and hold cached data.
+SparkSession is the entry point; spark-submit and its resource flags define the application on a cluster.
+Never bring large data to the driver: collect and toPandas are for small results only.
 
 == thanks
-- Finish the partitions notebook, including the network row counts (15 min)
-- Update your design note: for each Spark workload, mark which steps need a shuffle (15 min)
-- Read R1 Ch. 11, sections on MapReduce and joins (25 min)
-next: Lecture 4: Apache Spark architecture.
+- Finish the hands-on with both `local[4]` and `local[2]` runs (10 min)
+- Write three sentences: what the driver did in your run, and what the executors did (10 min)
+- Read R2 Ch. 15 (30 min)
+next: Lecture 4: Spark application execution.
 
 == appendix
 
-== slide A1. Words from this lecture
-| Term | Meaning |
-| Partition | a slice of data processed by one task |
-| Shuffle | redistributing rows across workers by key |
-| Partial aggregation | combining inside each partition before the shuffle |
-| Data locality | running work where the data already is |
-| Lineage | the recorded chain of steps that built a dataset |
-| Deterministic | gives the same output for the same input every time |
+== slide A1. Resource flags
+| Flag | Meaning | Example |
+| `--master` | where to run | `local[4]`, `yarn`, `k8s://...` |
+| `--deploy-mode` | where the driver runs | `client` or `cluster` |
+| `--num-executors` | number of executors | `5` |
+| `--executor-cores` | cores per executor | `4` |
+| `--executor-memory` | heap per executor | `8g` |
+| `--driver-memory` | heap for the driver | `4g` |
 
-== slide A2. Check values for the notebook
+== slide A2. Check values for the hands-on
 | Item | Value on the sample |
-| Rows in `orders.csv` | 50,000 |
-| Rows per partition | 12,500 |
-| Distinct cities | 40 |
-| Rows sent without partial sum | 50,000 |
-| Rows sent with partial sum | 160 (4 partitions x 40 cities) |
+| Jobs with `inferSchema=True` | 3 (read header, infer schema, the query) |
+| Jobs with an explicit schema | 1 to 2 |
+| Top city by orders | Mumbai |
+| Cores shown in local[4] | 4, all on the driver process |
+~ In local mode the driver row on the Executors tab is the only executor.
 
-== slide A3. Probability that at least one machine fails
+== slide A3. An explicit schema
 ```python
-p = 0.01          # chance a machine fails in one hour
-n = 100           # machines
-1 - (1 - p) ** n  # 0.634
+from pyspark.sql.types import *
+schema = StructType([
+    StructField("order_id", LongType()),
+    StructField("customer_id", LongType()),
+    StructField("order_ts", TimestampType()),
+    StructField("status", StringType()),
+    StructField("city", StringType()),
+    StructField("payment", StringType()),
+    StructField("amount", DoubleType()),
+])
+orders = spark.read.csv("data/orders.csv", header=True, schema=schema)
 ```
-~ With 1,000 machines the same rate gives almost certain failure every hour. Fault tolerance is not optional at scale.
-
-== predict How many workers help?
-```text
-Job: filter 180 GB of orders to status = 'DELIVERED'
-Workers: 1, then 10, then 100
-Reading time on 1 worker: 360 seconds
-```
-= about 36 s on 10, about 4 s on 100
-Filtering is row by row, so time drops close to 1/N. At 100 workers the fixed costs (starting tasks, listing files) start to dominate, so it will not be exactly 3.6 s.
-
-== def Data locality
-Running the work on the machine that already holds the data, so the data does not cross the network. Moving code (kilobytes) is cheaper than moving data (gigabytes).
-```text
-HDFS block on node 4  -> run the task on node 4
-Cloud object storage  -> every read is a network read
-```
-= In the cloud, locality is mostly about the shuffle, not the first read.
 
 == watch
-In cloud setups (S3 with Spark or Databricks), storage and compute are separate machines. Every first read already crosses the network. That makes avoiding unnecessary shuffles even more important.
+`df.collect()` and `df.toPandas()` bring every row to the driver. Fine for a 100-row result. On the 3-year order history they crash the driver. Use `show()`, `limit()` or write the result to storage instead.
 
 == recap
-? Explain | Why is "revenue per customer" harder to parallelise than "filter cancelled orders"?
-! A filter needs only one row. Revenue per customer needs every order of that customer in one place, so rows must move between workers (a shuffle).
-? Apply | Ten workers each hold 18 GB of orders. How can you cut the data sent in the shuffle for revenue per customer?
-! Sum revenue per customer on each worker first, then shuffle the partial sums: one row per customer per worker instead of every order.
+? Explain | In local mode on your laptop, where are the driver and the executors?
+! In one JVM process on your laptop. The cores you set with `local[4]` act as four task slots.
+? Apply | A cluster has 5 executors with 4 cores each. How many tasks can run at the same time?
+! 20 tasks: one task per core.
 
-== watch
-Long lineage chains make recovery slow: a lost partition at step 40 replays 40 steps. Spark lets you cut the chain by writing an intermediate result (checkpointing or saving a table). We use this in Lecture 12.
+== predict How many task slots?
+```text
+--num-executors 6 --executor-cores 3
+input: orders for one month, 240 partitions
+```
+= 18 slots, 240 tasks, about 14 waves
+240 / 18 = 13.3, so the stage runs in 14 rounds of tasks. More cores cut the rounds; more partitions than cores keeps every core busy.
 
 == checkpoint Checkpoint 1
-? Think | Your partial-sum approach sends 160 rows instead of 50,000. When would the partial sum not help much?
-! When the key has almost as many values as there are rows, for example revenue per order_id. Each partial sum is still about one row per input row, so the shuffle is nearly as big.
+? Think | `inferSchema=True` made one extra job appear. Why?
+! To infer column types Spark must read the data once before the real query. That read is its own action. Giving an explicit schema removes that job.
 
 == explore
-+ DDIA Ch. 11 Batch Processing | MapReduce, joins and why the shuffle dominates. The Unix pipes section is a gem.
-+ DDIA Ch. 7 Sharding | How keys are assigned to partitions and what skew does to one unlucky partition.
-+ Spark RDD paper (Zaharia et al.) | The original idea of lineage-based fault tolerance. Section 2 is readable. | https://www.usenix.org/conference/nsdi12/technical-sessions/presentation/zaharia
++ Learning Spark Ch. 1 | The history from MapReduce to Spark and why a unified engine mattered.
++ Spark: The Definitive Guide Ch. 15 | How Spark runs on a cluster: the life of an application step by step.
++ Cluster mode overview | The official one-page diagram of driver, executors and cluster manager. | https://spark.apache.org/docs/latest/cluster-overview.html
 
 === worksheet
-sub: Splitting the orders
-starter: Starter files: `starter/etl-s02/`: `partitions.ipynb` and `data/orders.csv`.
+sub: Inside your first Spark application
+starter: Starter files: `starter/etl-s03/`: `first_app.py` and `data/orders.csv`.
 
-## Part 1. Parallel or not
-Mark each step. The first row is an example.
-| Step | Needs other rows? | Shuffle needed? |
-| Filter cancelled orders | no | no |
-| Parse `order_ts` into a date | | |
-| Total revenue per customer | | |
-| Join orders with customers | | |
-| Sort all orders by amount | | |
-ex 2 | 1.1 (2 min) Write the rule you used to decide in one sentence.
+## Part 1. Components
+Write driver, executor or cluster manager.
+| Responsibility | Who |
+| Gives the application its machines | cluster manager |
+| Builds the plan from your code | |
+| Reads a partition of `orders.csv` | |
+| Holds cached data | |
+| Adds up the counts from every task | |
+ex 2 | 1.1 (2 min) Why does `orders.toPandas()` on 60 million rows crash the application, and which process dies?
 
-## Part 2. Partition by hand
-Run the notebook cells for Part 2. Fill in the table.
-| Partition | Rows | Time for revenue per city (ms) | Rows in partial result |
-| 1 | | | |
-| 2 | | | |
-| 3 | | | |
-| 4 | | | |
-ex 1 | 2.1 (2 min) Your combined total for Mumbai, and the value from a single `groupby`:
-check | The combined result matches the single-machine result for all 40 cities.
+## Part 2. Run the application
+Run `spark-submit --master "local[4]" first_app.py` and use the Spark UI at http://localhost:4040.
+| Item from the UI | Value |
+| Number of jobs | |
+| Cores on the driver | |
+| Storage memory on the driver | |
+| Duration of the longest stage | |
+ex 2 | 2.1 (3 min) For each job, the line of code that started it:
+check | You can show the Jobs tab and point to the job created by `inferSchema`.
 
-## Part 3. Count what moves
-| Approach | Rows sent across the network |
-| Send every order to the city's worker | |
-| Sum per city on each partition first | |
-ex 2 | 3.1 (3 min) Repeat with revenue per `order_id`. How many rows move with the partial sum, and why did it not help?
+## Part 3. Fewer cores
+| Run | Longest stage duration | Number of tasks in it |
+| `local[4]` | | |
+| `local[2]` | | |
+ex 2 | 3.1 (2 min) Why did the duration change, and why did the number of tasks not change?
 
-## Part 4. Recovery
-ex 2 | 4.1 (2 min) Partition 3 is lost after the map step. List exactly what must be recomputed.
-ex 2 | 4.2 (2 min) A step adds `loaded_at = now()`. What goes wrong when partition 3 is recomputed?
+## Part 4. Size a cluster
+ex 2 | 4.1 (3 min) A stage has 240 partitions. You have 6 executors with 3 cores each. How many waves of tasks run? Show the arithmetic.
+ex 2 | 4.2 (2 min) Write the `spark-submit` line for 10 executors, 4 cores and 8 GB each, driver on the cluster.
 
 #### If you finish early
-ex 2 | 4.3 With p = 0.02 failure per machine per hour, how many machines give a 50 percent chance that at least one fails in an hour?
+ex 2 | 4.3 Replace `inferSchema=True` with the explicit schema from Extra slides A3. How many jobs run now?
 
 #### Final check
 exlist
-1. One step that scales without coordination and one that needs a shuffle, with the reason:
-2. Two ways to reduce the data that crosses the network:
-3. Why lineage-based recovery needs deterministic steps:
+1. The job of the driver, the executors and the cluster manager, one line each:
+2. How to compute the number of tasks that run at the same time:
+3. One operation that is safe on large data and one that is not, with the reason:
 
 ## Notes
-- A partition is a slice of data that one task processes alone.
-- A shuffle moves rows between workers by key: disk write, network, disk read.
-- Filter early, select only needed columns and aggregate partially to shrink a shuffle.
-- Lineage is the recipe for a dataset; Spark replays it for lost partitions.
+- Driver: runs your program, plans, schedules. Executors: run tasks, hold data. Cluster manager: provides resources.
+- Parallel task slots = number of executors x cores per executor.
+- `collect()` and `toPandas()` move every row to the driver.
+- The Spark UI is at port 4040 while the application runs.

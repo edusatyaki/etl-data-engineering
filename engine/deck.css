@@ -150,7 +150,7 @@ table.t td code{font-size:.84em}
 #ov .th{position:relative;width:256px;height:144px;overflow:hidden;border-radius:6px;cursor:pointer;outline:2px solid transparent}
 #ov .th:hover,#ov .th.cur{outline-color:#3d6fb6}
 #ov .th .slide{display:block;transform:scale(.2);transform-origin:0 0;width:1280px;height:720px}
-#ov .th span{position:absolute;left:6px;bottom:4px;background:#000a;color:#fff;font-size:11px;padding:0 5px;border-radius:3px}
+#ov .th>span{position:absolute;left:6px;bottom:4px;background:#000a;color:#fff;font-size:11px;padding:0 5px;border-radius:3px}
 @media print{html,body{background:#fff;overflow:visible}#bar,#prog,#ov{display:none}#stage{position:static;display:block}#deck{transform:none!important;width:auto;height:auto}.slide{display:block!important;position:relative;width:1280px;height:720px;page-break-after:always}.step{visibility:visible}@page{size:1280px 720px;margin:0}}
 
 .opts>*,.two>*{min-width:0}.opt code{white-space:pre-wrap;word-break:break-word}.opt{min-width:0}

@@ -1,310 +1,305 @@
-title: Databricks Workflows and governance
+title: AWS S3, data layout and access
 lecture: 21
-co: CO3
-reading: R3 Ch. 6 and 8; T3 Ch. 13
+co: CO4
+reading: T1 Ch. 10; O1 Amazon S3 User Guide
 
 == attendance 3
-Open your Lab 6 folder. Make sure `03_incremental` runs end to end with **Run all** on a fresh cluster: today it becomes a scheduled job.
+Install and configure the AWS CLI with the course profile, then check it works:
+```bash
+aws --version
+aws sts get-caller-identity --profile etl-course
+```
 
 == homework
 sub: Post-class items from Lecture 20
-[] Rerun-safety test with row count and checksum
-[] Late-data handling: Gold rebuilt for affected dates
-[] R3 Ch. 5
-> Whose append version doubled the rows? That is why we never schedule an append.
+[] Architecture diagram with prefixes and credentials
+[] T1 Ch. 4
+> Which of you put landing and lake in separate buckets? Today we write the policy that makes that split matter.
 
-== story nightoffice | Who pressed the button on Sunday?
-where: Monday, 9 AM · nobody has Sunday's numbers
-Farah: Where is Sunday?
-Kabir: I run the notebook every morning... but Sunday was my cousin's wedding.
-Farah: So our revenue depends on your cousin?
-Meera: Not after today. The job will run itself, and the right people will have the right keys.
-> Scheduling and access: the boring parts that save weekends.
+== story codelaptop | s3:* on everything
+where: Code review · pull request 212
+Kabir: My policy works now! I gave the job s3:* on all buckets.
+Dev: So your little job can delete my app's backups?
+Kabir: It would never do that...
+Meera: It will not, because we will not let it. Give exactly the keys it needs.
+> Least privilege is kindness to your future self.
 
-== section Scheduling jobs and dependencies
+== section Buckets, objects and prefixes
 
-== real assembly | A factory line works by dependencies
-Paint only after the body is welded = Task depends on the previous task
-Doors and seats made side by side = Parallel tasks
-Welding stops, painting does not start = Downstream tasks are skipped
-Repair one station, continue from there = Repair run
-> A clock does not know if the welding is finished. A dependency does.
+== real pobox | A wall of post boxes
+The post office building = Bucket
+Box number = Key
+The letter inside = Object
+"All boxes starting with 560" = Prefix
+> There are no real folders in S3. There are only names that start the same way.
 
-== def Databricks job
-A scheduled or triggered unit of work made of one or more tasks with dependencies. Each run gets its own compute, logs and run history.
-```text
-Job: bazaarkart_daily
-  task 1: ingest_bronze      (notebook)
-  task 2: build_silver       (notebook)   depends on 1
-  task 3: build_gold         (notebook)   depends on 2
-  task 4: quality_report     (SQL)        depends on 3
+== slide The S3 vocabulary
+| Term | Meaning | Example |
+| Bucket | a top-level container, globally unique name, in one region | `bazaarkart-lake-<team>` |
+| Object | the bytes plus metadata | a Parquet file |
+| Key | the object's full name inside the bucket | `silver/orders_clean/order_date=2026-03-03/part-0.parquet` |
+| Prefix | the start of a key, used like a folder | `silver/orders_clean/` |
+| Storage class | price and access tier | Standard, Standard-IA, Glacier |
+
+== slide Working with S3 from the CLI
+```bash
+aws s3 mb s3://bazaarkart-landing-team07 --region ap-south-1
+aws s3 cp orders_2026-03-03.json s3://bazaarkart-landing-team07/orders/ingest_date=2026-03-03/
+aws s3 ls s3://bazaarkart-landing-team07/orders/ --recursive --human-readable
+aws s3 sync ./data/ s3://bazaarkart-landing-team07/orders/ingest_date=2026-03-04/
+aws s3 rm s3://bazaarkart-landing-team07/tmp/ --recursive
 ```
-= Schedule: every day 02:00 IST. Compute: job cluster.
+~ `ls` with a prefix is how you "open a folder". There are no folders.
 
-== slide The daily job as a graph
-flow: ingest_bronze > build_silver > build_gold_city, build_gold_category > quality_report
-- A task starts only when all tasks it depends on succeed
-- Independent tasks (the two Gold tables) run in parallel
-- If `build_silver` fails, downstream tasks are skipped, not run on stale data
+== slide Bucket settings that matter
+| Setting | Our choice |
+| Block Public Access | on, always, at account level |
+| Default encryption | SSE-S3 or SSE-KMS |
+| Versioning | on for the lake bucket: recover overwritten objects |
+| Lifecycle rules | landing: delete after 7 days; old raw: move to Glacier after 1 year |
+| Region | ap-south-1, same as compute |
 
 == mcq q1
-Two Gold tasks both depend only on `build_silver`. How do they run?
-opt: Before build_silver
-opt: One after the other, in alphabetical order
-opt: Only if the first Gold task fails
-opt: In parallel, after build_silver succeeds
-ans: D | Tasks with satisfied dependencies run concurrently.
+What does turning on versioning on the lake bucket give you?
+opt: Public access
+opt: The ability to recover an object that was overwritten or deleted
+opt: Faster reads
+opt: Automatic Delta time travel
+ans: B | S3 keeps previous versions of each object.
 
-== slide Parameters
-```json sm
-{
-  "name": "bazaarkart_daily",
-  "parameters": [{"name": "run_date", "default": "{{job.start_time.iso_date}}"}],
-  "tasks": [
-    {"task_key": "build_silver",
-     "notebook_task": {"notebook_path": "/Repos/etl/pipeline/02_silver",
-                       "base_parameters": {"run_date": "{{job.parameters.run_date}}"}},
-     "depends_on": [{"task_key": "ingest_bronze"}]}
-  ]
-}
+== section Organising datasets
+
+== slide A layout that scales
+```text
+s3://bazaarkart-landing-team07/
+  orders/ingest_date=2026-03-03/orders_0001.json
+  clicks/ingest_date=2026-03-03/hour=09/clicks_0001.json.gz
+s3://bazaarkart-lake-team07/
+  raw/orders/              _delta_log/ + parquet
+  silver/orders_clean/     _delta_log/ + order_date=.../
+  gold/daily_city_revenue/ _delta_log/ + parquet
 ```
-~ The notebook reads `run_date` with `dbutils.widgets.get`. One job definition runs any date.
-
-== slide Retries, timeouts and alerts
-| Setting | Our choice | Why |
-| Retries per task | 2, 5 minutes apart | ride out a brief storage or network error |
-| Timeout per task | 60 minutes | a hung task should fail, not run all day |
-| Max concurrent runs | 1 | two runs writing Silver at once is asking for trouble |
-| Email or Slack on failure | yes | someone must know before the 10 AM meeting |
-> Retries are only safe because every task is idempotent (Lecture 20).
+- One prefix per dataset; the dataset name never changes
+- `key=value` partition folders so Spark discovers partitions
+- Landing partitioned by when it arrived; Silver by the business date
 
 == mcq q2
-Why set max concurrent runs to 1 for the daily job?
-opt: It is cheaper
-opt: Two overlapping runs could write the same tables at once and interfere
-opt: Databricks requires it
-opt: To disable retries
-ans: B | One run at a time keeps writes to shared tables orderly.
+Why partition landing by ingest date rather than order date?
+opt: Spark cannot read order dates
+opt: It records what arrived when, which supports replaying a day's deliveries
+opt: S3 requires it
+opt: It compresses better
+ans: B | Ingest date is the delivery record; business date is for queries.
+
+== slide Formats by zone
+| Zone | Format | Why |
+| Landing | whatever the source sends: JSON, CSV, gzip | we do not control it |
+| Raw (Bronze) | Delta | atomic appends, history, schema on top of raw values |
+| Silver, Gold | Delta | MERGE, enforcement, time travel |
+| Exports to partners | CSV or Parquet | what the partner can read |
 
 == key
-Put each stage in its own task. Then a failure tells you which stage broke, a repair run reruns only the failed task and what follows, and independent work runs in parallel.
+Partition landing by ingest date and Silver by business date. Ingest date tells you what arrived when, for replays. Business date is what queries filter on.
 
-== section Unity Catalog basics
-
-== real keycard | A hotel key opens only your room
-Main gate = USE CATALOG
-Your floor = USE SCHEMA
-Your room = SELECT on the table
-Housekeeping has a different key = Service group with MODIFY
-> The room key is useless if you cannot enter the building.
-
-== def Unity Catalog
-Databricks' governance layer: one place to define catalogs, schemas and tables, who may use them, and how data flows between them, across all workspaces of an account.
-```text
-metastore (one per region)
-  catalog: bazaarkart
-    schema: bronze  -> tables, volumes
-    schema: silver  -> tables, views
-    schema: gold    -> tables, views
+== predict Which prefix gets read?
+```sql
+SELECT SUM(amount) FROM silver.orders_clean
+WHERE order_date BETWEEN '2026-03-01' AND '2026-03-07';
+-- silver partitioned by order_date, 3 years of data
 ```
-= Permissions granted at a level are inherited by everything inside it.
+= Only the 7 prefixes `order_date=2026-03-01` to `2026-03-07`
+The other 1,088 days are pruned. If Silver were partitioned by ingest date, a late order for 1 March could be in any later folder, and pruning would not work.
 
-== slide Privileges you will grant
-| Privilege | On | Lets you |
-| `USE CATALOG` | catalog | see inside the catalog (needed for anything) |
-| `USE SCHEMA` | schema | see inside the schema |
-| `SELECT` | table, view, schema | read |
-| `MODIFY` | table, schema | insert, update, delete, merge |
-| `CREATE TABLE` | schema | create tables in it |
-| `READ VOLUME`, `WRITE VOLUME` | volume | read or write files |
+== section IAM roles and least privilege
+
+== real keys | Do not hand over the whole bunch
+Driver gets the car key = Pipeline role: read landing, write lake
+Cook gets the kitchen key = Analyst role: read Gold
+Nobody gets the full bunch = No s3:* on *
+A spare key with a time limit = Temporary role credentials
+> Lost one key? Change one lock. Lost the bunch? Change the house.
+
+== slide IAM in four words
+| Concept | Meaning |
+| Principal | who: a user, a role, a service |
+| Policy | a JSON document of allowed or denied actions on resources |
+| Role | an identity with policies that a service or user assumes for temporary credentials |
+| Least privilege | grant only the actions and resources needed, nothing more |
+~ T1 Ch. 10: the principle of least privilege. Start with no access and add only what is needed.
+
+== def IAM policy
+A JSON document listing statements, each with an effect, actions and resources. Access is denied unless a statement allows it; an explicit deny always wins.
+```json sm
+{"Version": "2012-10-17",
+ "Statement": [{
+   "Effect": "Allow",
+   "Action": ["s3:GetObject"],
+   "Resource": "arn:aws:s3:::bazaarkart-lake-team07/gold/*"}]}
+```
+= This principal can read objects under `gold/` and nothing else.
 
 == mcq q3
-An analyst can see a table in Catalog Explorer but SELECT fails. They have SELECT on the table. What is missing?
-opt: MODIFY on the table
-opt: CREATE TABLE on the schema
-opt: A job cluster
-opt: USE CATALOG and USE SCHEMA on the containers
-ans: D | Reading requires USE on the catalog and schema as well as SELECT.
+Which statement about IAM evaluation is true?
+opt: An explicit deny overrides any allow
+opt: Allow always beats deny
+opt: Policies only apply to users, not roles
+opt: Everything is allowed unless denied
+ans: A | Default deny, explicit allow, and explicit deny wins.
 
-== slide Granting access
-```sql
-GRANT USE CATALOG ON CATALOG bazaarkart TO `analysts`;
-GRANT USE SCHEMA ON SCHEMA bazaarkart.gold TO `analysts`;
-GRANT SELECT ON SCHEMA bazaarkart.gold TO `analysts`;
-
-GRANT USE SCHEMA, SELECT, MODIFY ON SCHEMA bazaarkart.silver TO `etl_service`;
-SHOW GRANTS ON SCHEMA bazaarkart.gold;
-REVOKE SELECT ON SCHEMA bazaarkart.gold FROM `interns`;
+== slide The pipeline role
+```json sm
+{"Version": "2012-10-17",
+ "Statement": [
+  {"Sid": "ListBuckets", "Effect": "Allow", "Action": "s3:ListBucket",
+   "Resource": ["arn:aws:s3:::bazaarkart-landing-team07", "arn:aws:s3:::bazaarkart-lake-team07"]},
+  {"Sid": "ReadLanding", "Effect": "Allow", "Action": "s3:GetObject",
+   "Resource": "arn:aws:s3:::bazaarkart-landing-team07/*"},
+  {"Sid": "ReadWriteLake", "Effect": "Allow",
+   "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+   "Resource": "arn:aws:s3:::bazaarkart-lake-team07/*"}]}
 ```
-~ Grant to groups, not to individuals. People change teams; groups stay.
-
-== section Access control and lineage
-
-== slide A permissions matrix
-| Group | bronze | silver | gold | quarantine |
-| `etl_service` (the job) | read, write | read, write | read, write | write |
-| `data_engineers` | read | read | read | read |
-| `analysts` | | | read | |
-| `data_science` | | read | read | |
-| `finance_viewers` | | | read `daily_city_revenue` only | |
-> This matrix is part of the Lab 6 deliverable. Least privilege: start with nothing and grant what each group needs.
-
-== slide Protecting personal data
-- Customer phone and email live in Silver `customers`; analysts never need them
-- Publish a view without those columns, grant analysts the view, not the table
-```sql
-CREATE VIEW bazaarkart.gold.v_customers AS
-SELECT customer_id, city, tier, signup_date FROM bazaarkart.silver.customers;
-GRANT SELECT ON VIEW bazaarkart.gold.v_customers TO `analysts`;
-```
-~ Unity Catalog also supports row filters and column masks for finer control.
+~ `ListBucket` applies to the bucket ARN; object actions apply to `bucket/*`. Mixing them up is the most common policy bug.
 
 == mcq q4
-How do you give analysts customer data without phone numbers?
-opt: Create a view without the personal columns and grant SELECT on the view
-opt: Email them a CSV
-opt: Grant SELECT on the customers table and ask them not to look
-opt: Delete the phone column from Silver
-ans: A | A view exposes only what is needed; the base table stays restricted.
+A role can `GetObject` on `bucket/*` but `aws s3 ls s3://bucket/` fails. What is missing?
+opt: DeleteObject
+opt: PutObject on bucket/*
+opt: ListBucket on the bucket ARN
+opt: Block Public Access
+ans: C | Listing is a bucket-level action on `arn:aws:s3:::bucket`.
 
-== def Data lineage
-A record of which tables and columns were read to produce which others, captured automatically from the queries that ran.
-```text
-bronze.orders -> silver.orders_clean -> gold.daily_city_revenue
-                                     -> gold.customer_features
-```
-= Catalog Explorer, Lineage tab: upstream and downstream tables, and the notebooks and jobs that wrote them.
-
-== slide What lineage is for
-- **Impact analysis**: before changing `silver.orders_clean`, see every table and dashboard downstream
-- **Root cause**: a Gold number is wrong; walk upstream to the step that broke
-- **Compliance**: show where customer data flows, and who reads it
-- **Cleanup**: find tables nobody reads any more
-> Lineage is captured only for work run through Unity Catalog tables. Files read by path outside volumes break the chain.
+== slide Who gets what
+| Principal | landing | raw | silver | gold |
+| Source uploader role | write (PutObject) only | | | |
+| Pipeline role (Databricks job) | read | read, write | read, write | read, write |
+| Analyst SQL role | | | | read |
+| Data science role | | | read | read |
+| Engineers (human) | read | read | read | read |
+> Humans read; the pipeline writes. Nobody gets `s3:*` on the lake.
 
 == mcq q5
-What does lineage help you answer before changing a Silver column?
-opt: How fast the table is
-opt: How many files the table has
-opt: Which downstream tables, jobs and dashboards use it
-opt: Who created the cluster
-ans: C | Impact analysis is the main use of lineage.
+Which principal should be able to write to the gold prefix?
+opt: Everyone in the account
+opt: Analysts
+opt: The source uploader
+opt: The pipeline role only
+ans: D | Only the pipeline produces Gold; consumers read it.
 
-== handson 12 Schedule Lab 6 and lock it down
-where: Workflows, then Catalog Explorer · start in class, finish at home
-1. Split your Lab 6 notebook into three: `01_bronze`, `02_silver`, `03_gold`, each reading `run_date`.
-2. Create job `bazaarkart_daily_<you>` with three dependent tasks on a job cluster, 2 retries, 60-minute timeout.
-3. Run it now. Then run it again for `run_date = 2026-03-04` and check the rerun leaves Silver unchanged.
-4. Grant `analysts` read on your Gold schema only. Grant `data_science` read on Silver and Gold.
-5. Open the Lineage tab for your Gold table. Screenshot the graph.
-@ A successful run, a rerun with the same counts, a grants table and a lineage screenshot.
+== watch
+`"Action": "s3:*", "Resource": "*"` makes a policy that "just works" and gives that role every bucket in the account, including billing exports and backups. Reviewers reject it on sight.
+
+== handson 12 Build the zones and the role
+where: AWS console or CLI, then a Databricks notebook `04_s3_zones` · start in class, finish at home
+1. Create `bazaarkart-landing-<team>` and `bazaarkart-lake-<team>` in ap-south-1 with public access blocked and versioning on the lake.
+2. Upload three days of orders JSON to landing under `orders/ingest_date=.../`.
+3. Write the pipeline role policy from the slide, with your bucket names. Ask your instructor to attach it to the lab role.
+4. From Databricks (through the external location set up for your team), read landing and write Bronze to `raw/orders/` as Delta.
+5. Try to write to the landing bucket from the same job. Copy the access-denied error.
+```python
+raw = spark.read.json(f"s3://bazaarkart-landing-{team}/orders/")
+raw.write.format("delta").mode("append").save(f"s3://bazaarkart-lake-{team}/raw/orders/")
+```
+@ Bronze written to the lake bucket, and an access-denied error when writing landing.
 answers: Extra slides A2
 
 == takeaways
-A Databricks job is a graph of tasks with dependencies, parameters, retries, timeouts and alerts.
-Split stages into tasks so failures are located and repair runs redo only what failed.
-Unity Catalog grants privileges on catalog, schema, table and view levels, inherited downward; grant to groups.
-Lineage shows upstream and downstream tables for impact analysis and debugging.
+S3 stores objects in buckets under keys; prefixes act as folders and partition paths.
+Lay out one prefix per dataset; partition landing by ingest date and Silver by business date.
+IAM policies allow specific actions on specific ARNs; everything else is denied.
+Least privilege: sources write landing, the pipeline writes the lake, people mostly read.
 
 == thanks
-- Lab 6 deliverables: rerun-safety test and a permissions matrix for the case-study tables (30 min)
-- Read T3 Ch. 13 (20 min)
-next: Lecture 22: Cloud data architecture.
+- Lab 7 deliverable: cloud architecture diagram, S3 layout and IAM policy for the case study (40 min)
+- Add a lifecycle rule to landing: delete after 7 days (5 min)
+- Read T1 Ch. 10 (25 min)
+next: Lecture 22: Airflow fundamentals and DAG design.
 
 == appendix
 
-== slide A1. Job settings checklist
-| Setting | Value |
-| Compute | job cluster, latest LTS runtime |
-| Schedule | cron `0 0 2 * * ?`, timezone Asia/Kolkata |
-| Retries | 2, with 5-minute interval |
-| Timeout | 60 minutes per task |
-| Concurrency | max 1 run |
-| Notifications | on failure to the team email or Slack |
+== slide A1. S3 actions you will use
+| Action | On | Needed for |
+| `s3:ListBucket` | bucket ARN | listing prefixes |
+| `s3:GetObject` | `bucket/*` | reading |
+| `s3:PutObject` | `bucket/*` | writing |
+| `s3:DeleteObject` | `bucket/*` | Delta VACUUM, overwrites |
+| `s3:GetBucketLocation` | bucket ARN | some connectors |
 
-== slide A2. Check values for the hands-on
+== slide A2. Check values for Lab 7
 | Item | Value |
-| Tasks in the job | 3 |
-| Silver rows after run for 2026-03-04 | 51,445 |
-| Silver rows after rerun | 51,445 |
-| Grants on gold for analysts | USE SCHEMA, SELECT |
+| Objects uploaded to landing | 3 |
+| Bronze rows in the lake | 51,450 |
+| Error when writing landing | `AccessDenied` (403) |
+| Versioning on lake bucket | Enabled |
 
-== slide A3. Jobs from the command line
-```bash
-databricks jobs list
-databricks jobs run-now --job-id 123456 --json '{"job_parameters": {"run_date": "2026-03-04"}}'
-databricks jobs get-run --run-id 7890
+== slide A3. A lifecycle rule
+```json sm
+{"Rules": [{
+  "ID": "expire-landing",
+  "Filter": {"Prefix": ""},
+  "Status": "Enabled",
+  "Expiration": {"Days": 7}}]}
 ```
-~ The Databricks CLI and REST API are how Airflow will trigger these jobs in Lecture 27.
-
-== slide Task types
-| Type | Use |
-| Notebook | most of our pipeline steps |
-| Python script or wheel | code kept in a package with tests |
-| SQL | queries, refreshes, alerts on a SQL warehouse |
-| Pipeline | a Lakeflow declarative pipeline |
-| Run job | call another job as a task |
-| If/else, for each | branch or loop inside a job |
+```bash
+aws s3api put-bucket-lifecycle-configuration --bucket bazaarkart-landing-team07 \
+  --lifecycle-configuration file://lifecycle.json
+```
 
 == watch
-Repair runs rerun failed tasks with the same parameters. If a task appends, the repair duplicates data. Make tasks idempotent before you rely on retries and repairs.
-
-== recap
-? Explain | Why should Gold tasks depend on the Silver task instead of just running at 03:00?
-! A time does not guarantee Silver finished or succeeded. A dependency runs Gold only after Silver succeeds, and skips it otherwise.
-? Apply | The job failed in `build_gold_category`. What does a repair run execute?
-! Only `build_gold_category` and the tasks that depend on it (`quality_report`). Successful tasks are not rerun.
+A public bucket is the most common cloud data leak. Block Public Access exists so that one wrong bucket policy cannot expose customer orders to the internet. Never turn it off for a data lake.
 
 == checkpoint Checkpoint 1
-? Think | An analyst asks for SELECT on all of Silver "to explore". What do you ask before granting?
-! Which question they need to answer, and whether a Gold table or a view would serve it. Silver may hold personal data and unstable columns. Grant the narrowest object that answers the question.
+? Think | The access-denied error is good news. Why?
+! It proves the pipeline cannot overwrite source files in landing, even by mistake. A bug in the job cannot destroy the data it would need to replay.
 
 == explore
-+ DE Associate Study Guide Ch. 6 and 8 | Production pipelines with jobs, and governance with Unity Catalog.
-+ Delta Lake: The Definitive Guide Ch. 13 | Metadata management, data flow and lineage.
-+ Unity Catalog privileges | The full privilege list and inheritance rules. | https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/
++ Fundamentals of Data Engineering Ch. 10 | Security and privacy, including least privilege and credential hygiene.
++ Amazon S3 User Guide | Buckets, prefixes, storage classes and access control. | https://docs.aws.amazon.com/s3/
++ IAM policy simulator | Test a policy against actions before you attach it. | https://policysim.aws.amazon.com/
 
 === worksheet
-sub: Scheduling and governing the daily pipeline
-starter: Starter: your Lab 6 notebooks, Workflows and Catalog Explorer in the course workspace.
+sub: S3 zones and the least-privilege role
+starter: Starter files: `starter/etl-s16/`: `pipeline_policy.json` (template), `orders_json/` (three days) and notebook `04_s3_zones`.
 
-## Part 1. Design the job
-Draw the task graph for the daily job, with the dependencies.
-ex 3 | 1.1 (3 min) Your task graph: boxes for tasks, arrows for dependencies. Mark which tasks run in parallel.
-| Setting | Your value | Why |
-| Retries | | |
-| Timeout | | |
-| Max concurrent runs | | |
+## Part 1. S3 vocabulary
+For the key `s3://bazaarkart-lake-team07/silver/orders_clean/order_date=2026-03-03/part-0.parquet` write:
+| Part | Value |
+| Bucket | |
+| Key | |
+| Prefix of the dataset | |
+| Partition column and value | |
 
-## Part 2. Run it
-| Run | run_date | Status | Silver rows after |
-| 1 | | | |
-| 2 (rerun) | | | |
-check | The rerun leaves Silver with the same row count.
-ex 2 | 2.1 (2 min) Kill the Silver task halfway (cancel it) and use Repair run. Which tasks ran?
+## Part 2. Build the buckets
+| Bucket | Region | Public access blocked | Versioning |
+| landing | | | |
+| lake | | | |
+ex 1 | 2.1 (1 min) The command that listed your three uploaded files:
+check | Both buckets exist with public access blocked.
 
-## Part 3. Permissions matrix
-| Group | bronze | silver | gold | quarantine |
-| `etl_service` | | | | |
-| `data_engineers` | | | | |
-| `analysts` | | | | |
-| `data_science` | | | | |
-ex 2 | 3.1 (2 min) The GRANT statements for `analysts`:
+## Part 3. The policy
+ex 4 | 3.1 (5 min) Write the pipeline role policy with your bucket names. Mark which statement applies to the bucket ARN and which to objects.
+| Principal | landing | raw | silver | gold |
+| Source uploader | | | | |
+| Pipeline | | | | |
+| Analysts | | | | |
 
-## Part 4. Lineage
-ex 2 | 4.1 (2 min) List every table upstream and downstream of `silver.orders_clean` from the Lineage tab.
+## Part 4. Test it
+| Action from Databricks | Result |
+| Read landing | |
+| Write raw/orders as Delta | |
+| Write to landing | |
+ex 2 | 4.1 (2 min) Copy the access-denied message and explain why it is the right outcome.
 
 #### If you finish early
-ex 2 | 4.2 Create a view of customers without phone and email, and grant it to analysts. Show that SELECT on the base table fails for them.
+ex 2 | 4.2 Paste your policy into the IAM policy simulator and test `s3:PutObject` on `gold/x.parquet` for the analyst role.
 
 #### Final check
 exlist
-1. Why each stage is a separate task in the job:
-2. The privileges a group needs to read one Gold table:
-3. One question lineage answers that would be hard without it:
+1. Bucket, key and prefix, in one line each:
+2. Why landing and Silver are partitioned by different dates:
+3. The difference between a bucket-level and an object-level S3 action, with an example:
 
 ## Notes
-- Jobs: tasks with `depends_on`, parameters, retries, timeouts, notifications. Production uses job compute.
-- Repair runs rerun failed tasks and their dependents only.
-- Unity Catalog: `USE CATALOG`, `USE SCHEMA`, then `SELECT` or `MODIFY`. Grant to groups.
-- Lineage tab: upstream and downstream tables, notebooks and jobs.
+- Block Public Access always on; versioning on the lake; lifecycle on landing.
+- `s3:ListBucket` on `arn:aws:s3:::bucket`; object actions on `arn:aws:s3:::bucket/*`.
+- Default deny; explicit deny wins over allow.
+- Sources write landing only; the pipeline writes the lake; people read.

@@ -1,189 +1,229 @@
-title: Quality gates, quarantine and circuit breakers
+title: Capstone: evidence and rehearsal
 lecture: 29
-co: CO5
-reading: R6 Ch. 4 to 6; R5 Ch. 3
+co: CO6
+reading: R5 Ch. 5 and 6
 
 == attendance 3
-Sit with the same partner as last class.
-1. Open the same starter folder as in the last lecture.
-2. Keep your Lecture 28 worksheet beside you.
-3. Compare one answer with your partner.
+Submit your repository link in the course form, then open your pipeline with a clean terminal. Demonstrations start in order of the sheet.
 
 == homework
 sub: Post-class items from Lecture 28
-[] Finish the YAML contract for `orders_events`
-[] Read R6 Ch. 4
-> One thing that did not work? Say it now. Someone else had the same problem.
+[] All five slices and a three-date backfill
+[] README complete with decisions and reasons
+[] 5-minute demonstration ready
+> If something is still broken, say so in the demo and show how you would find it. Honesty about limits scores better than hiding them.
 
-== story nightoffice | Wrong numbers at 6 AM, or no numbers?
-where: 5:40 AM · the check has just failed
-Kabir: 40 percent of amounts are null. If I stop, finance has no new numbers.
-Joseph: And if you do not stop?
-Farah: Then I tell the CEO we lost 40 percent of our sales.
-Meera: Stop it. Yesterday's correct number is better than today's wrong one.
-> Where do we check, and who has the power to stop the line?
-
-== section Where to apply the checks
-
-== real breaker | The switch that trips to save the house
-A short circuit in the kitchen = A bad batch
-The breaker trips = The quality gate fails
-Fridge and fan stay safe = Gold and dashboards stay correct
-Fix the fault, then switch on = Fix, then rerun from Silver
-> An annoying dark room is cheaper than a fire.
-
-== slide Checks at each boundary
-flow: Landing::schema check > Bronze::contract checks · warn > Silver::row rules · quarantine · stop on table rules > Gold::reconciliation · freshness > Consumers
-| Boundary | Check | On failure |
-| Landing to Bronze | file parses, expected columns present | stop, alert the producer |
-| Bronze to Silver | contract rules per row and per batch | quarantine rows; stop if batch rules fail |
-| Silver to Gold | consistency and reconciliation | do not publish Gold, alert |
-| Gold | freshness and volume | alert consumers |
-
-== def Circuit breaker
-A check that stops the pipeline before the next layer when a batch-level rule fails, so bad data never reaches consumers. Yesterday's good Gold stays in place.
-```python
-@task
-def silver_quality_gate(ds=None):
-    r = run_checks("bazaarkart.silver.orders_clean", ds)
-    if not r["success"]:
-        raise AirflowFailException(f"Silver checks failed for {ds}: {r['failed']}")
-silver >> silver_quality_gate() >> gold
-```
-= Stale but correct beats fresh but wrong.
-
-== mcq q1
-What is a circuit breaker in a pipeline?
-opt: A Spark setting
-opt: A retry policy
-opt: An S3 lifecycle rule
-opt: A check that stops downstream steps when a batch fails its rules
-ans: D | It keeps bad data out of the next layer.
-
-== mcq q2
-The gate stops Gold. What do dashboards show?
-opt: Random numbers
-opt: Yesterday's correct numbers
-opt: Nothing at all
-opt: Wrong numbers
-ans: B | Gold is not touched. Stale but correct beats fresh but wrong.
-
-== real trafficlight | Red, amber, green
-Green: go = All checks pass
-Amber: slow down and look = Warn: a new status value
-Red: stop = Stop: 40 percent nulls
-A signal that is always red gets ignored = Too many stop rules
-> Choose the colour before the night shift, not during it.
-
-== slide Severity: warn or stop
-| Rule | Severity | Why |
-| order_id null | stop | without a key nothing downstream works |
-| amount out of range in 3 rows | quarantine those rows, continue | a few bad rows should not block finance |
-| amount null in 40 percent of rows | stop | something changed upstream |
-| new status value | warn, then stop after review | could be a legitimate new state |
-| row count 35 percent below average | stop | likely a missing file |
-
-== mcq q3
-A batch arrives with 40 percent of amount values null. What should the Silver quality gate do?
-opt: Fill the nulls with zero
-opt: Quarantine 40 percent of rows and continue
-opt: Stop the pipeline before Gold and alert
-opt: Nothing: Bronze accepted it
-ans: C | A batch-level failure suggests an upstream change; publishing would show wrong revenue.
-
-== mcq q4
-3 rows out of 1,20,000 have a negative amount. Best action?
-opt: Quarantine 3 rows and continue
-opt: Change them to zero
-opt: Delete the table
-opt: Stop the whole pipeline
-ans: A | A few bad rows should not block everyone. Keep them aside with the reason.
-
-== watch
-Too many stop-level checks and the pipeline fails every night for trivial reasons; people stop reading the alerts. Start with a few strong checks on what consumers depend on, and tune thresholds with real history.
-
-== mcq q5
-The pipeline fails every night for tiny reasons. What happens next?
-opt: People stop reading the alerts
-opt: Quality improves
-opt: Nothing changes
-opt: Spark gets faster
-ans: A | Alert fatigue. Keep a few strong stop rules on things that matter.
-
-== handson 15 Contract and quality gate
-where: Lab 9 part 2, notebook `05_quality`, and your pipeline DAG · start in class, finish at home
-1. Write `contracts/orders_events.yaml` for the orders source: schema, allowed status values, amount range, uniqueness, freshness.
-2. Generate an expectation suite (or PySpark checks) from the contract.
-3. Run it on today's Bronze batch. Then run it on `bad_batch_0305` (renamed column, duplicates, 40 percent nulls). Record what fails.
-4. Add `silver_quality_gate` between Silver and Gold in the DAG. Trigger the bad date and confirm Gold does not run.
-5. Check the quarantine table holds the out-of-range rows with reasons.
-@ A contract file, a check report for a good and a bad batch, and a DAG run where the gate stopped Gold.
-answers: Extra slides A1
-
-== checkpoint Checkpoint 1
-? Think | The gate stopped Gold on 5 March. Finance asks why yesterday's numbers are still showing. What do you tell them, and what do you do next?
-! The source sent data that breaks the contract (renamed column). We kept yesterday's correct numbers instead of showing wrong ones. Next: contact the owner in the contract, fix or map the column, rerun from Silver.
-
-== takeaways
-Apply checks at every boundary; quarantine bad rows and stop the pipeline when batch rules fail.
-Choose severity on purpose: a few strong stop rules beat many noisy ones.
+== story meeting | "Trust me, it works"
+where: Review meeting · one hard question
+Kabir: The pipeline is correct. All tasks are green!
+Farah: Green means it finished. How do I know the number is right?
+Kabir: ...trust me?
+Meera: Farah signs the accounts. Bring something better than "trust me".
+> Four kinds of evidence. You will prepare all of them today.
 
 == statement
-Next lecture: knowing the pipeline is healthy *without opening it*. Observability, alerts and recovery.
+"It ran" is a claim. *Evidence* is what turns it into a fact.
+
+== section Validating a pipeline
+
+== real microscope | A lab report, not an opinion
+Sample taken and labelled = One date, one city
+Test with a known sample = Unit test with three rows
+Same test, same result = Rerun test
+Signed report with numbers = Reconciliation query
+> "The patient looks fine" is not a report.
+
+== slide Four kinds of evidence
+| Evidence | Question it answers | Example |
+| Correctness | Are the numbers right? | Gold revenue equals Silver sum; row counts reconcile |
+| Quality | Does bad data get stopped? | a planted null fails the gate and Gold does not run |
+| Reliability | Does it survive failure and rerun? | kill a task, retry, counts unchanged |
+| Performance | Is it fast enough, and why? | Spark UI stage times before and after a fix |
+~ R5 Ch. 5 and 6: tests and monitoring belong to the pipeline, not to the end of the project.
+
+== def Reconciliation
+Comparing counts or totals between two layers to prove that nothing was lost or doubled on the way.
+```sql
+SELECT (SELECT COUNT(DISTINCT order_id) FROM capstone.bronze.orders WHERE ingest_date = '2026-03-01') AS bronze_ids,
+       (SELECT COUNT(*) FROM capstone.silver.orders WHERE order_date = '2026-03-01')            AS silver_rows;
+```
+= bronze_ids 1,652 · silver_rows 1,641 (11 rejected by checks, logged in quarantine)
+Every difference must be explained by a rule: rejected, deduplicated or late.
+
+== mcq q1
+Bronze has 1,652 orders, Silver has 1,641. What do you call this comparison?
+opt: Partitioning
+opt: A backfill
+opt: A broadcast
+opt: Reconciliation
+ans: D | Compare counts between layers and explain every difference with a rule.
+
+== slide Tests for a data pipeline
+```python sm
+def test_clean_orders_drops_bad_amounts(spark):
+    df = spark.createDataFrame(
+        [(1, "2026-03-01", 499.0), (2, "2026-03-01", -10.0), (3, None, 120.0)],
+        "order_id INT, order_date STRING, amount DOUBLE")
+    out = clean_orders(df)
+    assert [r.order_id for r in out.collect()] == [1]
+
+def test_silver_merge_is_idempotent(spark):
+    run_silver("2026-03-01"); first = spark.table("capstone.silver.orders").count()
+    run_silver("2026-03-01"); assert spark.table("capstone.silver.orders").count() == first
+```
+- **Unit tests**: small DataFrames, one transformation each
+- **Data tests**: checks on real tables at the gate (Lecture 25)
+- **Rerun tests**: same date twice, same result
+
+== mcq q2
+Which is a unit test for a transformation?
+opt: Counting files in S3
+opt: Calling `clean_orders` on a three-row DataFrame and asserting the output
+opt: Checking the dashboard
+opt: Running the whole DAG in production
+ans: B | Small input, one function, exact expected output.
+
+== predict Which evidence is missing?
+```text
+Demo: DAG green for 3 dates. Gold dashboard shows revenue by city.
+Claim: "The pipeline is correct and reliable."
+```
+= Reconciliation and a rerun or failure test
+Green runs show it finished, not that it is right. Show Bronze to Silver to Gold counts and a rerun with unchanged numbers.
+
+== mcq q3
+Bronze has 1,652 distinct orders for a date; Silver has 1,641. What must you show?
+opt: That Bronze is wrong
+opt: That Silver should be rebuilt
+opt: That the 11 were rejected or deduplicated by a rule, with the rows logged
+opt: Nothing, it is close enough
+ans: C | Every difference is explained by a rule.
+
+== watch
+A demo that only shows green tasks proves the least. The rubric rewards showing a failure: plant a bad record or kill a task, show the gate or retry handle it, and show the numbers unchanged afterwards.
+
+== mcq q4
+Which demo shows reliability?
+opt: A killed task retried, with counts unchanged after the rerun
+opt: A fast query
+opt: The architecture diagram
+opt: A green DAG run
+ans: A | Reliability is surviving failure and rerun without changing results.
+
+== section The demonstration
+
+== real stagemic | Rehearse once with the clock running
+Know your first sentence = Use case and diagram
+Props ready on the table = Queries saved, tabs open
+The surprising scene = Planted failure and recovery
+Curtain at minute five = Stop on time
+> The audience forgives a small mistake. They do not forgive minute nine.
+
+== slide Five minutes, in this order
+| Minute | Show |
+| 0 to 1 | the use case and the architecture diagram |
+| 1 to 2 | one live run in Airflow; open one task log |
+| 2 to 3 | reconciliation: Bronze, Silver, Gold counts and one total |
+| 3 to 4 | the failure: planted bad data stopped at the gate, or a killed task retried; then recovery |
+| 4 to 5 | run metrics and one performance finding from the Spark UI |
+> Rehearse once with a timer. Have every query saved; do not type long SQL live.
+
+== slide A failure and recovery script
+1. Insert an order with `amount = -50` into tomorrow's landing file
+2. Trigger the DAG for that date: `check_silver` fails, `gold` is skipped
+3. Show the failed check in the run metrics and the alert
+4. Fix: the bad row goes to quarantine by rule; rerun the date
+5. Show Gold now includes the date, and the counts reconcile
+~ Same story as Lecture 26's incident report, told live in one minute.
+
+== mcq q5
+What makes the strongest capstone demo?
+opt: A long live SQL typing session
+opt: Forty slides
+opt: A planted failure, stopped and recovered
+opt: Only green tasks
+ans: C | It proves quality and reliability at the same time.
+
+== slide Performance evidence
+| Finding | Before | After | Change made |
+| Silver MERGE on 3 dates | 4 min 10 s | 1 min 05 s | filter target by `order_date` partition |
+| Gold join with products | 52 s | 9 s | broadcast the 2,400-row products table |
+| Small files in Bronze | 1,200 files | 24 files | `OPTIMIZE` after ingest |
+~ One finding with a before and after, from the Spark UI, is enough. Explain *why* it improved (Lectures 9 to 11).
+
+== handson 8 Worksheet sprint
+where: today's worksheet, on paper, in pairs
+1. Reconciliation
+2. Tests
+3. Failure and recovery
+4. Performance
+5. Demonstration plan
+@ Every table filled, and one answer you can explain to the next pair.
+
+== takeaways
+Validate with four kinds of evidence: correctness, quality, reliability and performance.
+Reconcile counts across layers and explain every difference with a rule.
+Show a failure and its recovery; green runs alone prove the least.
 
 == explore
-+ Great Expectations docs | Expectations, suites and checkpoints. | https://docs.greatexpectations.io/
++ Data Quality Fundamentals Ch. 5 and 6 | Testing, monitoring and building a culture of data trust.
++ Great Expectations: data docs | Publishing check results as readable evidence. | https://docs.greatexpectations.io/
 
 == thanks
-- Data contract for one source, with an automated quality-check suite (40 min)
-- Read R6 Ch. 5 (25 min)
-next: Lecture 30: Pipeline reliability and observability.
+- Rehearse the five-minute demonstration twice with a timer
+- Save every query you will run, and prepare the planted failure
+- Read R5 Ch. 6 (20 min)
+next: Lecture 30: Capstone demo day and viva.
 
 == appendix
 
-== slide A1. Check values for the hands-on
-| Batch | Checks failed |
-| Good batch 2026-03-04 | none |
-| bad_batch_0305 | amount column missing (schema), order_id unique, amount not null above threshold |
-| Quarantined rows from 2026-03-04 | 14 (amount out of range) |
-| Gold for 2026-03-05 | not built: gate failed |
-
-== slide A2. Delta constraints as a last line
-```sql
-ALTER TABLE bazaarkart.silver.orders_clean
-  ADD CONSTRAINT amount_positive CHECK (amount > 0);
-ALTER TABLE bazaarkart.silver.orders_clean
-  ALTER COLUMN order_id SET NOT NULL;
-```
-~ A write that violates a constraint fails the whole commit. Use for rules that must never be broken.
+== slide A1. Submission contents
+| Item | Location |
+| DAG and jobs | `dags/`, `jobs/` |
+| Tests | `tests/`, passing with `pytest` |
+| README with decisions and evidence | `README.md` |
+| Architecture diagram | `docs/architecture.png` |
+| Incident report from Lecture 26 | `docs/incident.md` |
+| Run metrics export | `docs/run_metrics.csv` |
 
 === worksheet
-sub: The orders data contract
-starter: Starter: notebook `starter/etl-s20/05_quality`, `contracts/` folder, batches `good_0304` and `bad_batch_0305`.
+sub: Validation evidence and demonstration plan
+starter: Starter files: `starter/capstone/`: `tests/test_transforms.py`, `queries/reconcile.sql`.
 
-## Part 1. Run the checks
-| Check | Dimension | good_0304 | bad_batch_0305 |
-| order_id not null | completeness | | |
-| order_id unique | | | |
-| amount between 1 and 5,00,000 | | | |
-| status in allowed set | | | |
-| row count within 30 percent | | | |
-check | Your bad batch report names at least three failed checks.
+## Part 1. Reconciliation
+| Date | Bronze distinct orders | Silver rows | Difference | Explained by |
+| | | | | |
+| | | | | |
+| | | | | |
+ex 2 | 1.1 (2 min) One Gold total checked against Silver: the query and both numbers.
 
-## Part 2. The gate
-ex 2 | 2.1 (2 min) Where in the DAG did you put the gate, and what happened to Gold for 2026-03-05?
-| Rule | Severity you chose | Why |
-| amount out of range in a few rows | | |
-| amount null in 40 percent | | |
-| new status value | | |
+## Part 2. Tests
+| Test | Type (unit, data, rerun) | Passes |
+| | | |
+| | | |
+| | | |
+check | `pytest` passes; a rerun of one date leaves Silver unchanged.
 
-#### If you finish early
-ex 2 | 2.2 Add a Delta CHECK constraint on Silver for `amount > 0`. Try to insert a negative amount and copy the error.
+## Part 3. Failure and recovery
+ex 3 | 3.1 (3 min) The failure you will show, what stops it, and how you recover:
+
+## Part 4. Performance
+| Finding | Before | After | Change and why |
+| | | | |
+
+## Part 5. Demonstration plan
+| Minute | What you show | Saved query or screen |
+| 0 to 1 | | |
+| 1 to 2 | | |
+| 2 to 3 | | |
+| 3 to 4 | | |
+| 4 to 5 | | |
 
 #### Final check
 exlist
-1. Why the pipeline stops before Gold instead of publishing partial data:
+1. The four kinds of evidence, one line each:
 
 ## Notes
-- Check at landing, Bronze to Silver, Silver to Gold, and on Gold freshness.
-- Quarantine bad rows; stop on batch-level failures. Stale but correct beats fresh but wrong.
+- Green runs are not evidence of correctness; reconcile counts.
+- Explain every difference between layers with a rule.
+- One performance finding with before, after and why.

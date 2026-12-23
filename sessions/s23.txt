@@ -1,305 +1,382 @@
-title: AWS S3, data layout and access
+title: Airflow schedules, retries, backfills and idempotent tasks
 lecture: 23
 co: CO4
-reading: T1 Ch. 10; O1 Amazon S3 User Guide
+reading: T4 Ch. 3; T4 Ch. 12
 
 == attendance 3
-Install and configure the AWS CLI with the course profile, then check it works:
+Start Airflow and open your DAG from Lecture 22. Pull today's starter, which adds a flaky download server:
 ```bash
-aws --version
-aws sts get-caller-identity --profile etl-course
+cd etl-course && git pull
+cd starter/etl-s18 && docker compose up -d
 ```
 
 == homework
 sub: Post-class items from Lecture 22
-[] Architecture diagram with prefixes and credentials
-[] T1 Ch. 4
-> Which of you put landing and lake in separate buckets? Today we write the policy that makes that split matter.
+[] DAG with parallel downloads, green run
+[] Graded assignment 3 started
+[] T4 Ch. 2
+> Did anyone's `date +%F` version process the wrong day? Keep that bug in mind for backfills.
 
-== story codelaptop | s3:* on everything
-where: Code review · pull request 212
-Kabir: My policy works now! I gave the job s3:* on all buckets.
-Dev: So your little job can delete my app's backups?
-Kabir: It would never do that...
-Meera: It will not, because we will not let it. Give exactly the keys it needs.
-> Least privilege is kindness to your future self.
+== story office | We lost February
+where: Tuesday, 11 AM · a new request
+Farah: The auditors want February by city, day by day.
+Kabir: The pipeline started on 1 March. Do I change the date and run it twenty-eight times?
+Dev: By hand? I will order lunch. And dinner.
+Meera: One command, twenty-eight runs. It is called a backfill.
+> Teach the pipeline about time.
 
-== section Buckets, objects and prefixes
+== section Task order and schedules
 
-== real pobox | A wall of post boxes
-The post office building = Bucket
-Box number = Key
-The letter inside = Object
-"All boxes starting with 560" = Prefix
-> There are no real folders in S3. There are only names that start the same way.
+== real departures | A departure board is a schedule with rules
+06:10 every day = cron: 10 6 * * *
+Special train at Diwali = Manual trigger
+"Will wait for the connecting train" = Dependency on an upstream task
+"Announcement in every case" = trigger_rule all_done
+> Time is one reason to start. Someone else finishing is another.
 
-== slide The S3 vocabulary
-| Term | Meaning | Example |
-| Bucket | a top-level container, globally unique name, in one region | `bazaarkart-lake-<team>` |
-| Object | the bytes plus metadata | a Parquet file |
-| Key | the object's full name inside the bucket | `silver/orders_clean/order_date=2026-03-03/part-0.parquet` |
-| Prefix | the start of a key, used like a folder | `silver/orders_clean/` |
-| Storage class | price and access tier | Standard, Standard-IA, Glacier |
-
-== slide Working with S3 from the CLI
-```bash
-aws s3 mb s3://bazaarkart-landing-team07 --region ap-south-1
-aws s3 cp orders_2026-03-03.json s3://bazaarkart-landing-team07/orders/ingest_date=2026-03-03/
-aws s3 ls s3://bazaarkart-landing-team07/orders/ --recursive --human-readable
-aws s3 sync ./data/ s3://bazaarkart-landing-team07/orders/ingest_date=2026-03-04/
-aws s3 rm s3://bazaarkart-landing-team07/tmp/ --recursive
-```
-~ `ls` with a prefix is how you "open a folder". There are no folders.
-
-== slide Bucket settings that matter
-| Setting | Our choice |
-| Block Public Access | on, always, at account level |
-| Default encryption | SSE-S3 or SSE-KMS |
-| Versioning | on for the lake bucket: recover overwritten objects |
-| Lifecycle rules | landing: delete after 7 days; old raw: move to Glacier after 1 year |
-| Region | ap-south-1, same as compute |
+== slide Schedules
+| Schedule | Meaning |
+| `"@daily"` | once a day at midnight |
+| `"0 2 * * *"` | cron: 02:00 every day |
+| `"0 */4 * * *"` | every 4 hours |
+| `None` | only when triggered |
+| a Dataset or Asset | when an upstream DAG updates it |
+| `CronTriggerTimetable(...)` | cron, with the run named at the trigger time |
+~ Always set `start_date` to a fixed past date with a timezone, never `datetime.now()`.
 
 == mcq q1
-What does turning on versioning on the lake bucket give you?
-opt: Public access
-opt: The ability to recover an object that was overwritten or deleted
-opt: Faster reads
-opt: Automatic Delta time travel
-ans: B | S3 keeps previous versions of each object.
+What does the cron schedule "0 2 * * *" mean?
+opt: On 2 January
+opt: Every 2 hours
+opt: Every day at 02:00
+opt: Every 2 minutes
+ans: C | Minute 0, hour 2, every day, every month, every weekday.
 
-== section Organising datasets
-
-== slide A layout that scales
-```text
-s3://bazaarkart-landing-team07/
-  orders/ingest_date=2026-03-03/orders_0001.json
-  clicks/ingest_date=2026-03-03/hour=09/clicks_0001.json.gz
-s3://bazaarkart-lake-team07/
-  raw/orders/              _delta_log/ + parquet
-  silver/orders_clean/     _delta_log/ + order_date=.../
-  gold/daily_city_revenue/ _delta_log/ + parquet
+== slide Trigger rules
+| `trigger_rule` | The task runs when |
+| `all_success` (default) | every upstream task succeeded |
+| `all_done` | every upstream task finished, in any state |
+| `one_failed` | at least one upstream task failed |
+| `none_failed` | no upstream failed (skips are fine) |
+```python
+@task(trigger_rule="one_failed")
+def alert_on_failure(): ...
+@task(trigger_rule="all_done")
+def cleanup_temp_files(): ...
 ```
-- One prefix per dataset; the dataset name never changes
-- `key=value` partition folders so Spark discovers partitions
-- Landing partitioned by when it arrived; Silver by the business date
 
 == mcq q2
-Why partition landing by ingest date rather than order date?
-opt: Spark cannot read order dates
-opt: It records what arrived when, which supports replaying a day's deliveries
-opt: S3 requires it
-opt: It compresses better
-ans: B | Ingest date is the delivery record; business date is for queries.
+Which trigger rule runs a cleanup task whatever happened upstream?
+opt: all_success
+opt: one_failed
+opt: none_failed
+opt: all_done
+ans: D | all_done waits for every upstream to finish in any state.
 
-== slide Formats by zone
-| Zone | Format | Why |
-| Landing | whatever the source sends: JSON, CSV, gzip | we do not control it |
-| Raw (Bronze) | Delta | atomic appends, history, schema on top of raw values |
-| Silver, Gold | Delta | MERGE, enforcement, time travel |
-| Exports to partners | CSV or Parquet | what the partner can read |
+== section Retries and backfills
 
-== key
-Partition landing by ingest date and Silver by business date. Ingest date tells you what arrived when, for replays. Business date is what queries filter on.
+== real notes | Copying the notes you missed
+You were absent for a week = No runs for past dates
+Borrow a friend's notebook, copy day by day = Backfill, one run per date
+Write under the correct date = Logical date, not today's date
+Four friends copy four days together = max-active-runs 4
+> Catch up day by day, each page under its own date.
 
-== predict Which prefix gets read?
-```sql
-SELECT SUM(amount) FROM silver.orders_clean
-WHERE order_date BETWEEN '2026-03-01' AND '2026-03-07';
--- silver partitioned by order_date, 3 years of data
+== slide Retries
+```python
+default_args = {
+    "retries": 3,
+    "retry_delay": pendulum.duration(minutes=5),
+    "retry_exponential_backoff": True,
+    "max_retry_delay": pendulum.duration(minutes=30),
+    "execution_timeout": pendulum.duration(hours=1),
+}
+@dag(..., default_args=default_args)
 ```
-= Only the 7 prefixes `order_date=2026-03-01` to `2026-03-07`
-The other 1,088 days are pruned. If Silver were partitioned by ingest date, a late order for 1 March could be in any later folder, and pruning would not work.
-
-== section IAM roles and least privilege
-
-== real keys | Do not hand over the whole bunch
-Driver gets the car key = Pipeline role: read landing, write lake
-Cook gets the kitchen key = Analyst role: read Gold
-Nobody gets the full bunch = No s3:* on *
-A spare key with a time limit = Temporary role credentials
-> Lost one key? Change one lock. Lost the bunch? Change the house.
-
-== slide IAM in four words
-| Concept | Meaning |
-| Principal | who: a user, a role, a service |
-| Policy | a JSON document of allowed or denied actions on resources |
-| Role | an identity with policies that a service or user assumes for temporary credentials |
-| Least privilege | grant only the actions and resources needed, nothing more |
-~ T1 Ch. 10: the principle of least privilege. Start with no access and add only what is needed.
-
-== def IAM policy
-A JSON document listing statements, each with an effect, actions and resources. Access is denied unless a statement allows it; an explicit deny always wins.
-```json sm
-{"Version": "2012-10-17",
- "Statement": [{
-   "Effect": "Allow",
-   "Action": ["s3:GetObject"],
-   "Resource": "arn:aws:s3:::bazaarkart-lake-team07/gold/*"}]}
-```
-= This principal can read objects under `gold/` and nothing else.
+| Failure | Retry helps? |
+| Source API timed out once | yes |
+| S3 returned a 503 | yes |
+| Bug in the code | no: it fails 4 times, slower |
+| Input file has a new column | no: fix the code or the contract |
 
 == mcq q3
-Which statement about IAM evaluation is true?
-opt: An explicit deny overrides any allow
-opt: Allow always beats deny
-opt: Policies only apply to users, not roles
-opt: Everything is allowed unless denied
-ans: A | Default deny, explicit allow, and explicit deny wins.
+Which failure will a retry probably fix?
+opt: The source API timed out once
+opt: A wrong password
+opt: A spelling mistake in the code
+opt: A renamed column
+ans: A | Retries help with short, passing problems. A bug fails the same way every time.
 
-== slide The pipeline role
-```json sm
-{"Version": "2012-10-17",
- "Statement": [
-  {"Sid": "ListBuckets", "Effect": "Allow", "Action": "s3:ListBucket",
-   "Resource": ["arn:aws:s3:::bazaarkart-landing-team07", "arn:aws:s3:::bazaarkart-lake-team07"]},
-  {"Sid": "ReadLanding", "Effect": "Allow", "Action": "s3:GetObject",
-   "Resource": "arn:aws:s3:::bazaarkart-landing-team07/*"},
-  {"Sid": "ReadWriteLake", "Effect": "Allow",
-   "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
-   "Resource": "arn:aws:s3:::bazaarkart-lake-team07/*"}]}
+== def Backfill
+Running a DAG for past logical dates, to fill history after a new DAG is created or to reprocess days after a fix.
+```bash
+airflow backfill create --dag-id bazaarkart_daily \
+    --from-date 2026-02-01 --to-date 2026-02-28 \
+    --max-active-runs 4
 ```
-~ `ListBucket` applies to the bucket ARN; object actions apply to `bucket/*`. Mixing them up is the most common policy bug.
+= 28 DAG runs, each with its own `ds`, up to 4 at a time.
+
+== slide Catchup
+- `catchup=True`: when a DAG is turned on, Airflow creates a run for every interval since `start_date`
+- `catchup=False`: it creates only the latest interval; history needs an explicit backfill
+- Airflow 3 defaults to `catchup=False`
+> A DAG with `start_date` two years ago and `catchup=True` launches 730 runs the moment you unpause it. Decide on purpose.
+
+== slide Clearing tasks
+- **Clear** a task instance in the UI: it reruns, and with "Downstream" checked so do the tasks after it
+- Clear a whole DAG run to reprocess one day
+- Clearing is how you recover after fixing a bug: fix, deploy, clear the failed runs
+> Every recovery action in Airflow is "run this task for that date again". That is only safe if the task is idempotent.
+
+== section Idempotent tasks and failure handling
+
+== real upi | "Payment pending." Do you pay again?
+You scan and pay, the network drops = Task fails after doing its work
+You are scared to press Pay again = A non-idempotent task
+Same transaction number, charged only once = MERGE on a key
+The shop hears one "payment received" = One result, however many tries
+> A good payment system lets you retry without fear. So does a good task.
+
+== def Idempotent task
+A task that leaves the target in the same state whether it runs once or several times for the same logical date.
+```text
+NOT idempotent: append rows for ds to orders
+NOT idempotent: write output/orders_{now}.parquet
+Idempotent:     overwrite partition order_date = ds
+Idempotent:     MERGE rows for ds on order_id
+```
+= T4 Ch. 3: atomicity and idempotency.
 
 == mcq q4
-A role can `GetObject` on `bucket/*` but `aws s3 ls s3://bucket/` fails. What is missing?
-opt: DeleteObject
-opt: PutObject on bucket/*
-opt: ListBucket on the bucket ARN
-opt: Block Public Access
-ans: C | Listing is a bucket-level action on `arn:aws:s3:::bucket`.
+Which write is idempotent for a daily task?
+opt: Overwrite the partition `order_date = ds`
+opt: Write `orders_<current timestamp>.parquet`
+opt: Insert rows and ignore errors
+opt: Append the day's rows to the table
+ans: A | Overwriting exactly that day's partition gives the same result on every rerun.
 
-== slide Who gets what
-| Principal | landing | raw | silver | gold |
-| Source uploader role | write (PutObject) only | | | |
-| Pipeline role (Databricks job) | read | read, write | read, write | read, write |
-| Analyst SQL role | | | | read |
-| Data science role | | | read | read |
-| Engineers (human) | read | read | read | read |
-> Humans read; the pipeline writes. Nobody gets `s3:*` on the lake.
+== slide Making tasks idempotent
+| Pattern | Example |
+| Write to a path derived from `ds` | `s3://.../landing/orders/ingest_date={{ ds }}/` |
+| Overwrite the partition, not append | `replaceWhere "order_date = '{{ ds }}'"` |
+| MERGE on a business key | Lecture 17 |
+| Delete-then-insert in one transaction | `DELETE WHERE d = ds; INSERT ...` inside a transaction |
+| Make side effects conditional | send the report email only if not already sent for ds |
+
+== real atm | The ATM: all or nothing
+Cash comes out and the account is debited = The task finishes completely
+No cash, no debit = The task has no effect
+Debit without cash = Half-written output
+The slip prints only at the end = Rename or commit as the last step
+> Nobody accepts "half a withdrawal". Do not accept half a file.
+
+== def Atomic task
+A task whose effect either happens completely or not at all; a failure halfway leaves no partial output.
+```python
+tmp = f"/data/landing/orders/_tmp_{ds}.json"
+final = f"/data/landing/orders/{ds}.json"
+download(url, tmp)
+validate(tmp)
+os.replace(tmp, final)   # atomic rename on a local file system
+```
+= Readers never see half a file. On S3, write a new object key; Delta commits atomically.
 
 == mcq q5
-Which principal should be able to write to the gold prefix?
-opt: Everyone in the account
-opt: Analysts
-opt: The source uploader
-opt: The pipeline role only
-ans: D | Only the pipeline produces Gold; consumers read it.
+Why write to a temporary file and rename it at the end?
+opt: Airflow requires it
+opt: So readers never see a partially written file: the output appears atomically
+opt: It makes the task faster
+opt: Renames compress the file
+ans: B | The final name appears only when the file is complete.
 
-== watch
-`"Action": "s3:*", "Resource": "*"` makes a policy that "just works" and gives that role every bucket in the account, including billing exports and backups. Reviewers reject it on sight.
-
-== handson 12 Build the zones and the role
-where: AWS console or CLI, then a Databricks notebook `04_s3_zones` · start in class, finish at home
-1. Create `bazaarkart-landing-<team>` and `bazaarkart-lake-<team>` in ap-south-1 with public access blocked and versioning on the lake.
-2. Upload three days of orders JSON to landing under `orders/ingest_date=.../`.
-3. Write the pipeline role policy from the slide, with your bucket names. Ask your instructor to attach it to the lab role.
-4. From Databricks (through the external location set up for your team), read landing and write Bronze to `raw/orders/` as Delta.
-5. Try to write to the landing bucket from the same job. Copy the access-denied error.
+== slide Basic failure handling
+- **Alert**: `on_failure_callback` or a `one_failed` task sends Slack or email with the DAG, task, date and log link
+- **Fail loudly**: raise an exception on bad input; never catch and continue silently
+- **Timeouts**: `execution_timeout` so a hung task fails instead of blocking the run
+- **SLAs and freshness**: alert when Gold for yesterday is not ready by 06:00 (Lecture 26)
 ```python
-raw = spark.read.json(f"s3://bazaarkart-landing-{team}/orders/")
-raw.write.format("delta").mode("append").save(f"s3://bazaarkart-lake-{team}/raw/orders/")
+def notify(context):
+    ti = context["task_instance"]
+    send_slack(f"FAILED {ti.dag_id}.{ti.task_id} for {context['ds']}: {ti.log_url}")
 ```
-@ Bronze written to the lake bucket, and an access-denied error when writing landing.
+
+== handson 12 Retries, a backfill and a recovered failure
+where: `starter/etl-s18/dags/bazaarkart_daily.py` · start in class, finish at home
+1. Add retries (3, exponential, 2 minutes) and a 10-minute execution timeout to `default_args`.
+2. Make `load_bronze` idempotent: write to `ingest_date={{ ds }}` and overwrite, never append.
+3. Run a backfill for 2026-02-01 to 2026-02-28 with 4 active runs. The flaky server fails about 1 in 5 downloads: watch the retries in the logs.
+4. One day has a corrupt file on purpose. Find the failed run, fix the file (`make fix-feb17`), clear the task with downstream, and confirm it goes green.
+5. Rerun 2026-02-10 and check the row count in Bronze did not change.
+@ 28 green runs, a log showing a retry, a cleared and recovered run, and an unchanged count after the rerun.
 answers: Extra slides A2
 
 == takeaways
-S3 stores objects in buckets under keys; prefixes act as folders and partition paths.
-Lay out one prefix per dataset; partition landing by ingest date and Silver by business date.
-IAM policies allow specific actions on specific ARNs; everything else is denied.
-Least privilege: sources write landing, the pipeline writes the lake, people mostly read.
+Schedules, dependencies and trigger rules define when and in what order tasks run.
+Retries handle transient failures; backfills and clears rerun past dates after a fix.
+Every rerun is safe only if tasks are idempotent (same result on rerun) and atomic (all or nothing).
+Fail loudly, time out hung tasks, and alert with the date and log link.
 
 == thanks
-- Lab 7 deliverable: cloud architecture diagram, S3 layout and IAM policy for the case study (40 min)
-- Add a lifecycle rule to landing: delete after 7 days (5 min)
-- Read T1 Ch. 10 (25 min)
-next: Lecture 24: Airflow fundamentals and DAG design.
+- Graded assignment 3: DAG code with run logs showing a successful backfill and a recovered task failure. Due Sunday 11:59 PM (3 hours)
+- Read T4 Ch. 3 (25 min)
+next: Lecture 24: Orchestrating Spark and Databricks pipelines.
 
 == appendix
 
-== slide A1. S3 actions you will use
-| Action | On | Needed for |
-| `s3:ListBucket` | bucket ARN | listing prefixes |
-| `s3:GetObject` | `bucket/*` | reading |
-| `s3:PutObject` | `bucket/*` | writing |
-| `s3:DeleteObject` | `bucket/*` | Delta VACUUM, overwrites |
-| `s3:GetBucketLocation` | bucket ARN | some connectors |
+== slide A1. Assignment 3 rubric
+| Criterion | Marks |
+| DAG structure: dependencies, parameters by `ds`, clear names | 2 |
+| Retries, timeouts and an alert on failure | 2 |
+| Backfill of February with logs showing retries | 2 |
+| Recovered failure: cause, fix, clear, green run | 2 |
+| Idempotency proof: rerun with unchanged counts | 2 |
+| Total | 10 |
 
-== slide A2. Check values for Lab 7
+== slide A2. Check values for the hands-on
 | Item | Value |
-| Objects uploaded to landing | 3 |
-| Bronze rows in the lake | 51,450 |
-| Error when writing landing | `AccessDenied` (403) |
-| Versioning on lake bucket | Enabled |
+| DAG runs in the backfill | 28 |
+| Expected retried downloads | about 5 to 6 |
+| Failed day before the fix | 2026-02-17 |
+| Bronze rows for 2026-02-10 before and after rerun | 6,912 and 6,912 |
 
-== slide A3. A lifecycle rule
-```json sm
-{"Rules": [{
-  "ID": "expire-landing",
-  "Filter": {"Prefix": ""},
-  "Status": "Enabled",
-  "Expiration": {"Days": 7}}]}
+== slide A3. Delete-then-insert in one transaction
+```python
+with engine.begin() as conn:          # commits on success, rolls back on error
+    conn.execute(text("DELETE FROM orders WHERE order_date = :d"), {"d": ds})
+    df.to_sql("orders", conn, if_exists="append", index=False)
 ```
-```bash
-aws s3api put-bucket-lifecycle-configuration --bucket bazaarkart-landing-team07 \
-  --lifecycle-configuration file://lifecycle.json
+
+== slide Dependencies beyond a line
+```python
+download_orders >> validate_orders
+download_items  >> validate_items
+[validate_orders, validate_items] >> build_silver >> [gold_city, gold_category] >> notify
 ```
+flow: download_orders, download_items > validate_orders, validate_items > build_silver > gold_city, gold_category > notify
+- Fan out: independent work runs in parallel
+- Fan in: a join step waits for all its inputs
 
 == watch
-A public bucket is the most common cloud data leak. Block Public Access exists so that one wrong bucket policy cannot expose customer orders to the internet. Never turn it off for a data lake.
+`depends_on_past=True` makes each run wait for the same task in the previous run to succeed. Useful for strictly cumulative steps; dangerous during a backfill, where one failed day blocks every later day.
+
+== mcq x1
+A task fails because of a bug that raises a KeyError. retries=3. What happens?
+opt: Downstream tasks run anyway
+opt: It fails four times and then is marked failed
+opt: The retries fix it
+opt: Airflow skips the bug
+ans: B | Retries help with transient errors, not deterministic bugs.
+
+== mcq x2
+You create a DAG with start_date one year ago and catchup=True, then unpause it. What happens?
+opt: About 365 runs are created for the past year
+opt: An error
+opt: Nothing until you trigger it
+opt: One run for today
+ans: A | Catchup schedules every missed interval.
+
+== story callcentre | Finance got the same email four times
+where: 2:20 AM, then 2:25, 2:35 and 2:55
+Farah: Your robot wrote to me four times. Each time with double the orders.
+Kabir: The task retried three times...
+Dev: And every retry added the rows again AND sent the mail again.
+Meera: Retries are on. Now let us make the task deserve them.
+> A retry must be boring.
+
+== mcq x3
+Which file name is safe for a daily task that may be retried?
+opt: orders_copy(2).parquet
+opt: orders_{current time}.parquet
+opt: orders/ingest_date={{ ds }}/
+opt: orders_final_new.parquet
+ans: C | The path comes from the logical date, so a retry writes to the same place.
+
+== key
+Retries, clears and backfills all rerun tasks. Atomic and idempotent tasks turn every one of those into a safe, boring operation instead of a data incident.
+
+== mcq x4
+A task gets bad input. What should it do?
+opt: Catch the error and continue
+opt: Write zeros
+opt: Sleep for an hour
+opt: Raise an error and fail
+ans: D | Fail loudly. A silent success with bad data is much harder to find.
+
+== predict Is this task safe to retry?
+```python
+@task
+def load(ds=None):
+    df = read_landing(ds)
+    df.to_sql("orders", engine, if_exists="append")
+    send_email("finance@bk.in", f"{len(df)} orders loaded for {ds}")
+```
+= No, for two reasons
+A retry after the insert appends the rows again, and every retry emails finance. Write with delete-then-insert or MERGE for `ds`, and send the email in a separate task that runs once.
+
+== mcq x5
+Where should the "send email to finance" step live?
+opt: At the top of the DAG file
+opt: Inside the load task
+opt: In its own task after the load
+opt: In the retry settings
+ans: C | Then a retry of the load never sends the email again.
 
 == checkpoint Checkpoint 1
-? Think | The access-denied error is good news. Why?
-! It proves the pipeline cannot overwrite source files in landing, even by mistake. A bug in the job cannot destroy the data it would need to replay.
+? Think | During the backfill, 2026-02-17 failed and every later day went ahead. With `depends_on_past=True`, what would have happened?
+! Every run after 17 February would have waited for 17 February's `load_bronze` to succeed. The backfill stalls until you fix and clear it. Correct for cumulative steps, painful otherwise.
 
 == explore
-+ Fundamentals of Data Engineering Ch. 10 | Security and privacy, including least privilege and credential hygiene.
-+ Amazon S3 User Guide | Buckets, prefixes, storage classes and access control. | https://docs.aws.amazon.com/s3/
-+ IAM policy simulator | Test a policy against actions before you attach it. | https://policysim.aws.amazon.com/
++ Data Pipelines with Apache Airflow Ch. 3 | Time-based scheduling, backfilling, atomicity and idempotency.
++ Data Pipelines with Apache Airflow Ch. 12 | Best practices: clean DAGs, reproducible tasks, efficient resources.
++ Airflow best practices | Official guidance on top-level code, idempotency and testing DAGs. | https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html
 
 === worksheet
-sub: S3 zones and the least-privilege role
-starter: Starter files: `starter/etl-s16/`: `pipeline_policy.json` (template), `orders_json/` (three days) and notebook `04_s3_zones`.
+sub: Backfill and recover
+starter: Starter files: `starter/etl-s18/`: `dags/bazaarkart_daily.py`, `Makefile` (with `fix-feb17`) and the flaky download server.
 
-## Part 1. S3 vocabulary
-For the key `s3://bazaarkart-lake-team07/silver/orders_clean/order_date=2026-03-03/part-0.parquet` write:
-| Part | Value |
-| Bucket | |
-| Key | |
-| Prefix of the dataset | |
-| Partition column and value | |
+## Part 1. Retry or fix
+| Failure | Retry helps? | What you do instead |
+| Download timed out once | yes | |
+| KeyError in the parsing code | | |
+| Source added a column | | |
+| S3 returned 503 | | |
 
-## Part 2. Build the buckets
-| Bucket | Region | Public access blocked | Versioning |
-| landing | | | |
-| lake | | | |
-ex 1 | 2.1 (1 min) The command that listed your three uploaded files:
-check | Both buckets exist with public access blocked.
+ex 2 | 1.1 (2 min) A task has `retries=3` and `retry_delay` of 5 minutes. All attempts fail at once. How long after the first failure does the task finally fail?
+ex 3 | 1.2 (3 min) The DAG was off for 1 to 28 February. Write the `airflow backfill create` command, and one thing you check in the task before you run it.
 
-## Part 3. The policy
-ex 4 | 3.1 (5 min) Write the pipeline role policy with your bucket names. Mark which statement applies to the bucket ARN and which to objects.
-| Principal | landing | raw | silver | gold |
-| Source uploader | | | | |
-| Pipeline | | | | |
-| Analysts | | | | |
+## Part 2. Idempotent or not
+| Task | Idempotent? | Fix if not |
+| Append day's rows to `orders` | | |
+| Write `landing/orders/ingest_date={{ ds }}/` with overwrite | | |
+| Email finance after loading | | |
+| MERGE day's rows on `order_id` | | |
 
-## Part 4. Test it
-| Action from Databricks | Result |
-| Read landing | |
-| Write raw/orders as Delta | |
-| Write to landing | |
-ex 2 | 4.1 (2 min) Copy the access-denied message and explain why it is the right outcome.
+## Part 3. Backfill
+| Item | Value |
+| Command you ran | |
+| Runs created | |
+| Runs that retried at least once | |
+| Run that failed | |
+ex 2 | 3.1 (2 min) Copy one log line that shows a retry:
+check | Your backfill shows 27 green runs and one failed run before the fix.
+
+## Part 4. Recover
+ex 3 | 4.1 (4 min) What failed on 17 February, how you found it, what you fixed and how you reran it:
+| | Bronze rows for 2026-02-10 |
+| Before rerun | |
+| After rerun | |
 
 #### If you finish early
-ex 2 | 4.2 Paste your policy into the IAM policy simulator and test `s3:PutObject` on `gold/x.parquet` for the analyst role.
+ex 2 | 4.2 Add an `on_failure_callback` that prints the DAG id, task id, date and log URL. Trigger a failure and paste the output.
 
 #### Final check
 exlist
-1. Bucket, key and prefix, in one line each:
-2. Why landing and Silver are partitioned by different dates:
-3. The difference between a bucket-level and an object-level S3 action, with an example:
+1. Which failures retries fix and which they do not:
+2. Two patterns that make a task idempotent:
+3. The steps to recover a failed day after you fix the bug:
 
 ## Notes
-- Block Public Access always on; versioning on the lake; lifecycle on landing.
-- `s3:ListBucket` on `arn:aws:s3:::bucket`; object actions on `arn:aws:s3:::bucket/*`.
-- Default deny; explicit deny wins over allow.
-- Sources write landing only; the pipeline writes the lake; people read.
+- `retries`, `retry_delay`, `retry_exponential_backoff`, `execution_timeout` in `default_args`.
+- Backfill: `airflow backfill create --dag-id ... --from-date ... --to-date ...`.
+- Clear a task with downstream to rerun it and what follows.
+- Idempotent: overwrite the `ds` partition or MERGE. Atomic: write temp, then rename or commit.

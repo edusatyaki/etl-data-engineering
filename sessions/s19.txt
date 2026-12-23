@@ -1,238 +1,310 @@
-title: Incremental loads, CDC and MERGE
+title: Databricks Workflows and governance
 lecture: 19
 co: CO3
-reading: T1 Ch. 7; R3 Ch. 5
+reading: R3 Ch. 6 and 8; T3 Ch. 13
 
 == attendance 3
-Open Lab 6 in the workspace: `starter/etl-s13/03_incremental`. The first cell drops three new daily batches into your landing volume.
+Open your Lab 6 folder. Make sure `03_incremental` runs end to end with **Run all** on a fresh cluster: today it becomes a scheduled job.
 
 == homework
-sub: After the mid-semester exam
-[] Graded assignment 2 submitted
-[] Mid-semester exam done
-> The exam question most of you missed was on shuffle stages. We revisit it in the extra slides.
+sub: Post-class items from Lecture 18
+[] Rerun-safety test with row count and checksum
+[] Late-data handling: Gold rebuilt for affected dates
+[] R3 Ch. 5
+> Whose append version doubled the rows? That is why we never schedule an append.
 
-== story nightoffice | 13 crore rows for one new day
-where: 3:50 AM · the nightly job is still running
-Joseph: My trucks leave at six. Where is the packing list?
-Kabir: The job rebuilds three years of orders every night. It is on year two.
-Joseph: But only yesterday changed!
-Meera: Joseph is right. We should only touch what changed.
-> Stop repainting the whole house because of one scratch.
+== story nightoffice | Who pressed the button on Sunday?
+where: Monday, 9 AM · nobody has Sunday's numbers
+Farah: Where is Sunday?
+Kabir: I run the notebook every morning... but Sunday was my cousin's wedding.
+Farah: So our revenue depends on your cousin?
+Meera: Not after today. The job will run itself, and the right people will have the right keys.
+> Scheduling and access: the boring parts that save weekends.
 
-== statement
-Reprocessing three years of orders to add *one day* is not a pipeline. It is a habit.
+== section Scheduling jobs and dependencies
 
-== slide The full load is getting slower
-| Week | Rows in Silver | Full rebuild time |
-| Week 1 | 50,000 | 40 s |
-| Month 3 | 1.1 crore | 9 min |
-| Year 3 | 13 crore | 1 h 50 min |
-> Each night only about 1.2 lakh orders are new or changed. A full rebuild reads all 13 crore to process them.
+== real assembly | A factory line works by dependencies
+Paint only after the body is welded = Task depends on the previous task
+Doors and seats made side by side = Parallel tasks
+Welding stops, painting does not start = Downstream tasks are skipped
+Repair one station, continue from there = Repair run
+> A clock does not know if the welding is finished. A dependency does.
 
-== section Full and incremental loads
+== def Databricks job
+A scheduled or triggered unit of work made of one or more tasks with dependencies. Each run gets its own compute, logs and run history.
+```text
+Job: bazaarkart_daily
+  task 1: ingest_bronze      (notebook)
+  task 2: build_silver       (notebook)   depends on 1
+  task 3: build_gold         (notebook)   depends on 2
+  task 4: quality_report     (SQL)        depends on 3
+```
+= Schedule: every day 02:00 IST. Compute: job cluster.
 
-== real shelfstock | Refill the shelf, do not rebuild the shop
-Empty every shelf and stock again = Full load
-Refill only what was sold today = Incremental load
-Today's sales list = What changed since the last run
-A mark on the shelf: "filled up to here" = High watermark
-> A small shop can restock everything. A supermarket cannot.
-
-== slide Two ways to load
-<<
-### Full load (snapshot)
-- Read the whole source, replace the target
-- Simple, always correct if the source is correct
-- Cost grows with total history
-- Fine for small dimension tables (2,400 products)
-||
-### Incremental load (differential)
-- Read only what is new or changed since last run
-- Cost grows with daily change, not history
-- Needs a way to know what changed
-- Needs care with duplicates, updates and late data
->>
-
-== slide How do we know what changed?
-| Method | How | Catches deletes? |
-| Timestamp watermark | `WHERE updated_at > last_run_max` | no |
-| New files only | process files not seen before | only if deletes are files |
-| Incrementing id | `WHERE order_id > last_max_id` | no; misses updates too |
-| Change data capture | read the database's change log | yes |
-| Delta change data feed | read row-level changes of a Delta table | yes |
+== slide The daily job as a graph
+flow: ingest_bronze > build_silver > build_gold_city, build_gold_category > quality_report
+- A task starts only when all tasks it depends on succeed
+- Independent tasks (the two Gold tables) run in parallel
+- If `build_silver` fails, downstream tasks are skipped, not run on stale data
 
 == mcq q1
-Which change-detection method can see deleted rows?
-opt: Incrementing id
-opt: New files only
-opt: Change data capture
-opt: Timestamp watermark
-ans: C | The database log records deletes as operations.
+Two Gold tasks both depend only on `build_silver`. How do they run?
+opt: Before build_silver
+opt: One after the other, in alphabetical order
+opt: Only if the first Gold task fails
+opt: In parallel, after build_silver succeeds
+ans: D | Tasks with satisfied dependencies run concurrently.
 
-== real bank | The bank passbook is a change log
-Every deposit and withdrawal, in order = Inserts, updates and deletes
-Balance today = The current table
-Balance alone hides what happened = A timestamp column misses deletes
-Print from where you stopped last time = Read the log from your last position
-> CDC reads the passbook. A watermark only looks at the balance.
-
-== def Change data capture (CDC)
-Reading the inserts, updates and deletes a source database records in its own log, and replaying them downstream in order.
-```text
-op  order_id  status      updated_at
-I   88121     PLACED      2026-03-04 09:12
-U   88121     SHIPPED     2026-03-04 18:40
-U   88004     DELIVERED   2026-03-04 19:02
-D   87990     -           2026-03-04 20:15
+== slide Parameters
+```json sm
+{
+  "name": "bazaarkart_daily",
+  "parameters": [{"name": "run_date", "default": "{{job.start_time.iso_date}}"}],
+  "tasks": [
+    {"task_key": "build_silver",
+     "notebook_task": {"notebook_path": "/Repos/etl/pipeline/02_silver",
+                       "base_parameters": {"run_date": "{{job.parameters.run_date}}"}},
+     "depends_on": [{"task_key": "ingest_bronze"}]}
+  ]
+}
 ```
-= Tools such as Debezium read the PostgreSQL or MySQL log and publish these rows, often to Kafka.
+~ The notebook reads `run_date` with `dbutils.widgets.get`. One job definition runs any date.
 
-== slide High watermark, in code
-```python
-last = (spark.table("bazaarkart.ops.load_state")
-            .filter("table_name = 'orders'").first()["max_updated_at"])
-new = spark.table("bazaarkart.bronze.orders").filter(F.col("updated_at") > F.lit(last))
-# ... process new rows into Silver ...
-new_max = new.agg(F.max("updated_at")).first()[0]
-# save new_max to load_state only after Silver commits
-```
-~ Store the watermark in a table, not in a notebook variable, and update it after the write succeeds.
+== slide Retries, timeouts and alerts
+| Setting | Our choice | Why |
+| Retries per task | 2, 5 minutes apart | ride out a brief storage or network error |
+| Timeout per task | 60 minutes | a hung task should fail, not run all day |
+| Max concurrent runs | 1 | two runs writing Silver at once is asking for trouble |
+| Email or Slack on failure | yes | someone must know before the 10 AM meeting |
+> Retries are only safe because every task is idempotent (Lecture 18).
 
 == mcq q2
-What does a watermark on updated_at NOT catch?
-opt: Yesterday's orders
-opt: Deleted orders
-opt: New orders
-opt: Status changes
-ans: B | A deleted row is gone, so there is no updated_at to find. CDC can see deletes.
-
-== mcq q3
-When should the watermark be advanced?
-opt: After the Silver write has committed
-opt: Before reading new data
-opt: At the start of the next run
-opt: Never: recompute it each time from Bronze
-ans: A | Advancing first risks skipping rows that never reached Silver.
-
-== watch
-Update the watermark before the write commits and a crash loses data: the next run starts after rows that never reached Silver. Always write data first, then advance the watermark.
-
-== section Applying changes with MERGE
-
-== slide Upsert the day's changes
-```sql sm
-MERGE INTO bazaarkart.silver.orders_clean AS t
-USING (SELECT * FROM changes_today) AS s
-ON t.order_id = s.order_id
-WHEN MATCHED AND s.op = 'D' THEN DELETE
-WHEN MATCHED AND s.updated_at > t.updated_at THEN UPDATE SET *
-WHEN NOT MATCHED AND s.op != 'D' THEN INSERT *;
-```
-- Deletes remove the row
-- Updates apply only if newer than what Silver has
-- New keys insert
-
-== watch
-MERGE fails if more than one source row matches the same target row: "multiple source rows matched". A day of CDC can contain PLACED, SHIPPED and DELIVERED for one order. Deduplicate the source to the latest change per key **before** the MERGE.
-
-== slide Deduplicate the batch first
-```python
-w = Window.partitionBy("order_id").orderBy(F.desc("updated_at"), F.desc("_seq"))
-changes_today = (raw_changes
-    .withColumn("rn", F.row_number().over(w))
-    .filter("rn = 1").drop("rn"))
-```
-~ `_seq` breaks ties when two changes have the same timestamp. Without a tiebreak, the winner is random.
-
-== mcq q4
-A MERGE fails with "multiple source rows matched the same target row". What is the fix?
-opt: Increase shuffle partitions
-opt: Turn off schema enforcement
-opt: Deduplicate the source to one row per key before the MERGE
-opt: Use INSERT instead of MERGE
-ans: C | Each target row may be matched by at most one source row.
+Why set max concurrent runs to 1 for the daily job?
+opt: It is cheaper
+opt: Two overlapping runs could write the same tables at once and interfere
+opt: Databricks requires it
+opt: To disable retries
+ans: B | One run at a time keeps writes to shared tables orderly.
 
 == key
-The incremental pattern has three parts: select what changed, reduce it to one row per key, MERGE it with a "newer wins" condition. Each part protects against a different failure.
+Put each stage in its own task. Then a failure tells you which stage broke, a repair run reruns only the failed task and what follows, and independent work runs in parallel.
+
+== section Unity Catalog basics
+
+== real keycard | A hotel key opens only your room
+Main gate = USE CATALOG
+Your floor = USE SCHEMA
+Your room = SELECT on the table
+Housekeeping has a different key = Service group with MODIFY
+> The room key is useless if you cannot enter the building.
+
+== def Unity Catalog
+Databricks' governance layer: one place to define catalogs, schemas and tables, who may use them, and how data flows between them, across all workspaces of an account.
+```text
+metastore (one per region)
+  catalog: bazaarkart
+    schema: bronze  -> tables, volumes
+    schema: silver  -> tables, views
+    schema: gold    -> tables, views
+```
+= Permissions granted at a level are inherited by everything inside it.
+
+== slide Privileges you will grant
+| Privilege | On | Lets you |
+| `USE CATALOG` | catalog | see inside the catalog (needed for anything) |
+| `USE SCHEMA` | schema | see inside the schema |
+| `SELECT` | table, view, schema | read |
+| `MODIFY` | table, schema | insert, update, delete, merge |
+| `CREATE TABLE` | schema | create tables in it |
+| `READ VOLUME`, `WRITE VOLUME` | volume | read or write files |
+
+== mcq q3
+An analyst can see a table in Catalog Explorer but SELECT fails. They have SELECT on the table. What is missing?
+opt: MODIFY on the table
+opt: CREATE TABLE on the schema
+opt: A job cluster
+opt: USE CATALOG and USE SCHEMA on the containers
+ans: D | Reading requires USE on the catalog and schema as well as SELECT.
+
+== slide Granting access
+```sql
+GRANT USE CATALOG ON CATALOG bazaarkart TO `analysts`;
+GRANT USE SCHEMA ON SCHEMA bazaarkart.gold TO `analysts`;
+GRANT SELECT ON SCHEMA bazaarkart.gold TO `analysts`;
+
+GRANT USE SCHEMA, SELECT, MODIFY ON SCHEMA bazaarkart.silver TO `etl_service`;
+SHOW GRANTS ON SCHEMA bazaarkart.gold;
+REVOKE SELECT ON SCHEMA bazaarkart.gold FROM `interns`;
+```
+~ Grant to groups, not to individuals. People change teams; groups stay.
+
+== section Access control and lineage
+
+== slide A permissions matrix
+| Group | bronze | silver | gold | quarantine |
+| `etl_service` (the job) | read, write | read, write | read, write | write |
+| `data_engineers` | read | read | read | read |
+| `analysts` | | | read | |
+| `data_science` | | read | read | |
+| `finance_viewers` | | | read `daily_city_revenue` only | |
+> This matrix is part of the Lab 6 deliverable. Least privilege: start with nothing and grant what each group needs.
+
+== slide Protecting personal data
+- Customer phone and email live in Silver `customers`; analysts never need them
+- Publish a view without those columns, grant analysts the view, not the table
+```sql
+CREATE VIEW bazaarkart.gold.v_customers AS
+SELECT customer_id, city, tier, signup_date FROM bazaarkart.silver.customers;
+GRANT SELECT ON VIEW bazaarkart.gold.v_customers TO `analysts`;
+```
+~ Unity Catalog also supports row filters and column masks for finer control.
+
+== mcq q4
+How do you give analysts customer data without phone numbers?
+opt: Create a view without the personal columns and grant SELECT on the view
+opt: Email them a CSV
+opt: Grant SELECT on the customers table and ask them not to look
+opt: Delete the phone column from Silver
+ans: A | A view exposes only what is needed; the base table stays restricted.
+
+== def Data lineage
+A record of which tables and columns were read to produce which others, captured automatically from the queries that ran.
+```text
+bronze.orders -> silver.orders_clean -> gold.daily_city_revenue
+                                     -> gold.customer_features
+```
+= Catalog Explorer, Lineage tab: upstream and downstream tables, and the notebooks and jobs that wrote them.
+
+== slide What lineage is for
+- **Impact analysis**: before changing `silver.orders_clean`, see every table and dashboard downstream
+- **Root cause**: a Gold number is wrong; walk upstream to the step that broke
+- **Compliance**: show where customer data flows, and who reads it
+- **Cleanup**: find tables nobody reads any more
+> Lineage is captured only for work run through Unity Catalog tables. Files read by path outside volumes break the chain.
 
 == mcq q5
-One order has PLACED, SHIPPED and DELIVERED in today's batch. Which row goes to MERGE?
-opt: A random one
-opt: All three
-opt: The first one
-opt: The latest one
-ans: D | One row per key: keep the latest change, then MERGE.
+What does lineage help you answer before changing a Silver column?
+opt: How fast the table is
+opt: How many files the table has
+opt: Which downstream tables, jobs and dashboards use it
+opt: Who created the cluster
+ans: C | Impact analysis is the main use of lineage.
 
-== handson 8 Worksheet sprint
-where: today's worksheet, on paper, in pairs
-1. Full or incremental
-2. Build the load
-@ Every table filled, and one answer you can explain to the next pair.
+== handson 12 Schedule Lab 6 and lock it down
+where: Workflows, then Catalog Explorer · start in class, finish at home
+1. Split your Lab 6 notebook into three: `01_bronze`, `02_silver`, `03_gold`, each reading `run_date`.
+2. Create job `bazaarkart_daily_<you>` with three dependent tasks on a job cluster, 2 retries, 60-minute timeout.
+3. Run it now. Then run it again for `run_date = 2026-03-04` and check the rerun leaves Silver unchanged.
+4. Grant `analysts` read on your Gold schema only. Grant `data_science` read on Silver and Gold.
+5. Open the Lineage tab for your Gold table. Screenshot the graph.
+@ A successful run, a rerun with the same counts, a grants table and a lineage screenshot.
+answers: Extra slides A2
 
 == takeaways
-Full loads cost history; incremental loads cost only the change, but need a way to detect it.
-Detect change with watermarks, new files or CDC; only CDC sees deletes.
-Reduce each batch to one row per key, then MERGE with a newer-wins condition.
-
-== explore
-+ Fundamentals of Data Engineering Ch. 7 | Ingestion: snapshot or differential extraction, CDC and its trade-offs.
-+ DE Associate Study Guide Ch. 5 | Processing incremental data: Auto Loader and streaming tables on Databricks.
+A Databricks job is a graph of tasks with dependencies, parameters, retries, timeouts and alerts.
+Split stages into tasks so failures are located and repair runs redo only what failed.
+Unity Catalog grants privileges on catalog, schema, table and view levels, inherited downward; grant to groups.
+Lineage shows upstream and downstream tables for impact analysis and debugging.
 
 == thanks
-- Write the MERGE for one day of changes, with the dedup step first (25 min)
-- Read R3 Ch. 5 (25 min)
-next: Lecture 20: Idempotency, duplicates and late data.
+- Lab 6 deliverables: rerun-safety test and a permissions matrix for the case-study tables (30 min)
+- Read T3 Ch. 13 (20 min)
+next: Lecture 20: Cloud data architecture.
 
 == appendix
 
-== slide A1. Exam revisit: counting stages
-```python
-orders.join(customers, "customer_id")   # shuffle 1 (both sides) unless broadcast
-      .groupBy("tier").sum("amount")    # shuffle 2
-      .orderBy("sum(amount)")           # shuffle 3
-```
-~ Three shuffles gives up to four stages; broadcasting customers removes one shuffle.
+== slide A1. Job settings checklist
+| Setting | Value |
+| Compute | job cluster, latest LTS runtime |
+| Schedule | cron `0 0 2 * * ?`, timezone Asia/Kolkata |
+| Retries | 2, with 5-minute interval |
+| Timeout | 60 minutes per task |
+| Concurrency | max 1 run |
+| Notifications | on failure to the team email or Slack |
 
-== slide A2. Auto Loader, the Databricks shortcut
-```python
-(spark.readStream.format("cloudFiles")
-   .option("cloudFiles.format", "csv")
-   .schema(order_schema)
-   .load("/Volumes/bazaarkart/raw/landing/orders/")
-   .writeStream
-   .option("checkpointLocation", "/Volumes/bazaarkart/ops/chk/orders_bronze")
-   .trigger(availableNow=True)
-   .toTable("bazaarkart.bronze.orders"))
+== slide A2. Check values for the hands-on
+| Item | Value |
+| Tasks in the job | 3 |
+| Silver rows after run for 2026-03-04 | 51,445 |
+| Silver rows after rerun | 51,445 |
+| Grants on gold for analysts | USE SCHEMA, SELECT |
+
+== slide A3. Jobs from the command line
+```bash
+databricks jobs list
+databricks jobs run-now --job-id 123456 --json '{"job_parameters": {"run_date": "2026-03-04"}}'
+databricks jobs get-run --run-id 7890
 ```
-~ Tracks which files it has processed in the checkpoint, so each file is loaded once.
+~ The Databricks CLI and REST API are how Airflow will trigger these jobs in Lecture 24.
+
+== slide Task types
+| Type | Use |
+| Notebook | most of our pipeline steps |
+| Python script or wheel | code kept in a package with tests |
+| SQL | queries, refreshes, alerts on a SQL warehouse |
+| Pipeline | a Lakeflow declarative pipeline |
+| Run job | call another job as a task |
+| If/else, for each | branch or loop inside a job |
+
+== watch
+Repair runs rerun failed tasks with the same parameters. If a task appends, the repair duplicates data. Make tasks idempotent before you rely on retries and repairs.
+
+== recap
+? Explain | Why should Gold tasks depend on the Silver task instead of just running at 03:00?
+! A time does not guarantee Silver finished or succeeded. A dependency runs Gold only after Silver succeeds, and skips it otherwise.
+? Apply | The job failed in `build_gold_category`. What does a repair run execute?
+! Only `build_gold_category` and the tasks that depend on it (`quality_report`). Successful tasks are not rerun.
+
+== checkpoint Checkpoint 1
+? Think | An analyst asks for SELECT on all of Silver "to explore". What do you ask before granting?
+! Which question they need to answer, and whether a Gold table or a view would serve it. Silver may hold personal data and unstable columns. Grant the narrowest object that answers the question.
+
+== explore
++ DE Associate Study Guide Ch. 6 and 8 | Production pipelines with jobs, and governance with Unity Catalog.
++ Delta Lake: The Definitive Guide Ch. 13 | Metadata management, data flow and lineage.
++ Unity Catalog privileges | The full privilege list and inheritance rules. | https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/
 
 === worksheet
-sub: The rerun-safe incremental load
-starter: Starter: Lab 6 notebook `starter/etl-s13/03_incremental`, your landing volume and `ops.load_state`.
+sub: Scheduling and governing the daily pipeline
+starter: Starter: your Lab 6 notebooks, Workflows and Catalog Explorer in the course workspace.
 
-## Part 1. Full or incremental
-| Table | Rows | Change per day | Full or incremental | Why |
-| products | 2,400 | a few | full | small, cheap to replace |
-| orders | 13 crore after 3 years | 1.2 lakh | | |
-| customers | 21 lakh | 3,000 | | |
-ex 2 | 1.1 (2 min) Why can a timestamp watermark not detect a deleted order?
+## Part 1. Design the job
+Draw the task graph for the daily job, with the dependencies.
+ex 3 | 1.1 (3 min) Your task graph: boxes for tasks, arrows for dependencies. Mark which tasks run in parallel.
+| Setting | Your value | Why |
+| Retries | | |
+| Timeout | | |
+| Max concurrent runs | | |
 
-## Part 2. Build the load
-| Step | Rows |
-| New batch rows in Bronze | |
-| Changes since watermark | |
-| After dedup to latest per key | |
-| MERGE inserted | |
-| MERGE updated | |
-| MERGE deleted | |
-ex 2 | 2.1 (2 min) Why must the dedup happen before the MERGE? Quote the error you get without it.
+## Part 2. Run it
+| Run | run_date | Status | Silver rows after |
+| 1 | | | |
+| 2 (rerun) | | | |
+check | The rerun leaves Silver with the same row count.
+ex 2 | 2.1 (2 min) Kill the Silver task halfway (cancel it) and use Repair run. Which tasks ran?
+
+## Part 3. Permissions matrix
+| Group | bronze | silver | gold | quarantine |
+| `etl_service` | | | | |
+| `data_engineers` | | | | |
+| `analysts` | | | | |
+| `data_science` | | | | |
+ex 2 | 3.1 (2 min) The GRANT statements for `analysts`:
+
+## Part 4. Lineage
+ex 2 | 4.1 (2 min) List every table upstream and downstream of `silver.orders_clean` from the Lineage tab.
+
+#### If you finish early
+ex 2 | 4.2 Create a view of customers without phone and email, and grant it to analysts. Show that SELECT on the base table fails for them.
 
 #### Final check
 exlist
-1. The three parts of the incremental pattern and what each protects against:
+1. Why each stage is a separate task in the job:
+2. The privileges a group needs to read one Gold table:
+3. One question lineage answers that would be hard without it:
 
 ## Notes
-- Detect change: watermark, new files, incrementing id, CDC (only CDC sees deletes).
-- Deduplicate each batch to one row per key before MERGE.
-- Advance the watermark only after the target write commits.
+- Jobs: tasks with `depends_on`, parameters, retries, timeouts, notifications. Production uses job compute.
+- Repair runs rerun failed tasks and their dependents only.
+- Unity Catalog: `USE CATALOG`, `USE SCHEMA`, then `SELECT` or `MODIFY`. Grant to groups.
+- Lineage tab: upstream and downstream tables, notebooks and jobs.

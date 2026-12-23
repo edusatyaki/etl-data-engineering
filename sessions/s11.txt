@@ -1,186 +1,327 @@
-title: Data skew and salting
+title: Spark performance tuning
 lecture: 11
 co: CO2
-reading: T2 Ch. 7; R2 Ch. 8
+reading: T2 Ch. 7; R2 Ch. 18 and 19
 
 == attendance 3
-Sit with the same partner as last class.
-1. Open the same starter folder as in the last lecture.
-2. Keep your Lecture 10 worksheet beside you.
-3. Compare one answer with your partner.
+Open the notebook and the assignment brief side by side:
+```bash
+cd etl-course/starter/etl-s08
+jupyter lab tuning.ipynb
+open assignment1_brief.md
+```
 
 == homework
 sub: Post-class items from Lecture 10
-[] Force a sort-merge join and a broadcast join on the same query, and save both plans
-[] Read T2 Ch. 7, the sections on joins
-> One thing that did not work? Say it now. Someone else had the same problem.
+[] Four-run table: baseline, AQE off, broadcast, salted
+[] Graded assignment 1 started
+[] T2 Ch. 7, joins
+> Which run won? By how much? Without the number, the claim does not count.
 
-== story warehouse | One seller, four lakh boxes
-where: Diwali sale, day 2 · dispatch area
-Joseph: One seller got four lakh orders today. My other sellers are bored.
-Kabir: That is exactly what my Spark job looks like! 199 tasks done, one still running.
-Joseph: So what do you do? I put sixteen people on that one seller.
-Meera: And that, Joseph, is called salting.
-> Spot the one task that keeps everybody waiting.
+== story nightoffice | "I changed five settings and it is faster!"
+where: Wednesday, 9 PM · office
+Kabir: I changed five settings and the job is faster!
+Meera: Which one helped?
+Kabir: ...all of them?
+Farah: In finance, if I say "some expense went down", I lose my job.
+> No measurement, no claim. Today we tune with evidence.
 
-== section Data skew
+== slide Graded assignment 1
+kicker: Due before Lecture 12
+Take the BazaarKart daily pipeline (clean orders, join items, products and sellers, revenue by category and seller) and make it faster.
+- A **baseline** run with its time and Spark UI evidence
+- At least **three changes**, each run and measured on its own
+- For each change: what you changed, why you expected it to help, what the UI showed
+- A final optimised run and a one-page report
+> Marks come from the evidence, not the speed-up. A 2x gain with clear proof beats a 10x claim with none.
 
-== real crowded_train | One coach packed, the next one half empty
-Coaches = Partitions
-Everybody boards near the staircase = A hot key
-The train leaves when the last person boards = The stage waits for its slowest task
-Adding more coaches does not help = More executors do not fix skew
-> The problem is not the number of people. It is that they all chose one coach.
+== section Caching and persistence
 
-== def Data skew
-Uneven distribution of rows across partitions, usually because a few key values have far more rows than the rest. The partition with the hot key becomes the slowest task.
-```text
-seller_id   items (Diwali day)
-S-0001      4,10,000   <- the mega-seller
-S-0002          2,100
-S-0003          1,900
-...
+== real spices | Why the masala dabba sits next to the stove
+Spices you use in every dish = DataFrame used by many actions
+Kept within arm's reach = cache() in executor memory
+The big sacks stay in the store room = Source data on S3
+Keep every item on the counter, no space to cook = Caching everything
+> Keep close what you use again and again. Put the rest back.
+
+== def cache() and persist()
+Ask Spark to keep a DataFrame's partitions after the next action computes them, so later actions reuse them instead of recomputing from the source.
+```python
+clean = orders_raw.dropDuplicates(["order_id"]).filter("customer_id != 0")
+clean.cache()          # lazy: nothing happens yet
+clean.count()          # computes and stores
+clean.groupBy("city").count().show()   # reads from cache
 ```
-= One task gets 4 lakh rows; 199 tasks get about 2,000.
+= Storage tab: `clean`, 100 percent cached, about 3 MB in memory.
 
-== slide Spotting skew in the Spark UI
-- Stage page, **Summary Metrics**: compare the Max with the 75th percentile of Duration and Shuffle Read Size
-- One or two tasks far slower than the rest, often with spill to disk
-- The stage sits at 199 of 200 tasks for most of its time
-| Metric | Min | Median | 75th | Max |
-| Duration | 0.4 s | 1.1 s | 1.3 s | 38 min |
-| Shuffle read | 1 MB | 3 MB | 3 MB | 2.1 GB |
+== slide Storage levels
+| Level | Where | Cost |
+| `MEMORY_ONLY` | executor memory, as objects | fastest; partitions that do not fit are recomputed |
+| `MEMORY_AND_DISK` | memory, spill to disk | the default for DataFrame `cache()` |
+| `DISK_ONLY` | local disk | slower, but frees memory |
+| `*_2` variants | two copies | survives losing an executor, doubles space |
+```python
+from pyspark import StorageLevel
+clean.persist(StorageLevel.DISK_ONLY)
+clean.unpersist()      # free it when done
+```
+
+== slide When caching is worth it
+<<
+### Cache
+- The DataFrame is used by two or more actions
+- It is expensive to compute: many joins, a big shuffle
+- It is much smaller than its inputs (after a heavy filter)
+- Iterative work: ML training loops, exploration
+||
+### Do not cache
+- Used once, then written out
+- Cheap to recompute: a filter on Parquet
+- Larger than the memory you have: it evicts other data and spills
+- "Just in case" on every DataFrame
+>>
 
 == mcq q1
-In the Spark UI, Max task duration is 30 minutes and the 75th percentile is 2 seconds. What is the most likely cause?
-opt: The cluster manager is down
-opt: Column pruning failed
-opt: Data skew: one partition has far more rows
-opt: Too many executors
-ans: C | A huge gap between max and 75th percentile is the classic skew signature.
+After `df.cache()`, when is the data actually stored?
+opt: When the application ends
+opt: Never, until persist() is called
+opt: Immediately when cache() is called
+opt: When the next action computes the DataFrame
+ans: D | cache is lazy; the first action materialises it.
 
 == mcq q2
-199 tasks finish in 2 seconds. One runs for 38 minutes. How long is the stage?
-opt: 199 times 2 seconds
-opt: About 12 seconds (the average)
-opt: 2 seconds
-opt: 38 minutes
-ans: D | A stage finishes only when its slowest task finishes.
+A DataFrame is computed once and immediately written to Parquet. Should it be cached?
+opt: No, it is used by only one action
+opt: Only with DISK_ONLY
+opt: Yes, caching always speeds Spark up
+opt: Yes, so the write is faster
+ans: A | Caching pays off only when the result is reused.
 
-== slide Fixes for skew
-| Fix | How | When |
-| Broadcast the other side | `broadcast(sellers)` | the other side is small |
-| AQE skew join | `spark.sql.adaptive.skewJoin.enabled=true` (default on) | sort-merge joins in Spark 3 |
-| Salting | add a random suffix to the hot key, replicate the other side | AQE is not enough or the operation is a groupBy |
-| Filter or split the hot key | process the hot key separately and union | one known giant key |
+== section Diagnosing bottlenecks
+
+== real bloodpressure | A doctor measures before prescribing
+Check pressure, pulse, temperature = Read the Spark UI
+Find the cause, not only the pain = Locate the slow stage
+One medicine at a time = Change one setting
+Check again next week = Measure again
+> Five medicines at once and you never know which one worked.
+
+== slide A method, not a guess
+1. **Measure** the baseline: total time, and which job and stage take most of it.
+2. **Locate**: open the slowest stage. Is it reading, shuffling, spilling or skewed?
+3. **Explain**: read the plan for that stage. Which operator and why?
+4. **Change one thing** that targets that cause.
+5. **Measure again** under the same conditions, and keep or revert.
+> Changing five settings at once means you cannot say which one helped, or which one hurt.
+
+== slide What the UI tells you
+| Symptom on the stage page | Likely cause | Try |
+| Large Input, long scan | reading too much | pruning, pushdown, Parquet, partition filters |
+| Large Shuffle Write/Read | big shuffle | filter earlier, broadcast, fewer columns |
+| Spill (Memory) and Spill (Disk) | partitions too big for memory | more shuffle partitions, more memory |
+| Max far above 75th percentile | skew | Lecture 10 fixes |
+| Thousands of tiny tasks | too many partitions | fewer shuffle partitions, AQE coalesce |
+| Long GC time | memory pressure | smaller partitions, fewer cached objects |
+
+== def Spill
+When a task's data does not fit in its execution memory, Spark writes part of it to local disk and reads it back. It works, but it is slow.
+```text
+Stage 7, task 112
+Spill (Memory): 3.4 GB
+Spill (Disk):   1.1 GB
+Duration:       6.2 min (median 14 s)
+```
+= Fix by making partitions smaller (more of them) or giving executors more memory.
 
 == mcq q3
-The other side of the skewed join is small. What do you try first?
-opt: Deleting the big seller
-opt: Broadcast join
-opt: Buying more machines
-opt: Salting
-ans: B | Broadcast removes the shuffle, so the hot key never piles up. Salt only as a last step.
+The slowest stage shows 4 GB of disk spill on many tasks. What do you try first?
+opt: Turn off AQE
+opt: Broadcast every table
+opt: Increase the number of shuffle partitions so each partition is smaller
+opt: coalesce(1)
+ans: C | Spill means partitions are too large for memory; smaller partitions fix most cases.
 
-== real security_lanes | Split one long queue into many lanes
-One flight, a thousand passengers = One hot key
-"Lanes 1 to 16, any lane is fine" = Add a random salt from 0 to 15
-Every lane needs its own scanner = Copy the small side 16 times
-More lanes, more scanners to buy = Keep N small
-> Salting is opening more lanes for the same flight.
-
-== slide Salting, step by step
-```python sm
-N = 16
-items_s = items.withColumn("salt", (F.rand() * N).cast("int"))
-sellers_s = sellers.crossJoin(spark.range(N).withColumnRenamed("id", "salt"))
-joined = items_s.join(sellers_s, ["seller_id", "salt"])
-```
-- The hot seller's rows spread across 16 partitions instead of 1
-- The other side is copied 16 times, so keep N small
-> Salt only after AQE and broadcast have failed. It makes the code harder to read.
+== slide Choosing the number of shuffle partitions
+- Aim for shuffle partitions of about **100 to 200 MB** each
+- Total shuffle size from the UI divided by 150 MB gives a starting point
+- At least 2 to 3 times the number of cores, so every core stays busy
+- With AQE on, set a generous number and let Spark coalesce small ones
+| Shuffle size | Suggested partitions |
+| 2 GB | 16 to 32 |
+| 60 GB | 400 |
+| 1 TB | 6,000 to 8,000 |
 
 == mcq q4
-What does salting do?
-opt: Adds a random suffix to a hot key so its rows spread over several partitions
-opt: Encrypts the join key
-opt: Sorts the join keys
-opt: Removes null keys
-ans: A | The hot key is split; the other side is replicated once per salt value.
+A stage has 20,000 tasks that each take 30 ms. What is the likely problem?
+opt: Spill to disk
+opt: Too many tiny partitions: scheduling overhead dominates
+opt: The driver is too large
+opt: Skew
+ans: B | Fewer, larger partitions (or AQE coalescing) cut the overhead.
 
-== handson 15 Fix the slow seller join
-where: `starter/etl-s07/joins_skew.ipynb` · start in class, finish at home
-1. Run the baseline: skewed items joined to sellers (not broadcast), revenue per seller. Record the time and the max task duration.
-2. Read the plan: which join strategy did Spark use?
-3. Turn AQE off, rerun, and compare. Turn it back on.
-4. Rerun with `broadcast(sellers)`. Record the time and plan.
-5. Rerun with salting (N = 8) instead. Record the time.
-```python
-spark.conf.set("spark.sql.adaptive.enabled", "false")   # step 3 only
-spark.conf.set("spark.sql.autoBroadcastJoinThreshold", "-1")  # force sort-merge
-```
-@ A table with time, max task duration and join strategy for each of the four runs.
-answers: Extra slides A1
+== key
+Most Spark jobs are slow for one of four reasons: they read too much, shuffle too much, spill, or are skewed. The UI tells you which; the plan tells you why.
 
-== checkpoint Checkpoint 1
-? Think | Broadcasting sellers fixed the join. A week later the job is slow again in a groupBy on seller_id. Why did broadcast not help there?
-! A groupBy has no small side to broadcast: every item of the hot seller still goes to one partition. Partial aggregation helps a lot for sums; for skew it may still need salting with a two-step aggregation.
+== section Benchmarking a change
 
-== takeaways
-Skew shows as one task far slower than the 75th percentile; the stage waits for it.
-Fix skew with broadcast, AQE skew handling, or salting, in that order.
+== slide A fair comparison
+- Same input data, same cluster size and type, same Spark version
+- Run each version at least **3 times** and report the median
+- Ignore the very first run if it warms caches or JIT compilation
+- Clear caches between runs (`spark.catalog.clearCache()`)
+- Record the metrics, not just the wall-clock time
+> A single run that happened to be fast is an anecdote. Three medians are evidence.
 
 == mcq q5
-Will adding 10 more executors fix a skewed join?
-opt: Yes, always
-opt: Only on Fridays
-opt: Yes, if they have more disk
-opt: No, the hot key still goes to one task
-ans: D | One key lands in one partition, and one partition is one task on one core.
+Which is a fair benchmark?
+opt: Comparing a laptop run with a cluster run
+opt: The fastest run of each version
+opt: Three runs of each version on the same cluster and data, comparing medians
+opt: One run of each version on different days
+ans: C | Same conditions and repeated runs make the comparison meaningful.
 
-== statement
-Next lecture: proving a change made things faster. *Caching, the Spark UI and benchmarking*.
+== slide What to record for each run
+| Metric | Where |
+| Total job time | Jobs tab, or `time.perf_counter()` around the action |
+| Slowest stage and its time | Stages tab |
+| Input size | Stages tab, Input column |
+| Shuffle read and write | Stages tab |
+| Spill | stage Summary Metrics |
+| Max and 75th percentile task time | stage Summary Metrics |
 
-== explore
-+ Spark: The Definitive Guide Ch. 8 | Communication strategies for joins, with diagrams.
+== slide How a result reads in the report
+| Change | Why expected | Median time | Shuffle write | Kept? |
+| Baseline | | 212 s | 9.8 GB | |
+| Broadcast products and sellers | two dimension joins without shuffle | 131 s | 4.1 GB | yes |
+| Select 6 of 22 columns before joins | smaller shuffle rows | 104 s | 2.6 GB | yes |
+| Cache `orders_clean` | used by two outputs | 96 s | 2.6 GB | yes |
+| Shuffle partitions 200 to 2,000 | | 118 s | 2.6 GB | no: tiny tasks |
+~ Example numbers. Yours come from your own runs.
+
+== handson 12 Baseline and first change
+where: `starter/etl-s08/tuning.ipynb` · start in class, finish at home
+1. Run the baseline pipeline three times with `bench`. Record the median.
+2. In the UI, find the slowest stage. Write its input, shuffle, spill and max vs 75th task time.
+3. Name the cause from the symptom table.
+4. Make one change that targets that cause. Benchmark it three times.
+5. Fill the first two rows of your report table.
+@ Two rows of the report table, each with a median time and the UI metrics, and one sentence of cause.
+answers: Extra slides A2
+
+== takeaways
+Cache only DataFrames reused by several actions, and unpersist them after.
+Tune with a method: measure, locate the slow stage, explain from the plan, change one thing, measure again.
+Read, shuffle, spill and skew explain most slow jobs; the stage metrics tell you which.
+Benchmark fairly: same conditions, at least three runs, medians and metrics in a table.
 
 == thanks
-- Finish the four-run table in the notebook (20 min)
-- Start Graded assignment 1: baseline and optimised pipeline, due before Lecture 13 (see Lecture 12)
-- Read T2 Ch. 7 sections on joins (20 min)
-next: Lecture 12: Spark performance tuning.
+- Graded assignment 1: performance report, baseline against optimised, with evidence for every decision. Due Sunday 11:59 PM (3 to 4 hours)
+- Read R2 Ch. 19 (30 min)
+next: Lecture 12: Working in Databricks.
 
 == appendix
 
-== slide A1. Check values for the hands-on
-| Run | Join strategy | Typical time on a laptop |
-| Baseline, AQE on, no broadcast | SortMergeJoin with skew split | 40 to 60 s |
-| AQE off | SortMergeJoin | 3 to 5 min |
-| Broadcast sellers | BroadcastHashJoin | 10 to 15 s |
-| Salted, N = 8 | SortMergeJoin on two keys | 50 to 80 s |
-~ Times vary; the order should match.
+== slide A1. Assignment 1 rubric
+| Criterion | Marks |
+| Baseline measured with UI evidence | 2 |
+| Three or more changes, each with cause, expectation and measurement | 4 |
+| Correct reading of the plan and stage metrics | 2 |
+| Report: clear table, honest about changes that did not help | 2 |
+| Total | 10 |
+
+== slide A2. Check values for the hands-on
+| Item | Typical on the sample |
+| Baseline median | 35 to 50 s on a laptop |
+| Slowest stage | the items to orders join |
+| Likely first change | broadcast products and sellers, or prune columns |
+| Expected gain from broadcast | 25 to 40 percent |
+
+== slide A3. Useful settings
+| Setting | Meaning |
+| `spark.sql.shuffle.partitions` | partitions after a shuffle |
+| `spark.sql.adaptive.advisoryPartitionSizeInBytes` | AQE target partition size, 64 MB |
+| `spark.executor.memory` | heap per executor |
+| `spark.memory.fraction` | share of heap for execution and storage, 0.6 |
+| `spark.sql.files.maxPartitionBytes` | input partition size, 128 MB |
+
+== predict Does caching help here?
+```python
+lines = items.join(orders, "order_id").join(products, "product_id")
+lines.cache()
+lines.write.parquet("out/order_lines/")
+```
+= No
+`lines` is used by one action only. Caching costs memory and time to store, and nothing reads it again. Remove the cache.
+
+== watch
+Caching hides the source from the plan. After `cache()`, the plan shows `InMemoryTableScan`, and pushdown into the original files no longer happens for later filters. Cache after the filters, not before.
+
+== slide A tiny benchmark harness
+```python sm
+import time, statistics
+def bench(label, build_df, runs=3):
+    times = []
+    for _ in range(runs):
+        spark.catalog.clearCache()
+        t0 = time.perf_counter()
+        build_df().write.mode("overwrite").format("noop").save()
+        times.append(time.perf_counter() - t0)
+    print(f"{label}: median {statistics.median(times):.1f}s  runs {[round(t,1) for t in times]}")
+```
+~ The `noop` format runs the whole query but writes nothing, so you time the work, not the disk.
+
+== checkpoint Checkpoint 1
+? Think | A change cut median time from 212 s to 200 s. Your three runs were 180, 200 and 230 s. Is it an improvement?
+! Not clearly. The spread (50 s) is larger than the gain (12 s). Run more times, or show the change in a metric that moves with less noise, such as shuffle bytes.
+
+== explore
++ Learning Spark Ch. 7 | Caching and persistence, and the Spark UI walk-through.
++ Spark: The Definitive Guide Ch. 18 and 19 | Monitoring, debugging and a checklist for performance tuning.
++ Spark tuning guide | Memory, serialisation and the settings that matter. | https://spark.apache.org/docs/latest/tuning.html
 
 === worksheet
-sub: The Diwali seller join
-starter: Starter files: `starter/etl-s07/`: `joins_skew.ipynb`, `data/items_skewed/` and `data/sellers.csv`.
+sub: Measure, change one thing, measure again
+starter: Starter files: `starter/etl-s08/`: `tuning.ipynb`, `assignment1_brief.md` and `data/`.
 
-## Part 1. The four runs
-| Run | Time | Max task duration | 75th percentile duration | Join strategy |
-| Baseline | | | | |
-| AQE off | | | | |
-| Broadcast sellers | | | | |
-| Salted, N = 8 | | | | |
-ex 3 | 1.1 (4 min) Which fix would you ship, and why? Mention one risk of it.
+## Part 1. Cache or not
+| Situation | Cache? | Why |
+| A cleaned table used by three reports in the same job | yes | reused by three actions |
+| A join result written once to Parquet | | |
+| A 400 GB table on a cluster with 200 GB of memory | | |
+| A filtered sample explored in a notebook | | |
+ex 2 | 1.1 (2 min) Why should you cache after filters rather than before?
 
-## Part 2. Spot the skew
-ex 2 | 2.1 (2 min) Copy the Summary Metrics row for Shuffle Read Size from the baseline join stage. Which value shows the skew?
+## Part 2. Baseline
+| Run | Time (s) |
+| 1 | |
+| 2 | |
+| 3 | |
+| Median | |
+| Slowest stage: input, shuffle write, spill, max task, 75th task | |
+ex 2 | 2.1 (2 min) The cause, using the symptom table, and the line in the plan that supports it:
+check | Your baseline has three runs and a median.
+
+## Part 3. One change
+| Change | Why you expect it to help | Median time | Metric that moved |
+| | | | |
+ex 2 | 3.1 (3 min) Did it help? Compare the gain with the spread between your runs.
+
+## Part 4. Plan the rest of the assignment
+| Change you will try next | Symptom it targets |
+| | |
+| | |
 
 #### If you finish early
-ex 2 | 2.2 Revenue per seller with groupBy on the skewed data: try a two-step salted aggregation and compare times.
+ex 2 | 4.1 Set shuffle partitions to 2,000 and benchmark. What happened to the number and size of tasks?
 
 #### Final check
 exlist
-1. How to recognise skew in the Spark UI, and the order of fixes you try:
+1. Two situations where caching helps and one where it hurts:
+2. The five steps of the tuning method:
+3. What makes a benchmark fair:
 
 ## Notes
-- Skew: max task far above the 75th percentile. Fix with broadcast, AQE skew join, then salting.
+- `cache()` is lazy and uses MEMORY_AND_DISK for DataFrames. Call `unpersist()` when done.
+- Slow jobs: too much read, too much shuffle, spill, skew.
+- Shuffle partitions of 100 to 200 MB each; at least 2 to 3 times the cores.
+- Benchmark with three runs and medians; record input, shuffle, spill and task spread.

@@ -1,276 +1,318 @@
-title: Cloud data architecture
+title: Airflow fundamentals and DAG design
 lecture: 22
 co: CO4
-reading: T1 Ch. 4; T1 Ch. 6
+reading: T4 Ch. 1 and 2
 
 == attendance 3
-Sign in to the AWS console with the course account (or your own free-tier account). Open S3 and check you can see the bucket list. Do not create anything yet.
+Start Airflow locally (Docker or `airflow standalone`) and open the UI:
+```bash
+cd etl-course/starter/etl-s17
+docker compose up -d        # or: airflow standalone
+open http://localhost:8080
+```
 
 == homework
 sub: Post-class items from Lecture 21
-[] Lab 6: scheduled job, rerun-safety test
-[] Permissions matrix for the case-study tables
-[] T3 Ch. 13
-> Who granted SELECT on all of Silver to analysts? We talk about why that is risky today.
+[] Lab 7: architecture diagram, S3 layout, IAM policy
+[] Lifecycle rule on landing
+[] T1 Ch. 10
+> Show of hands: whose policy had `s3:*`? We fixed it. Now, who runs the pipeline at 2 AM?
 
-== story serverroom | Do we buy more servers?
-where: Budget meeting · slide 14
-Joseph: Storage is full. Kabir says we need twelve more servers.
-Farah: But the servers sit idle for twenty-two hours a day!
-Kabir: They hold the data. If we switch them off, the data goes too.
-Meera: That was true in 2010. In the cloud, the data stays and the machines come and go.
-> Split storage from compute, and the budget looks different.
+== story nightoffice | Three cron lines and a prayer
+where: 1:30 AM · one download is still running
+Kabir: Silver starts at 1:30, whether the download is finished or not.
+Dev: And today the download is slow?
+Kabir: Fifty minutes. Silver just processed half the orders. Happily.
+Meera: Cron knows the time. It does not know what happened. We need a conductor.
+> From alarm clocks to orchestration.
 
-== section Separating storage from compute
+== slide The cron problem
+BazaarKart's first pipeline was three cron lines on one server:
+```bash
+0 1 * * *  python download_orders.py
+30 1 * * * spark-submit build_silver.py
+0 3 * * *  spark-submit build_gold.py
+```
+- One night download took 50 minutes; Silver started on half the files
+- Gold failed on a Sunday; nobody knew until Monday's meeting
+- Rerunning last Tuesday meant editing dates by hand in three scripts
+> Orchestration solves ordering, failure, visibility and reruns. That is Airflow's whole job.
 
-== real warehouse | Own the godown, hire the trucks
-Godown keeps goods day and night = Object storage
-Trucks hired only for delivery hours = Compute clusters
-Ten transporters, one godown = Many engines, one copy of data
-Goods must travel to the truck = Every read crosses the network
-> You do not buy a truck for every shelf you add.
+== section DAGs, tasks, operators
 
-== slide The old way: storage and compute together
-- Hadoop clusters stored data (HDFS) on the same machines that processed it
-- To store more, you bought more machines, even if CPUs sat idle
-- To process faster, you bought more machines, and had to rebalance the data
-- Turning the cluster off meant losing access to the data
-> BazaarKart's data grows 60 GB a month; its heavy processing happens 2 hours a night. Paying for both all day is wasteful.
+== real conductor | The conductor plays no instrument
+Conductor with the score = Airflow with the DAG
+Violins, drums, flutes = Spark, Databricks, S3
+"Now you, then you" = Task dependencies
+The conductor does not carry the drums = No heavy data in Airflow workers
+> Take the conductor away and every musician still knows how to play. Just not when.
 
-== slide The cloud way: separate them
-flow: Spark job cluster, Databricks SQL warehouse, Airflow worker > Network > Object storage::S3 · ADLS · GCS
-| | Storage | Compute |
-| Lifetime | permanent | minutes to hours |
-| Scales by | bytes stored | cores and memory while running |
-| Pay for | GB per month | per second or hour of running |
-| Shared by | every engine and team | one job or one team |
+== def DAG
+A directed acyclic graph: a set of tasks with dependencies that say which must finish before which, with no cycles. In Airflow a DAG is a Python file that also defines a schedule.
+```python
+from airflow.sdk import dag
+import pendulum
+@dag(schedule="@daily", start_date=pendulum.datetime(2026, 3, 1, tz="Asia/Kolkata"), catchup=False)
+def bazaarkart_daily():
+    ...
+bazaarkart_daily()
+```
+= Airflow 3 syntax. Older tutorials import `DAG` from `airflow` and use a `with DAG(...)` block; the idea is the same.
+
+== slide Tasks and operators
+| Term | Meaning |
+| Operator | a template for one kind of work: run bash, run Python, call an API |
+| Task | an operator used once in a DAG, with a `task_id` |
+| Task instance | one run of a task for one DAG run (one date) |
+| Dependency | `a >> b`: b runs after a succeeds |
+| DAG run | one execution of the whole DAG for one logical date |
+
+== slide A first DAG
+```python sm
+from airflow.sdk import dag, task
+from airflow.providers.standard.operators.bash import BashOperator
+import pendulum
+
+@dag(schedule="0 2 * * *", start_date=pendulum.datetime(2026, 3, 1, tz="Asia/Kolkata"),
+     catchup=False, tags=["bazaarkart"])
+def bazaarkart_daily():
+    download = BashOperator(task_id="download_orders",
+                            bash_command="python /opt/etl/download.py --date {{ ds }}")
+
+    @task
+    def count_rows(ds=None):
+        import pandas as pd
+        return len(pd.read_json(f"/data/landing/orders/{ds}.json", lines=True))
+
+    @task
+    def report(n: int):
+        print(f"{n} orders landed")
+
+    download >> report(count_rows())
+
+bazaarkart_daily()
+```
+
+== slide Reading the DAG
+flow: download_orders > count_rows > report
+- `{{ ds }}` is a template: the logical date as `YYYY-MM-DD`, filled in at run time
+- `@task` turns a Python function into a task; returning a value passes it to the next task (XCom)
+- `download >> report(count_rows())` sets the order
+> XCom is for small values such as a row count or a file path, never for DataFrames.
+
+== section The scheduler and workers
+
+== real atc | The control tower decides who takes off
+Flight plan = DAG file
+Control tower = Scheduler
+Runways = Worker slots
+Aircraft = Task instances
+Log of every flight = Metadata database
+> The tower does not fly the planes. It decides which one goes next.
+
+== slide Airflow's components
+flow: DAG files > DAG processor::parses files > Metadata DB::state of every run > Scheduler::decides what runs > Executor > Workers::run tasks
+| Component | Job |
+| DAG processor | parses DAG files and stores their structure |
+| Scheduler | creates DAG runs on schedule and queues task instances whose dependencies are met |
+| Executor and workers | run the queued tasks (locally, on Celery workers, or Kubernetes pods) |
+| API server and UI | shows DAGs, runs, logs; lets you trigger and clear tasks |
+| Metadata database | every DAG run and task instance state |
 
 == mcq q1
-Which is a benefit of separating storage from compute?
-opt: Storage becomes more expensive but faster
-opt: Data is deleted when the cluster stops
-opt: Many engines can share one copy of the data, and compute can be shut down when idle
-opt: Reads never cross the network
-ans: C | Independent scaling and shared storage are the point.
+Which component decides that a task instance is ready to run?
+opt: The DAG file
+opt: The UI
+opt: The scheduler
+opt: The worker
+ans: C | The scheduler checks dependencies and queues tasks.
 
-== key
-Separation means many engines can read one copy of the data, compute can be sized per job and shut down after, and storage grows without buying servers. The cost is that every read crosses the network.
-
-== slide What the separation buys BazaarKart
-| Workload | Compute | Runs |
-| Nightly Silver and Gold | job cluster, 8 workers | 2 hours a night |
-| Analyst SQL | SQL warehouse, auto-stop 10 min | office hours |
-| Returns model training | GPU cluster | weekly, 3 hours |
-| Diwali live view | small streaming cluster | sale week only |
-> All four read the same tables in S3. None of them needs the others to be running.
-
-== section Object storage in a data lake
-
-== real lockers | A locker room, not a bookshelf
-You hand over the bag, you get a number = Put an object, get a key
-You cannot fold one shirt inside a locked bag = No partial edits
-To change it: take it out, put a new one = Write the whole object again
-"Folder" is only what you write on the tag = Prefix in the key
-> Simple, cheap and huge. But it is not a hard disk.
-
-== def Object storage
-A storage service that keeps data as objects (bytes plus metadata) in buckets, addressed by a key. It is cheap, very durable and scales without limits, but you cannot edit part of an object or rename a folder cheaply.
-```text
-s3://bazaarkart-lake/raw/orders/order_date=2026-03-03/part-0001.json
-     bucket          key ------------------------------------------>
-```
-= S3 is designed for 99.999999999 percent (11 nines) durability.
-
-== slide Object storage against a file system
-| | Local or network file system | Object storage |
-| Folders | real directories | only a prefix in the key |
-| Rename a folder | instant | copy every object, then delete |
-| Edit part of a file | yes | no: write the whole object again |
-| Listing a million files | fast | slow, paginated |
-| Capacity | fixed by disks | practically unlimited |
-| Cost per TB-month | high | low |
+== slide Task instance states
+| State | Meaning |
+| scheduled / queued | dependencies met, waiting for a worker |
+| running | a worker is executing it |
+| success | finished without error |
+| failed | raised an error after all retries |
+| up_for_retry | failed, will retry after the delay |
+| upstream_failed | skipped because a task it depends on failed |
+| skipped | not run because of branching |
 
 == mcq q2
-Why is renaming a "folder" slow on S3?
-opt: S3 has a limit of 10 folders
-opt: Renames need a Spark cluster
-opt: S3 encrypts folders
-opt: Folders are only key prefixes, so every object must be copied to a new key and deleted
-ans: D | There are no real directories in object storage.
+What does `upstream_failed` mean for a task?
+opt: It is waiting for a worker
+opt: It did not run because a task it depends on failed
+opt: It failed twice
+opt: It was skipped by a branch
+ans: B | Downstream tasks do not run on top of a failure.
 
-== slide Why table formats matter here
-- No atomic rename on object storage means "write to temp, rename" commits are unsafe
-- Delta's log commits by writing one new log file, which object stores do atomically
-- Listing thousands of files is slow; Delta reads the file list from the log instead
-- Immutable objects suit Delta's "never edit, add new files" design
-> The lakehouse table formats were designed around object storage limits.
+== def Logical date
+The date a DAG run is for, not the time it runs. A daily run that covers 3 March starts after 3 March ends, early on 4 March. `{{ ds }}` gives the logical date.
+```text
+schedule: 0 2 * * *  (02:00 daily)
+run for data interval 2026-03-03 02:00 to 2026-03-04 02:00
+starts at 2026-03-04 02:00
+```
+= Use the logical date or data interval in queries, never `datetime.now()`.
 
 == mcq q3
-Why does Delta read its file list from the log instead of listing S3?
-opt: Listing many objects is slow and does not show which files are committed
-opt: S3 deletes files after listing
-opt: Listing is not allowed on S3
-opt: The log is encrypted
-ans: A | The log is faster and is the source of truth for committed files.
+A daily DAG with schedule `0 2 * * *` has a run for logical date 2026-03-03. When does it start?
+opt: 2026-03-04 02:00, after the interval ends
+opt: 2026-03-03 00:00
+opt: Whenever the user triggers it
+opt: 2026-03-03 02:00
+ans: A | A run starts at the end of its data interval.
 
-== slide Zones in the lake
-stack: Curated::Gold tables · consumers read here | Processed::Silver tables · clean Delta | Raw::Bronze · exact copies of source data | Landing::files as sources drop them
-| Zone | Prefix | Format | Retention |
-| Landing | `s3://bazaarkart-landing/` | CSV, JSON as sent | 7 days |
-| Raw | `s3://bazaarkart-lake/raw/` | Delta (Bronze) | years |
-| Processed | `s3://bazaarkart-lake/silver/` | Delta | years |
-| Curated | `s3://bazaarkart-lake/gold/` | Delta | as consumers need |
+== predict What date does the task process?
+```python
+BashOperator(task_id="t", bash_command="python job.py --date $(date +%F)")
+# the run for 3 March is cleared and rerun on 10 March
+```
+= 10 March
+`date +%F` is the clock time of the rerun. Rerunning an old date processes the wrong day. Use `{{ ds }}` so a rerun of 3 March processes 3 March.
 
 == mcq q4
-Which zone should external sources be allowed to write to?
-opt: Curated
-opt: Landing only
-opt: Processed
-opt: All zones
-ans: B | Sources drop files in landing; only the pipeline writes the lake zones.
+Why use `{{ ds }}` instead of today's date inside a task?
+opt: So a rerun of an old DAG run processes the date it was for
+opt: It is shorter
+opt: It is faster
+opt: Airflow forbids datetime
+ans: A | The logical date stays fixed for that run, whenever it executes.
 
-== section Connecting storage to Spark and Databricks
+== section Orchestration against processing
 
-== slide Spark reads S3 through a connector
-```python
-# open-source Spark with the hadoop-aws (s3a) connector
-spark = (SparkSession.builder
-  .config("spark.hadoop.fs.s3a.aws.credentials.provider",
-          "com.amazonaws.auth.InstanceProfileCredentialsProvider")
-  .getOrCreate())
-orders = spark.read.json("s3a://bazaarkart-landing/orders/2026-03-03/")
-```
-~ `s3a://` is the Hadoop connector scheme. On EMR and Databricks, `s3://` paths work directly.
-
-== slide Databricks and S3 with Unity Catalog
-flow: IAM role::trusts Databricks > Storage credential::wraps the role > External location::s3 path + credential > Tables and volumes
-```sql
-CREATE EXTERNAL LOCATION bk_lake
-  URL 's3://bazaarkart-lake/'
-  WITH (STORAGE CREDENTIAL bk_lake_role);
-GRANT READ FILES, WRITE FILES ON EXTERNAL LOCATION bk_lake TO `etl_service`;
-```
-~ No access keys in notebooks: the credential is an IAM role that Databricks assumes.
+== slide Who does what
+| Airflow does | Airflow does not |
+| start the Spark or Databricks job for 3 March | hold or transform the data |
+| wait for it, read its status | run joins on millions of rows in a worker |
+| retry on failure, alert | replace Spark |
+| run tasks in dependency order | store data between tasks |
+| keep history of every run | |
+> Airflow workers are small machines. A `@task` that loads 40 GB into pandas will kill the worker and every other task on it.
 
 == mcq q5
-How should a Databricks job get access to an S3 bucket?
-opt: Make the bucket public
-opt: Email the files
-opt: Access keys in the notebook
-opt: An IAM role through a storage credential or instance profile
-ans: D | Roles give temporary credentials without secrets in code.
+Which belongs in an Airflow task?
+opt: Holding a DataFrame in XCom
+opt: Loading 40 GB into pandas to join it
+opt: A top-level database query in the DAG file
+opt: Triggering a Databricks job and waiting for it to finish
+ans: D | Airflow triggers and monitors heavy work; it does not do it.
 
-== watch
-Never paste AWS access keys into a notebook or commit them to Git. Bots scan public GitHub for keys within minutes, and the bill arrives before you notice. Use IAM roles, instance profiles or Unity Catalog storage credentials.
+== key
+Keep orchestration and processing separate. Airflow triggers and watches; Spark, Databricks and SQL engines do the heavy work. Then you can change one without rewriting the other.
 
-== predict Where should this job run?
-```text
-Bucket: s3://bazaarkart-lake in ap-south-1 (Mumbai)
-Option A: Databricks workspace in ap-south-1
-Option B: Databricks workspace in us-east-1 (cheaper compute)
-Job reads 400 GB a night
-```
-= Option A
-Cross-region transfer is charged per GB and adds latency on every read. 400 GB a night across regions costs more than the compute saving.
+== slide Designing a good DAG
+- One DAG per pipeline and schedule; one task per meaningful, rerunnable step
+- Tasks small enough that a failure is easy to locate, large enough not to create hundreds of tasks
+- Every task idempotent, parameterised by the logical date
+- No data passed through XCom, only references (paths, table names, row counts)
+- Names that say what the task does: `build_silver_orders`, not `task_3`
 
-== handson 12 Sketch the cloud architecture
-where: `starter/etl-s15/architecture.md` (or paper), in pairs · start in class, finish at home
-1. Draw the BazaarKart platform: sources, landing bucket, lake bucket with zones, Databricks compute, Airflow, consumers.
-2. Label each arrow with what moves and how often.
-3. For each compute box, write when it runs and when it is off.
-4. Mark where credentials live: which role reads which bucket.
-5. List the S3 prefixes for each zone with the partition columns.
-@ One diagram with every box labelled, arrows with frequencies, and a prefix list. This becomes the Lab 7 deliverable.
+== handson 12 Your first daily ingestion DAG
+where: `starter/etl-s17/dags/bazaarkart_ingest.py`, Airflow UI · start in class, finish at home
+1. Complete the DAG: `download_orders` (BashOperator) then `count_rows` and `report` (`@task`).
+2. Use `{{ ds }}` so it downloads `orders/{{ ds }}.json` from the sample server.
+3. Drop the file in `dags/` and find it in the UI. Fix any import error the UI shows.
+4. Trigger it for 2026-03-03. Open each task's log.
+5. Add `download_items` that runs in parallel with `download_orders`, both before `count_rows`.
+@ A green DAG run in the graph view with four tasks and the row count in the report log.
 answers: Extra slides A2
 
 == takeaways
-Cloud platforms keep data in object storage and spin compute up and down per workload.
-Object storage is cheap and durable but has no real folders, no partial edits and slow listings.
-Table formats like Delta commit through a log because object storage cannot rename atomically.
-Connect compute to storage with roles, never keys, and keep both in the same region.
+Airflow runs DAGs: tasks with dependencies, on a schedule, with full run history.
+The DAG processor parses files, the scheduler queues ready tasks, workers run them, the database keeps state.
+Use the logical date (`ds`, data interval) in every task so reruns process the right day.
+Airflow orchestrates; Spark and Databricks process. Keep heavy work out of Airflow workers.
 
 == thanks
-- Finish the architecture diagram with prefixes and credentials (20 min)
-- Read T1 Ch. 4, the section on cost and separation (20 min)
-next: Lecture 23: AWS S3, data layout and access.
+- Finish the DAG with parallel downloads (20 min)
+- Start Graded assignment 3: DAG with backfill and recovered failure, due before Lecture 24
+- Read T4 Ch. 2 (25 min)
+next: Lecture 23: Airflow schedules, retries, backfills and idempotent tasks.
 
 == appendix
 
-== slide A1. Object storage services
-| Cloud | Service | URI scheme |
-| AWS | S3 | `s3://bucket/key` |
-| Azure | ADLS Gen2 | `abfss://container@account.dfs.core.windows.net/path` |
-| Google Cloud | Cloud Storage | `gs://bucket/key` |
+== slide A1. Template variables
+| Variable | Value for the run of 3 March |
+| `{{ ds }}` | `2026-03-03` |
+| `{{ ds_nodash }}` | `20260303` |
+| `{{ data_interval_start }}` | `2026-03-03T02:00:00+05:30` |
+| `{{ data_interval_end }}` | `2026-03-04T02:00:00+05:30` |
+| `{{ dag_run.run_id }}` | `scheduled__2026-03-03T...` |
 
-== slide A2. A model architecture
-flow: App DB · App events · Warehouse CSV > Landing bucket > Bronze · Silver · Gold::lake bucket > BI · ML · Apps
-| Compute | When it runs |
-| Databricks job cluster | 02:00 to 04:00 nightly |
-| SQL warehouse | 09:00 to 20:00, auto-stop |
-| Airflow scheduler | always on, small |
+== slide A2. Check values for the hands-on
+| Item | Value |
+| Tasks in the final DAG | 4 |
+| Rows for 2026-03-03 | 7,143 |
+| Graph | download_orders and download_items in parallel, then count_rows, then report |
 
-== slide A3. Prefix plan
-```text
-s3://bazaarkart-landing/orders/ingest_date=2026-03-03/
-s3://bazaarkart-landing/clicks/ingest_date=2026-03-03/hour=09/
-s3://bazaarkart-lake/raw/orders/            (Delta, Bronze)
-s3://bazaarkart-lake/silver/orders_clean/   (Delta, partitioned by order_date)
-s3://bazaarkart-lake/gold/daily_city_revenue/
+== slide A3. CLI you will use
+```bash
+airflow dags list
+airflow dags test bazaarkart_ingest 2026-03-03     # run once, no scheduler
+airflow tasks test bazaarkart_ingest count_rows 2026-03-03
+airflow dags trigger bazaarkart_ingest --logical-date 2026-03-03
 ```
 
 == watch
-Separate storage makes egress and request costs matter. Reading S3 from compute in another region, or another cloud, adds transfer fees and latency. Keep compute in the same region as the bucket.
+Code at the top level of a DAG file runs every time the DAG processor parses the file, every 30 seconds or so. A database query or a big import there slows every DAG. Put work inside tasks.
+
+== recap
+? Explain | What is the difference between a task and a task instance?
+! A task is the definition in the DAG (download_orders). A task instance is one run of it for one DAG run, for example download_orders for 2026-03-03.
+? Apply | Make `build_silver` run after both `download_orders` and `download_items`.
+! `[download_orders, download_items] >> build_silver`
 
 == checkpoint Checkpoint 1
-? Think | A teammate suggests one bucket for everything "to keep it simple". What would you split, and why?
-! Landing from the lake: different writers (external sources) and different retention (7 days). Separate buckets make it easy to give sources write-only access to landing and nothing else.
+? Think | Your `count_rows` task returned a pandas DataFrame through XCom and the run failed. Why?
+! XCom values are stored in the metadata database and must be small and serialisable. Pass a path or a number, and let the next task read the file itself.
 
 == explore
-+ Fundamentals of Data Engineering Ch. 4 | Choosing technologies: cost, separation of storage and compute, serverless.
-+ Fundamentals of Data Engineering Ch. 6 | Object storage, its consistency and why it underpins the lake.
-+ Databricks external locations | How Unity Catalog connects to S3 with storage credentials. | https://docs.databricks.com/aws/en/connect/unity-catalog/cloud-storage/
++ Data Pipelines with Apache Airflow Ch. 1 and 2 | Meet Airflow, and the anatomy of a DAG, revised for Airflow 3.
++ Airflow core concepts | DAGs, tasks, operators, XComs and the architecture diagram. | https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/index.html
++ Data Engineering Zoomcamp, orchestration module | Another walk-through of a daily ingestion pipeline. | https://github.com/DataTalksClub/data-engineering-zoomcamp
 
 === worksheet
-sub: The BazaarKart cloud architecture
-starter: Starter files: `starter/etl-s15/architecture.md`. Use paper for the diagram if you prefer.
+sub: The daily ingestion DAG
+starter: Starter files: `starter/etl-s17/`: `docker-compose.yaml`, `dags/bazaarkart_ingest.py` (to complete).
 
-## Part 1. Storage and compute
-| Workload | Compute type | When it runs | Reads which zone |
-| Nightly Silver and Gold | job cluster | 02:00 to 04:00 | raw, processed |
-| Analyst SQL | | | |
-| Returns model training | | | |
-| Diwali live view | | | |
-ex 2 | 1.1 (2 min) One thing separation gives you and one thing it costs:
+## Part 1. Vocabulary
+| Term | Meaning in one line | BazaarKart example |
+| DAG | | |
+| Operator | | |
+| Task instance | | |
+| Logical date | | |
+ex 2 | 1.1 (2 min) Two problems the cron version had that Airflow solves:
 
-## Part 2. Object storage
-| Operation | Cheap or expensive on S3 | Why |
-| Write a new object | | |
-| Rename a prefix with 10,000 objects | | |
-| Change one line inside an object | | |
-| List 1 million objects | | |
+## Part 2. Components
+Match each to its job: DAG processor, scheduler, worker, metadata database, UI.
+| Job | Component |
+| Stores the state of every task instance | |
+| Parses DAG files | |
+| Queues tasks whose dependencies succeeded | |
+| Executes the bash command | |
 
-## Part 3. Architecture diagram
-ex 6 | 3.1 (8 min) Draw the platform: sources, landing, lake zones, compute, Airflow, consumers. Label every arrow with what moves and how often. Mark where each role has access.
-check | Every compute box says when it is off.
+## Part 3. Build and run
+| Task | Operator | State after the run | Log line you checked |
+| download_orders | | | |
+| download_items | | | |
+| count_rows | | | |
+| report | | | |
+check | The graph view shows the two downloads in parallel and all four tasks green.
 
-## Part 4. Prefixes
-| Zone | Bucket and prefix | Format | Partition columns | Retention |
-| Landing | | | | |
-| Raw | | | | |
-| Processed | | | | |
-| Curated | | | | |
+## Part 4. Dates
+ex 2 | 4.1 (2 min) Replace `--date {{ ds }}` with `--date $(date +%F)` and clear the 3 March run. What date does it process, and why is that a bug?
 
 #### If you finish early
-ex 2 | 4.1 Estimate the monthly S3 storage cost for 3 years of orders as Delta (38 GB a year) at 0.025 USD per GB-month.
+ex 2 | 4.2 Run `airflow dags test bazaarkart_ingest 2026-03-02`. What is different from triggering it in the UI?
 
 #### Final check
 exlist
-1. Why compute and storage are separated in the cloud:
-2. Two limits of object storage and how Delta works around them:
-3. Where credentials live in your design, and why not in notebooks:
+1. What Airflow does and what it does not do in this pipeline:
+2. Why every task uses the logical date:
+3. What may and may not be passed through XCom:
 
 ## Notes
-- Storage: permanent, cheap, shared. Compute: temporary, sized per job.
-- Object storage has keys, not folders. Renames copy; objects are not edited in place.
-- Zones: landing, raw, processed, curated. Sources write only to landing.
-- Same region for compute and storage. Roles, not keys.
+- A DAG is tasks plus dependencies plus a schedule. `a >> b` means b after a.
+- A daily run for date D starts when the interval ends, at the start of D+1.
+- `{{ ds }}` is the logical date. Never use the wall clock in a task.
+- Airflow triggers and watches heavy work; workers are not for big data.

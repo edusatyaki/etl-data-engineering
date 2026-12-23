@@ -1,324 +1,379 @@
-title: Orchestrating Spark and Databricks pipelines
+title: Streaming and Kafka: topics, consumer groups and offsets
 lecture: 27
-co: CO4, CO5
-reading: T4 Ch. 5; T4 Ch. 8
+co: CO5
+reading: R4 Ch. 1 and 4; R1 Ch. 12
 
 == attendance 3
-Open Airflow and check the Databricks connection your instructor created (Admin, Connections, `databricks_default`). Pull today's starter:
+Start the single-broker Kafka from the Lab 10 starter and check it is up:
 ```bash
-cd etl-course && git pull && cd starter/etl-s19
+cd etl-course/starter/etl-s22
+docker compose up -d
+docker compose exec kafka kafka-topics.sh --bootstrap-server localhost:9092 --list
 ```
 
 == homework
 sub: Post-class items from Lecture 26
-[] Graded assignment 3 submitted
-[] T4 Ch. 3
-> Who found the corrupt file on 17 February from the logs alone, without opening it?
+[] Incident report and runbook for one failure
+[] Capstone proposal started
+[] R5 Ch. 4
+> Which failure took longest to detect? Late data. Streaming changes what "late" means.
 
-== story whiteboard | Three systems, one 6 AM deadline
-where: Sprint planning · too many sticky notes
-Dev: Files land in S3. Spark runs in Databricks. Airflow runs somewhere else.
-Joseph: And my packing list must be ready by six.
-Kabir: So who tells whom to start?
-Meera: One DAG tells everyone. And it always passes the same thing: the date.
-> One date travels through every system.
+== story diwali | "Is the sale working right now?"
+where: Diwali sale, 8:02 PM · two minutes after the offer went live
+Arjun: Is the 8 PM offer working?
+Kabir: I can tell you tomorrow at six.
+Arjun: The offer ends at nine!
+Meera: For once, he truly needs it now. Let us talk about streaming.
+> Some answers lose their value in minutes.
 
-== slide The full BazaarKart pipeline
-flow: Landing in S3 > Bronze::Databricks job > Silver MERGE::Databricks job > Gold refresh::Databricks job > Quality checks > Notify
-- Airflow owns the order, the date and the reaction to failure
-- Databricks owns the compute and the Delta tables
-- S3 owns the files
-> Lab 9 builds this DAG, parameterised by run date.
+== section When streaming is useful
 
-== section Triggering Spark and Databricks jobs
-
-== real port | A container port never opens the boxes
-Port control = Airflow
-Ship, crane, truck = S3, Databricks, dashboards
-Container number passed along = Run date, job id, path
-Nobody unpacks the goods on the dock = Data never moves through Airflow
-> Pass the container number, not the cargo.
-
-== slide Three ways to start Spark from Airflow
-| Way | Operator | When |
-| Run an existing Databricks job | `DatabricksRunNowOperator` | the job is defined in Databricks (Lecture 21) |
-| Submit a one-off run | `DatabricksSubmitRunOperator` | the task defines notebook and cluster itself |
-| spark-submit to a cluster | `SparkSubmitOperator` | open-source Spark on YARN or Kubernetes |
-~ Operators come from provider packages: `apache-airflow-providers-databricks`, `apache-airflow-providers-apache-spark`.
+== real stadium | Live match or tomorrow's newspaper?
+Watching ball by ball = Streaming
+Scorecard in tomorrow's paper = Batch
+Floodlights and crew all evening = Always-on compute
+Choosing the next bowler after each over = A decision that cannot wait
+> Both tell you who won. Only one helps the captain during the match.
 
 == mcq q1
-Which operator runs a job already defined in Databricks Workflows?
-opt: `S3KeySensor`
-opt: `BashOperator`
-opt: `DatabricksRunNowOperator`
-opt: `SparkSubmitOperator`
-ans: C | RunNow triggers an existing job by id.
+Which one truly needs streaming?
+opt: Weekly model training
+opt: Yearly stock count
+opt: Monthly salary report
+opt: Blocking a fraud payment
+ans: D | The payment completes in a second. The others can wait for hours or days.
 
-== slide Run an existing Databricks job
-```python sm
-from airflow.providers.databricks.operators.databricks import DatabricksRunNowOperator
+== slide What streaming costs you
+- **Always on**: compute runs 24 hours, not 2 hours a night
+- **Ordering**: events arrive out of order across partitions and devices
+- **Late events**: a phone offline for 10 minutes sends old events now
+- **State**: counts per city per minute must live somewhere between events
+- **Exactly once**: retries can double count unless the pipeline is built for it
+- **Harder to test and rerun** than "run the batch again for 3 March"
+~ R1 Ch. 12 covers each of these in depth.
 
-build_silver = DatabricksRunNowOperator(
-    task_id="build_silver",
-    databricks_conn_id="databricks_default",
-    job_id=812345678,                       # the Silver job from Lecture 21
-    job_parameters={"run_date": "{{ ds }}"},
-    deferrable=True,                        # waits without holding a worker slot
-)
+== section Kafka basics
+
+== real sushi | A conveyor belt that forgets nobody
+Chef places plates on the belt = Producer
+The belt = Topic
+Plates pass in the order they were placed = Order within a partition
+You and I both see the same plate = Many consumers read the same event
+Old plates removed after a while = Retention
+> In Kafka, looking at the plate does not take it off the belt.
+
+== def Apache Kafka
+A distributed, durable log of events. Producers append events to topics; consumers read them at their own pace; events are kept for a configured time whether or not anyone has read them.
+```text
+topic: orders.events
+  partition 0: [e0][e1][e2][e3][e4] ...
+  partition 1: [e0][e1][e2] ...
+  partition 2: [e0][e1][e2][e3] ...
 ```
-- The operator calls the Databricks Jobs API `run-now`, then polls the run
-- The task succeeds if the Databricks run succeeds, fails if it fails
-- The Databricks run page link appears in the Airflow task
+= R4 Ch. 1: Kafka is a commit log, not a queue that deletes messages once read.
+
+== slide The vocabulary
+| Term | Meaning | BazaarKart |
+| Event (record) | key, value, timestamp | key `order_id`, value the order JSON |
+| Topic | a named stream of events | `orders.events`, `payments.events` |
+| Partition | an ordered, append-only slice of a topic | 6 partitions for orders |
+| Offset | position of an event within a partition | partition 2, offset 18,442 |
+| Broker | a Kafka server holding partitions | 3 brokers in production |
+| Retention | how long events are kept | 7 days |
+
+== slide Producers and partitions
+```python sm
+from confluent_kafka import Producer
+import json
+p = Producer({"bootstrap.servers": "localhost:9092", "acks": "all"})
+for order in orders:
+    p.produce("orders.events",
+              key=str(order["order_id"]),
+              value=json.dumps(order))
+p.flush()
+```
+- Events with the same key go to the same partition, so they stay in order
+- Events with different keys spread across partitions, so work can be parallel
+- Order is guaranteed **within** a partition, not across the topic
 
 == mcq q2
-How does a DatabricksRunNowOperator task know whether to succeed?
-opt: It polls the Databricks run and mirrors its final state
-opt: It always succeeds once the request is sent
-opt: It reads the Gold table
-opt: It checks the Spark UI
-ans: A | The operator waits for the run's result state.
+Why key order events by order_id?
+opt: Kafka requires a key
+opt: So all events of one order go to one partition and stay in order
+opt: To make the topic smaller
+opt: To encrypt them
+ans: B | Ordering is per partition; the key decides the partition.
 
-== slide Submit a run with its own cluster
-```python sm
-from airflow.providers.databricks.operators.databricks import DatabricksSubmitRunOperator
+== section Consumer groups and offsets
 
-gold = DatabricksSubmitRunOperator(
-    task_id="build_gold",
-    databricks_conn_id="databricks_default",
-    json={
-      "run_name": "gold_{{ ds_nodash }}",
-      "tasks": [{"task_key": "gold",
-        "notebook_task": {"notebook_path": "/Repos/etl/pipeline/03_gold",
-                          "base_parameters": {"run_date": "{{ ds }}"}},
-        "new_cluster": {"spark_version": "15.4.x-scala2.12",
-                        "node_type_id": "m5.xlarge", "num_workers": 2}}]})
+== real parcels | Sorting parcels in a team
+Three belts, three people = 3 partitions, 3 consumers
+A fourth person stands idle = More consumers than partitions
+One person leaves, others take the belt = Rebalance
+The security team checks every parcel too = A second consumer group
+> One belt, one person. Two teams can still watch the same belts.
+
+== def Consumer group
+A set of consumers that share the work of reading a topic. Each partition is read by exactly one consumer in the group; different groups read the same topic independently.
+```text
+orders.events (6 partitions)
+group "live-counter":  c1 <- p0,p1   c2 <- p2,p3   c3 <- p4,p5
+group "fraud-check":   f1 <- p0..p5
 ```
-
-== key
-Prefer RunNow for production: the job, its compute and permissions live in Databricks and can be run by hand the same way. Airflow then only passes the date and watches.
-
-== section Parameters and dependencies
-
-== def Templating
-Airflow renders Jinja templates in templated operator fields just before a task runs, using the run's context: dates, run id, parameters.
-```python
-job_parameters={"run_date": "{{ ds }}",
-                "landing_prefix": "s3://bazaarkart-landing/orders/ingest_date={{ ds }}/",
-                "run_id": "{{ run_id }}"}
-```
-= T4 Ch. 5: templating tasks using the Airflow context.
-
-== slide Params for manual runs
-```python
-from airflow.sdk import Param
-@dag(schedule="0 2 * * *", params={"full_refresh": Param(False, type="boolean")}, ...)
-def bazaarkart_daily():
-    gold = DatabricksRunNowOperator(task_id="build_gold", job_id=GOLD_JOB,
-        job_parameters={"run_date": "{{ ds }}",
-                        "full_refresh": "{{ params.full_refresh }}"})
-```
-~ "Trigger DAG w/ config" in the UI shows a form for params. Scheduled runs use the defaults.
-
-== slide Passing references between tasks
-```python
-@task
-def find_new_files(ds=None) -> list[str]:
-    return list_s3(f"s3://bazaarkart-landing/orders/ingest_date={ds}/")
-
-@task
-def check_not_empty(files: list[str]):
-    if not files:
-        raise AirflowFailException("No order files landed")   # no retries
-```
-> Pass paths, ids and counts. The data itself stays in S3 and Delta.
+= Two groups, two independent readers of the same events.
 
 == mcq q3
-Which value should be passed from Airflow to the Silver job?
-opt: The current wall-clock time
-opt: The DataFrame of new orders
-opt: The whole landing bucket
-opt: The run date (`{{ ds }}`)
-ans: D | The job derives everything from the logical date.
+Two applications need every order event: a live counter and a fraud check. How should they read?
+opt: In one consumer group so they share events
+opt: The producer sends to two topics
+opt: In two different consumer groups, each reading all events
+opt: One reads from the other's database
+ans: C | Separate groups read the same topic independently.
 
-== section Status, failures and reruns
+== slide Scaling with partitions
+| Consumers in the group | Partitions each reads (6 partitions) |
+| 1 | 6 |
+| 3 | 2 |
+| 6 | 1 |
+| 8 | 1, and 2 consumers sit idle |
+> The number of partitions caps the parallelism of one consumer group. Choose it with growth in mind.
 
-== real signal | The train waits at the signal
-Red signal = Input has not landed yet
-Signal turns green = _SUCCESS file appears
-The engine idles while waiting = poke mode holds a worker
-Driver rests in the station and checks every 5 minutes = reschedule mode
-Waited 3 hours? Call control = Sensor timeout and alert
-> Waiting is fine. Waiting while blocking the only track is not.
+== real bookmark | A bookmark remembers for you
+Page number = Offset
+Placing the bookmark = Commit
+Bookmark after reading the page = At least once
+Bookmark before reading, then you fall asleep = At most once: a page is lost
+> Read first, then move the bookmark.
 
-== slide Sensing that input arrived
-```python
-from airflow.providers.amazon.aws.sensors.s3 import S3KeySensor
-wait_orders = S3KeySensor(
-    task_id="wait_for_orders",
-    bucket_key="s3://bazaarkart-landing/orders/ingest_date={{ ds }}/_SUCCESS",
-    aws_conn_id="aws_default",
-    mode="reschedule", poke_interval=300, timeout=3 * 3600)
+== def Offset commit
+A consumer group records, per partition, the offset up to which it has processed events. After a restart, it continues from the committed offset.
+```text
+group live-counter, partition 2: committed offset 18,442
+consumer restarts -> resumes at 18,442
 ```
-- The upstream system writes `_SUCCESS` after all files for the day
-- `reschedule` mode frees the worker between checks
-- After 3 hours the sensor fails and alerts: the source is late
+= Commit after processing for at-least-once delivery; commit before processing risks losing events.
 
 == mcq q4
-Why use `mode="reschedule"` on a sensor that may wait for hours?
-opt: It checks more often
-opt: It cannot time out
-opt: It writes the _SUCCESS file
-opt: It releases the worker slot between checks instead of holding it
-ans: D | A poking sensor holds a worker for the whole wait.
+A consumer restarts. From where does it continue?
+opt: From the last committed offset
+opt: From a random event
+opt: From the first event ever
+opt: From tomorrow's events
+ans: A | The group's committed offset is stored per partition, so reading resumes there.
 
-== slide Failure across systems
-| Failure | Where you see it | Recovery |
-| Landing files never arrive | sensor times out | chase the source; clear the sensor when files land |
-| Databricks Silver job fails | Airflow task failed, link to the run | fix, then clear `build_silver` with downstream |
-| Databricks cluster fails to start | task failed after retries | retry later; check cloud quota |
-| Gold succeeds, quality check fails | check task failed | Gold is not published; investigate Silver |
-> Because Bronze, Silver and Gold are idempotent for a date, "clear from the failed task downstream" is always the recovery.
-
-== slide Cancelling and timeouts
-- `execution_timeout` on the Airflow task cancels the Databricks run when it expires (with the provider's cancel on kill)
-- Marking a running task failed in Airflow also cancels the remote run
-- Set the timeout on the job in Databricks too: if Airflow dies, the job should not run forever
-> Two systems, two timeouts. Each should protect against the other failing.
+== slide Delivery guarantees
+| Guarantee | How it happens | Risk |
+| At most once | commit offset, then process | crash loses events |
+| At least once | process, then commit offset | crash reprocesses some events: duplicates |
+| Exactly once (effectively) | idempotent writes or transactions, plus offsets stored with the output | more complex |
+> At least once plus idempotent processing (MERGE on order_id, Lecture 17) gives exactly-once results. Same idea as batch.
 
 == mcq q5
-Why set a timeout in both Airflow and Databricks?
-opt: Airflow cannot cancel remote runs
-opt: Each protects against the other failing: a dead Airflow or a stuck job
-opt: It makes jobs faster
-opt: Databricks requires two timeouts
-ans: B | Defence in depth across two systems.
+Which order gives at-least-once delivery?
+opt: Never commit offsets
+opt: Commit the offset, then process the event
+opt: Commit before polling
+opt: Process the event, then commit the offset
+ans: D | Processing first means a crash re-reads, never skips.
 
-== predict What reruns?
-```text
-DAG run for 2026-03-04:
-  wait_for_orders  success
-  build_bronze     success
-  build_silver     failed (bad schema in one file)
-  build_gold       upstream_failed
-  quality_checks   upstream_failed
-You fix the file and clear build_silver with Downstream checked.
+== slide A consumer in Python
+```python sm
+from confluent_kafka import Consumer
+c = Consumer({"bootstrap.servers": "localhost:9092", "group.id": "live-counter",
+              "auto.offset.reset": "earliest", "enable.auto.commit": False})
+c.subscribe(["orders.events"])
+while True:
+    msg = c.poll(1.0)
+    if msg is None or msg.error():
+        continue
+    update_city_count(json.loads(msg.value()))
+    c.commit(message=msg)          # after processing: at least once
 ```
-= build_silver, build_gold, quality_checks
-The sensor and Bronze stay green and are not rerun. Silver MERGEs the day again; because it is idempotent, any partial work from the failed attempt is harmless.
 
-== handson 12 Orchestrate the full pipeline
-where: `starter/etl-s19/dags/bazaarkart_pipeline.py`, Lab 9 · start in class, finish at home
-1. Add `S3KeySensor` for `_SUCCESS` in landing for `{{ ds }}` (reschedule mode).
-2. Add `DatabricksRunNowOperator` tasks for your Bronze, Silver and Gold jobs from Lecture 21, passing `run_date`.
-3. Add a `full_refresh` param that is passed to the Gold job.
-4. Trigger the DAG for 2026-03-04. Follow each task to its Databricks run page.
-5. Break the Silver job on purpose (`make break-silver`), watch the failure, fix it, clear and recover.
-@ A green run for 2026-03-04 across Airflow and Databricks, and a recovered failure with the cleared tasks noted.
-answers: Extra slides A2
+== slide Where Spark fits
+```python
+events = (spark.readStream.format("kafka")
+    .option("kafka.bootstrap.servers", "broker:9092")
+    .option("subscribe", "orders.events").load())
+orders = events.select(F.from_json(F.col("value").cast("string"), order_schema).alias("o")).select("o.*")
+(orders.writeStream.format("delta")
+   .option("checkpointLocation", "s3://bazaarkart-lake/chk/orders_bronze_stream/")
+   .toTable("bazaarkart.bronze.orders_stream"))
+```
+~ Spark Structured Streaming stores Kafka offsets in the checkpoint and writes Delta atomically, so restarts neither lose nor duplicate data.
+
+== handson 12 Watch partitions and offsets
+where: Lab 10 Kafka demonstration, three terminals · start in class, finish at home
+1. Create `orders.events` with 3 partitions. Run the producer: it sends 300 order events keyed by `order_id`.
+2. Start one consumer in group `live-counter`. Run `kafka-consumer-groups.sh --describe` and write the offsets and lag per partition.
+3. Start a second consumer in the same group. Describe again: which partitions moved?
+4. Stop both, produce 100 more events, start one consumer. Where does it resume?
+5. Start a consumer in a new group `audit`. How many events does it read?
+```bash
+kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group live-counter
+```
+@ A table of partition, consumer, committed offset and lag for each step.
+answers: Extra slides A3
 
 == takeaways
-Airflow starts Databricks jobs with RunNow or SubmitRun, and Spark with SparkSubmit, passing the run date.
-Templates give every task its date and run id; params allow controlled manual options.
-Sensors wait for input; downstream tasks only run when upstream ones succeed.
-Recovery across systems is "fix, then clear from the failed task downstream", which works because each step is idempotent.
+Stream only when decisions need data in seconds or minutes; streaming costs always-on compute and complexity.
+Kafka is a durable log: producers append to partitioned topics; events stay until retention ends.
+The key chooses the partition; order is guaranteed only within a partition.
+Consumer groups split partitions among consumers and resume from committed offsets; idempotent processing makes at-least-once safe.
+Partitions cap the parallelism of one group; extra consumers sit idle.
+Commit after processing, then make repeats harmless with a MERGE on the key.
 
 == thanks
-- Lab 9 part 1: full pipeline DAG green for one date, with a recovered failure (30 min)
-- Read T4 Ch. 8 (25 min)
-next: Lecture 28: Data contracts and quality dimensions.
+- Capstone proposal: use case, data sources and architecture, one page. Due before Lecture 28 (60 min)
+- Read R4 Ch. 4 (25 min)
+next: Lecture 28: Capstone: the brief and the five slices.
 
 == appendix
 
-== slide A1. The pipeline DAG
-```python sm
-wait  = S3KeySensor(task_id="wait_for_orders", ...)
-bronze = DatabricksRunNowOperator(task_id="build_bronze", job_id=BRONZE_JOB, job_parameters=P)
-silver = DatabricksRunNowOperator(task_id="build_silver", job_id=SILVER_JOB, job_parameters=P)
-gold   = DatabricksRunNowOperator(task_id="build_gold",   job_id=GOLD_JOB,   job_parameters=PG)
-notify = EmptyOperator(task_id="done")
-wait >> bronze >> silver >> gold >> notify
+== slide A1. Batch or streaming checklist
+| Question | Streaming if |
+| How long can the decision wait? | seconds to minutes |
+| Is there a cost to stale data? | money or customer harm per minute |
+| Can the team run it 24 hours? | yes, with on-call |
+| Can late and out-of-order events be handled? | yes, with event-time windows and watermarks |
+
+== slide A2. Kafka CLI from the demo
+```bash
+kafka-topics.sh --bootstrap-server localhost:9092 --create --topic orders.events --partitions 3 --replication-factor 1
+kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic orders.events
+kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic orders.events --group audit --from-beginning
+kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group live-counter
 ```
-~ `P = {"run_date": "{{ ds }}"}`, `PG` adds `full_refresh`.
 
-== slide A2. Check values for Lab 9 part 1
-| Item | Value |
-| Tasks in the DAG | 5 |
-| Silver rows after 2026-03-04 | 51,445 |
-| Tasks rerun after clearing build_silver | 3 |
+== slide A3. Check values for the demonstration
+| Step | Expected |
+| One consumer | reads all 3 partitions; lag 0 after catching up |
+| Two consumers | partitions split 2 and 1 after a rebalance |
+| Restart after 100 more events | resumes at committed offsets; reads only the 100 |
+| New group `audit` from earliest | reads all 400 |
 
-== slide A3. Connections
-| Conn id | Type | Holds |
-| `databricks_default` | Databricks | workspace URL and a token or service principal |
-| `aws_default` | Amazon Web Services | a role to assume, no keys in DAG code |
-| `spark_yarn` | Spark | master URL and deploy mode |
-~ Secrets live in the connection or a secrets backend, never in the DAG file.
+== slide Back to Lecture 1
+| Workload | Freshness needed | Pattern |
+| Daily revenue by city | next morning | batch |
+| Returns model training set | weekly | batch |
+| Diwali live sales counter | under a minute | streaming |
+| Fraud check on payment | under a second | streaming |
+| Low-stock alert | a few minutes | streaming or micro-batch |
+> The question is still "how long can the decision wait?". Streaming earns its cost only when the answer is seconds or minutes.
 
-== slide SparkSubmitOperator for open-source Spark
-```python
-from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
-daily = SparkSubmitOperator(
-    task_id="daily_revenue",
-    conn_id="spark_yarn",
-    application="/opt/etl/jobs/daily_revenue.py",
-    application_args=["--date", "{{ ds }}"],
-    conf={"spark.sql.shuffle.partitions": "64"},
-    executor_cores=4, executor_memory="8g", num_executors=5)
-```
-~ The same resource flags as spark-submit in Lecture 4.
+== mcq x1
+What is the biggest running cost of streaming against batch?
+opt: It needs more columns
+opt: It needs CSV files
+opt: Compute is on all day and night
+opt: It cannot use Python
+ans: C | A nightly batch job stops after an hour or two. A stream never does.
+
+== key
+Choose streaming when the value of the data decays in seconds or minutes. Otherwise a batch or micro-batch every few minutes is simpler, cheaper and easier to fix.
 
 == watch
-Do not split one Databricks job into Airflow tasks that each start a new cluster for 30 seconds of work. Cluster start-up takes minutes. Group small steps into one Databricks job with several tasks; let Airflow orchestrate the big stages.
+"Real time" in a requirement often means "updated more than once a day". Ask how fresh it must be in minutes before designing a streaming system. An hourly batch may be the real answer.
+
+== mcq x2
+What happens to an event in Kafka after a consumer reads it?
+opt: It stays until the retention period ends, and other consumers can read it too
+opt: It is sent back to the producer
+opt: It moves to another topic
+opt: It is deleted
+ans: A | Kafka is a log; reading does not remove events.
+
+== predict Which partition?
+```text
+Topic orders.events has 6 partitions.
+Events: order 88121 PLACED, order 88121 SHIPPED, order 90004 PLACED
+Key = order_id
+```
+= Both 88121 events in the same partition, in order. 90004 possibly elsewhere
+Partition = hash(key) mod 6. Same key, same partition, so PLACED is always read before SHIPPED for one order.
+
+== mcq x3
+In Kafka, order of events is guaranteed...
+opt: Inside one partition
+opt: Never
+opt: Across the whole topic
+opt: Only on weekends
+ans: A | That is why all events of one order share one key, and so one partition.
+
+== story delivery | The counter jumped by 200
+where: Diwali sale, 8:40 PM · the live counter restarts
+Arjun: We just crossed 10,000 orders! No, wait. 10,200? It jumped.
+Kabir: The consumer crashed and started again.
+Dev: And counted the last 200 orders twice?
+Meera: It did its work, but did not write down where it stopped.
+> Where did you stop reading? Kafka calls it an offset.
+
+== mcq x4
+A topic has 4 partitions. A consumer group has 6 consumers. How many are idle?
+opt: 0
+opt: 2
+opt: 4
+opt: 6
+ans: B | Each partition goes to one consumer in a group; 2 consumers get nothing.
+
+== mcq x5
+At-least-once delivery may give duplicates. How do you make them harmless?
+opt: Add more partitions
+opt: MERGE on order_id
+opt: Ignore them
+opt: Turn off the consumer
+ans: B | Idempotent processing: writing the same order twice changes nothing.
 
 == checkpoint Checkpoint 1
-? Think | The Gold job succeeded in Databricks, but the Airflow task shows failed after a timeout. What happened, and what is the state of Gold?
-! Airflow stopped waiting (timeout) before it saw the result, or lost the connection. Gold was built. Because the job is idempotent, clearing the Airflow task reruns it safely and the DAG goes green.
+? Think | The consumer crashed after updating the city count but before committing the offset. What happens on restart, and how do you make it harmless?
+! It re-reads events since the last commit and counts them again. Make processing idempotent: store counts keyed by order_id (or upsert per event) so a repeated event changes nothing.
 
 == explore
-+ Data Pipelines with Apache Airflow Ch. 5 | Templating tasks using the Airflow context.
-+ Data Pipelines with Apache Airflow Ch. 8 | Communicating with external systems such as cloud services and Spark.
-+ Databricks provider for Airflow | Operators, connections and deferrable mode. | https://airflow.apache.org/docs/apache-airflow-providers-databricks/stable/index.html
++ Kafka: The Definitive Guide Ch. 1 and 4 | Meet Kafka; consumers, groups, offsets and rebalancing.
++ Designing Data-Intensive Applications Ch. 12 | Stream processing: event time, windows, joins and exactly-once.
++ Structured Streaming with Kafka | Spark's Kafka source and sink options. | https://spark.apache.org/docs/latest/structured-streaming-kafka-integration.html
 
 === worksheet
-sub: One DAG for the whole pipeline
-starter: Starter files: `starter/etl-s19/`: `dags/bazaarkart_pipeline.py`, `Makefile` with `break-silver` and `fix-silver`.
+sub: Partitions, groups and offsets
+starter: Starter files: `starter/etl-s22/`: `docker-compose.yaml`, `producer.py`, `consumer.py`.
 
-## Part 1. Choose the operator
-| Need | Operator |
-| Run the Silver job already defined in Databricks | DatabricksRunNowOperator |
-| Run a notebook once on a new cluster | |
-| Run a Spark script on a YARN cluster | |
-| Wait until `_SUCCESS` lands in S3 | |
-ex 2 | 1.1 (2 min) Why prefer RunNow over SubmitRun for production jobs?
+## Part 1. Batch or streaming
+| Workload | How long can it wait | Batch, micro-batch or streaming |
+| Diwali live counter | under a minute | streaming |
+| Fraud check | | |
+| Low-stock alert | | |
+| Weekly category report | | |
+ex 2 | 1.1 (2 min) Two costs of streaming that batch does not have:
 
-## Part 2. Parameters
-| Task | Parameters passed | Template used |
-| build_bronze | | |
-| build_silver | | |
-| build_gold | | |
+## Part 2. Keys and partitions
+ex 2 | 2.1 (2 min) Why are order events keyed by `order_id`, and what would go wrong with a random key?
 
-## Part 3. Run it
-| Task | State | Databricks run id or log line |
-| wait_for_orders | | |
-| build_bronze | | |
-| build_silver | | |
-| build_gold | | |
-check | One green DAG run for 2026-03-04, with links to three Databricks runs.
+## Part 3. The demonstration
+| Step | Partition | Consumer | Committed offset | Lag |
+| One consumer | 0 | | | |
+| | 1 | | | |
+| | 2 | | | |
+| Two consumers | 0 | | | |
+| | 1 | | | |
+| | 2 | | | |
+ex 2 | 3.1 (2 min) After the restart, where did the consumer resume, and how many events did it read?
+ex 1 | 3.2 (1 min) How many events did the new group `audit` read, and why?
+check | Your table shows the rebalance when the second consumer joined.
 
-## Part 4. Recover across systems
-ex 3 | 4.1 (4 min) What broke in Silver, where you saw it first, what you fixed, which tasks you cleared and which reran:
-ex 2 | 4.2 (2 min) Why was it safe to rerun Silver after a partial failure?
+## Part 4. Delivery
+ex 3 | 4.1 (3 min) The consumer crashed after updating the count but before committing. What happens on restart, and how do you make it harmless?
 
 #### If you finish early
-ex 2 | 4.3 Trigger the DAG with `full_refresh = true`. Show that the Gold job received it.
+ex 2 | 4.2 Start four consumers in one group on the 3-partition topic. What does `--describe` show for the fourth?
 
 #### Final check
 exlist
-1. What Airflow, Databricks and S3 each own in the pipeline:
-2. How the run date reaches the Silver notebook:
-3. The recovery steps when a Databricks task fails:
+1. When streaming is worth its cost:
+2. Topic, partition, offset and consumer group, in one line each:
+3. How at-least-once delivery plus idempotent processing gives correct results:
 
 ## Notes
-- `DatabricksRunNowOperator(job_id=..., job_parameters={"run_date": "{{ ds }}"})`.
-- Sensors in `reschedule` mode free the worker between checks.
-- Clear the failed task with Downstream to rerun it and everything after it.
-- Set timeouts in Airflow and in Databricks.
+- Kafka is a durable, partitioned log. Reading does not delete events.
+- Same key, same partition, ordered. No order across partitions.
+- One partition per consumer within a group; partitions cap parallelism.
+- Process then commit for at least once; make processing idempotent.

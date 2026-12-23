@@ -1,239 +1,238 @@
-title: Medallion architecture: Bronze, Silver and Gold
+title: Incremental loads, CDC and MERGE
 lecture: 17
 co: CO3
-reading: T3 Ch. 9; T1 Ch. 8
+reading: T1 Ch. 7; R3 Ch. 5
 
 == attendance 3
-Open your Lab 5 notebook `02_medallion`. Check that `bronze.orders` and `silver.orders_clean` exist in your schema:
-```sql
-SHOW TABLES IN bazaarkart.<your_schema>;
-```
+Open Lab 6 in the workspace: `starter/etl-s13/03_incremental`. The first cell drops three new daily batches into your landing volume.
 
 == homework
-sub: Post-class items from Lecture 16
-[] Lab 5 part 1: Bronze and Silver orders, enforcement error, MERGE
-[] Graded assignment 2 started
-[] T3 Ch. 3
-> How many rows did your MERGE update? If it was not 2,214, check your join key.
+sub: After the mid-semester exam
+[] Graded assignment 2 submitted
+[] Mid-semester exam done
+> The exam question most of you missed was on shuffle stages. We revisit it in the extra slides.
 
-== story meeting | Four teams, four revenue numbers
-where: Monthly review · CEO in the room
-Farah: Revenue is 4.1 crore.
-Arjun: My sheet says 4.9.
-Nandini: I have 3.8, after returns.
-Meera: Everyone read a different table. We need layers, and one place that is allowed to answer.
-> Three layers, three levels of trust.
+== story nightoffice | 13 crore rows for one new day
+where: 3:50 AM · the nightly job is still running
+Joseph: My trucks leave at six. Where is the packing list?
+Kabir: The job rebuilds three years of orders every night. It is on year two.
+Joseph: But only yesterday changed!
+Meera: Joseph is right. We should only touch what changed.
+> Stop repainting the whole house because of one scratch.
 
-== section Bronze, Silver and Gold
+== statement
+Reprocessing three years of orders to add *one day* is not a pipeline. It is a habit.
 
-== real cotton | From the cotton field to your shirt
-Raw cotton, seeds and all = Bronze: exactly as it arrived
-Clean, even yarn = Silver: cleaned and deduplicated
-A shirt in your size = Gold: made for one use
-Shirt does not fit? Go back to the yarn = Rebuild Gold from Silver
-> Nobody wears raw cotton. Nobody throws it away either.
+== slide The full load is getting slower
+| Week | Rows in Silver | Full rebuild time |
+| Week 1 | 50,000 | 40 s |
+| Month 3 | 1.1 crore | 9 min |
+| Year 3 | 13 crore | 1 h 50 min |
+> Each night only about 1.2 lakh orders are new or changed. A full rebuild reads all 13 crore to process them.
 
-== slide The medallion layers
-stack: Gold::business-ready aggregates for one purpose | Silver::cleaned · conformed · deduplicated · joined | Bronze::raw data as it arrived · plus load metadata
-flow: Sources > Bronze > Silver > Gold > BI · ML · apps
-~ T3 Ch. 9. The names come from Databricks; the idea (raw, staged, curated) is older.
+== section Full and incremental loads
 
-== slide What each layer promises
-| | Bronze | Silver | Gold |
-| Content | exactly what the source sent | clean, typed, deduplicated records | aggregates and features for a use case |
-| Grain | as the source | one row per business entity or event | one row per reporting unit (day, city) |
-| Schema | loose, source columns plus metadata | enforced, documented | stable, agreed with consumers |
-| Who reads it | data engineers | engineers, analysts, data scientists | dashboards, reports, models |
-| Rebuildable from | the source (sometimes not at all) | Bronze | Silver |
+== real shelfstock | Refill the shelf, do not rebuild the shop
+Empty every shelf and stock again = Full load
+Refill only what was sold today = Incremental load
+Today's sales list = What changed since the last run
+A mark on the shelf: "filled up to here" = High watermark
+> A small shop can restock everything. A supermarket cannot.
+
+== slide Two ways to load
+<<
+### Full load (snapshot)
+- Read the whole source, replace the target
+- Simple, always correct if the source is correct
+- Cost grows with total history
+- Fine for small dimension tables (2,400 products)
+||
+### Incremental load (differential)
+- Read only what is new or changed since last run
+- Cost grows with daily change, not history
+- Needs a way to know what changed
+- Needs care with duplicates, updates and late data
+>>
+
+== slide How do we know what changed?
+| Method | How | Catches deletes? |
+| Timestamp watermark | `WHERE updated_at > last_run_max` | no |
+| New files only | process files not seen before | only if deletes are files |
+| Incrementing id | `WHERE order_id > last_max_id` | no; misses updates too |
+| Change data capture | read the database's change log | yes |
+| Delta change data feed | read row-level changes of a Delta table | yes |
 
 == mcq q1
-Which layer should keep every record exactly as the source sent it?
-opt: Bronze
-opt: Gold
-opt: Silver
-opt: None of them
-ans: A | Bronze is the complete raw record, with load metadata.
+Which change-detection method can see deleted rows?
+opt: Incrementing id
+opt: New files only
+opt: Change data capture
+opt: Timestamp watermark
+ans: C | The database log records deletes as operations.
 
-== def Bronze layer
-The landing zone in table form: source data stored with minimal change, plus columns that say where and when it came from. Nothing is dropped.
-```python
-(raw.withColumn("_ingested_at", F.current_timestamp())
-    .withColumn("_source_file", F.col("_metadata.file_path"))
-    .write.mode("append").saveAsTable("bazaarkart.bronze.orders"))
+== real bank | The bank passbook is a change log
+Every deposit and withdrawal, in order = Inserts, updates and deletes
+Balance today = The current table
+Balance alone hides what happened = A timestamp column misses deletes
+Print from where you stopped last time = Read the log from your last position
+> CDC reads the passbook. A watermark only looks at the balance.
+
+== def Change data capture (CDC)
+Reading the inserts, updates and deletes a source database records in its own log, and replaying them downstream in order.
+```text
+op  order_id  status      updated_at
+I   88121     PLACED      2026-03-04 09:12
+U   88121     SHIPPED     2026-03-04 18:40
+U   88004     DELIVERED   2026-03-04 19:02
+D   87990     -           2026-03-04 20:15
 ```
-= If the cleaning logic was wrong, you rebuild Silver from Bronze. If Bronze was wrong, you may have lost the data for good.
+= Tools such as Debezium read the PostgreSQL or MySQL log and publish these rows, often to Kafka.
 
-== slide Silver: the work of cleaning
-- Cast types and parse timestamps
-- Deduplicate on the business key (`order_id`), keeping the latest version
-- Standardise values: cities, payment methods, statuses
-- Drop or quarantine records that fail rules (test orders, negative amounts)
-- Join reference data: product category, customer tier
-> Silver is where most of the engineering effort goes, and where most quality checks live (Lecture 28).
+== slide High watermark, in code
+```python
+last = (spark.table("bazaarkart.ops.load_state")
+            .filter("table_name = 'orders'").first()["max_updated_at"])
+new = spark.table("bazaarkart.bronze.orders").filter(F.col("updated_at") > F.lit(last))
+# ... process new rows into Silver ...
+new_max = new.agg(F.max("updated_at")).first()[0]
+# save new_max to load_state only after Silver commits
+```
+~ Store the watermark in a table, not in a notebook variable, and update it after the write succeeds.
 
 == mcq q2
-Where do we remove duplicate orders?
-opt: In the dashboard
-opt: In Bronze
-opt: On the way from Bronze to Silver
-opt: We never remove them
-ans: C | Bronze keeps everything. Silver has one clean row per order.
-
-== slide Gold: built for a question
-| Gold table | Grain | Consumer |
-| `gold.daily_city_revenue` | date, city | finance dashboard |
-| `gold.category_sales_weekly` | week, category | category managers |
-| `gold.customer_features` | customer | returns model |
-| `gold.diwali_live` | 5-minute window, city | marketing live view |
-> Many small, clear Gold tables beat one giant table that tries to answer everything.
-
-== key
-Each layer is a contract about trust. Bronze promises completeness, Silver promises correctness at the record level, Gold promises meaning for one use. Write the rules down; that is assignment 2.
-
-== watch
-Do not let dashboards read Bronze or Silver directly "just this once". The day the cleaning rule changes, the dashboard breaks or shows numbers nobody agreed on. Consumers read Gold, or a Silver table that is explicitly published.
+What does a watermark on updated_at NOT catch?
+opt: Yesterday's orders
+opt: Deleted orders
+opt: New orders
+opt: Status changes
+ans: B | A deleted row is gone, so there is no updated_at to find. CDC can see deletes.
 
 == mcq q3
-The CEO's dashboard should read from...
-opt: Kabir's laptop
-opt: Gold
-opt: Bronze
-opt: Landing files
-ans: B | Gold tables have an agreed definition. That is why everyone gets the same number.
-
-== recap
-? Explain | Why does Bronze keep records that are obviously bad, such as test orders?
-! Bronze is the complete record of what arrived. If a rule is wrong (a real customer flagged as test), you can rebuild Silver from Bronze. Filtering at Bronze loses that ability.
-? Apply | Which layer should the finance dashboard's revenue by city come from?
-! Gold: a table such as `gold.daily_city_revenue` with an agreed definition of revenue.
-
-== section Moving and validating data between layers
-
-== real mailsort | What the post office does with a bad address
-Letter with a clear PIN code = Row that passes the rules
-Address cannot be read = Row that fails a rule
-Kept aside with a note, not burned = Quarantine table with _reason
-Corrected and sent again = Fixed and replayed
-> A lost letter is a complaint. A quarantined letter is a to-do item.
-
-== slide Bronze to Silver, as code
-```python sm
-w = Window.partitionBy("order_id").orderBy(F.desc("_ingested_at"))
-silver = (spark.table("bazaarkart.bronze.orders")
-  .withColumn("rn", F.row_number().over(w)).filter("rn = 1").drop("rn")
-  .filter(F.col("customer_id") != 0)
-  .withColumn("city", F.initcap(F.trim("city")))
-  .withColumn("amount", F.col("amount").cast("double"))
-  .withColumn("order_date", F.to_date("order_ts")))
-```
-
-== slide Validation rules at the boundary
-| Rule | Type | Action on failure |
-| `order_id` not null and unique | key | quarantine the row |
-| `amount` between 1 and 5,00,000 | validity | quarantine |
-| `status` in the allowed set | validity | quarantine |
-| `order_ts` not in the future | validity | quarantine |
-| Row count today within 30 percent of last 7-day average | volume | stop the pipeline, alert |
-~ Row rules decide what happens to one record. Table rules decide whether the whole batch may continue.
-
-== def Quarantine table
-A table that holds records which failed validation, with the reason, so they are not lost and can be fixed and replayed.
-```python
-rules = (F.col("order_id").isNotNull() & F.col("amount").between(1, 500000)
-         & F.col("status").isin(STATUSES))
-good = silver_candidates.filter(rules)
-bad  = silver_candidates.filter(~rules).withColumn("_reason", reason_expr)
-bad.write.mode("append").saveAsTable("bazaarkart.silver.orders_quarantine")
-```
-= Nothing disappears silently.
-
-== mcq q4
-A rule rejects orders with amount above 5 lakh. What should happen to those rows?
-opt: Move them to Gold
-opt: Delete them
-opt: Write them to a quarantine table with the reason
-opt: Keep them in Silver anyway
-ans: C | Quarantine keeps them visible and replayable without polluting Silver.
+When should the watermark be advanced?
+opt: After the Silver write has committed
+opt: Before reading new data
+opt: At the start of the next run
+opt: Never: recompute it each time from Bronze
+ans: A | Advancing first risks skipping rows that never reached Silver.
 
 == watch
-`filter(~rules)` misses rows where a rule evaluates to null, for example `amount` null in `between`. Neither `good` nor `bad` gets them. Wrap rules with `F.coalesce(rule, F.lit(False))` so null counts as a failure.
+Update the watermark before the write commits and a crash loses data: the next run starts after rows that never reached Silver. Always write data first, then advance the watermark.
 
-== predict Do the counts add up?
-```text
-silver_candidates:   49,940
-good (passed rules): 49,631
-bad (quarantine):       262
+== section Applying changes with MERGE
+
+== slide Upsert the day's changes
+```sql sm
+MERGE INTO bazaarkart.silver.orders_clean AS t
+USING (SELECT * FROM changes_today) AS s
+ON t.order_id = s.order_id
+WHEN MATCHED AND s.op = 'D' THEN DELETE
+WHEN MATCHED AND s.updated_at > t.updated_at THEN UPDATE SET *
+WHEN NOT MATCHED AND s.op != 'D' THEN INSERT *;
 ```
-= No: 47 rows are missing
-49,631 + 262 = 49,893. The 47 rows had a null in a rule, so they matched neither filter. The coalesce fix sends them to quarantine.
+- Deletes remove the row
+- Updates apply only if newer than what Silver has
+- New keys insert
+
+== watch
+MERGE fails if more than one source row matches the same target row: "multiple source rows matched". A day of CDC can contain PLACED, SHIPPED and DELIVERED for one order. Deduplicate the source to the latest change per key **before** the MERGE.
+
+== slide Deduplicate the batch first
+```python
+w = Window.partitionBy("order_id").orderBy(F.desc("updated_at"), F.desc("_seq"))
+changes_today = (raw_changes
+    .withColumn("rn", F.row_number().over(w))
+    .filter("rn = 1").drop("rn"))
+```
+~ `_seq` breaks ties when two changes have the same timestamp. Without a tiebreak, the winner is random.
+
+== mcq q4
+A MERGE fails with "multiple source rows matched the same target row". What is the fix?
+opt: Increase shuffle partitions
+opt: Turn off schema enforcement
+opt: Deduplicate the source to one row per key before the MERGE
+opt: Use INSERT instead of MERGE
+ans: C | Each target row may be matched by at most one source row.
+
+== key
+The incremental pattern has three parts: select what changed, reduce it to one row per key, MERGE it with a "newer wins" condition. Each part protects against a different failure.
 
 == mcq q5
-Why do rows sometimes vanish between `filter(rules)` and `filter(~rules)`?
-opt: Quarantine tables have a row limit
-opt: The filters run on different executors
-opt: Spark drops duplicates
-opt: Rules that evaluate to null are neither true nor false, so both filters exclude the row
-ans: D | Null in a boolean expression is excluded by filter; coalesce it to false.
+One order has PLACED, SHIPPED and DELIVERED in today's batch. Which row goes to MERGE?
+opt: A random one
+opt: All three
+opt: The first one
+opt: The latest one
+ans: D | One row per key: keep the latest change, then MERGE.
 
 == handson 8 Worksheet sprint
 where: today's worksheet, on paper, in pairs
-1. Which layer
-2. Rules
-3. Counts
+1. Full or incremental
+2. Build the load
 @ Every table filled, and one answer you can explain to the next pair.
 
 == takeaways
-Bronze keeps everything as it arrived; Silver holds clean, deduplicated records; Gold answers specific questions.
-Validate at the boundary into Silver with row rules and table rules, and quarantine failures instead of dropping them.
+Full loads cost history; incremental loads cost only the change, but need a way to detect it.
+Detect change with watermarks, new files or CDC; only CDC sees deletes.
+Reduce each batch to one row per key, then MERGE with a newer-wins condition.
+
+== explore
++ Fundamentals of Data Engineering Ch. 7 | Ingestion: snapshot or differential extraction, CDC and its trade-offs.
++ DE Associate Study Guide Ch. 5 | Processing incremental data: Auto Loader and streaming tables on Databricks.
 
 == thanks
-- Write the row rules for Silver and what happens when each fails (20 min)
-- Check that good plus quarantined equals the candidates (15 min)
-next: Lecture 18: Designing Gold tables, and mid-semester review.
-
+- Write the MERGE for one day of changes, with the dedup step first (25 min)
+- Read R3 Ch. 5 (25 min)
+next: Lecture 18: Idempotency, duplicates and late data.
 
 == appendix
 
-== explore
-+ Delta Lake: The Definitive Guide Ch. 9 | Architecting your lakehouse: the medallion architecture in depth.
-+ Fundamentals of Data Engineering Ch. 8 | Queries, modelling and transformation: grain, facts, dimensions.
+== slide A1. Exam revisit: counting stages
+```python
+orders.join(customers, "customer_id")   # shuffle 1 (both sides) unless broadcast
+      .groupBy("tier").sum("amount")    # shuffle 2
+      .orderBy("sum(amount)")           # shuffle 3
+```
+~ Three shuffles gives up to four stages; broadcasting customers removes one shuffle.
+
+== slide A2. Auto Loader, the Databricks shortcut
+```python
+(spark.readStream.format("cloudFiles")
+   .option("cloudFiles.format", "csv")
+   .schema(order_schema)
+   .load("/Volumes/bazaarkart/raw/landing/orders/")
+   .writeStream
+   .option("checkpointLocation", "/Volumes/bazaarkart/ops/chk/orders_bronze")
+   .trigger(availableNow=True)
+   .toTable("bazaarkart.bronze.orders"))
+```
+~ Tracks which files it has processed in the checkpoint, so each file is loaded once.
 
 === worksheet
-sub: The medallion for BazaarKart orders
-starter: Starter: workspace notebook `02_medallion` (Lab 5) and your Bronze and Silver tables from Lecture 16.
+sub: The rerun-safe incremental load
+starter: Starter: Lab 6 notebook `starter/etl-s13/03_incremental`, your landing volume and `ops.load_state`.
 
-## Part 1. Which layer
-| Table or rule | Layer |
-| Raw orders with `_ingested_at` and `_source_file` | Bronze |
-| Orders deduplicated on `order_id` | |
-| Revenue per city per day for finance | |
-| Order lines joined with product category | |
-| Customer features for the returns model | |
-ex 2 | 1.1 (2 min) Why must Bronze keep test orders?
+## Part 1. Full or incremental
+| Table | Rows | Change per day | Full or incremental | Why |
+| products | 2,400 | a few | full | small, cheap to replace |
+| orders | 13 crore after 3 years | 1.2 lakh | | |
+| customers | 21 lakh | 3,000 | | |
+ex 2 | 1.1 (2 min) Why can a timestamp watermark not detect a deleted order?
 
-## Part 2. Rules
-Write each rule as a PySpark expression. The first row is an example.
-| Rule | Expression |
-| order_id present | `F.col("order_id").isNotNull()` |
-| amount between 1 and 5,00,000 | |
-| status in the allowed set | |
-| order_ts not in the future | |
-
-## Part 3. Counts
-| Item | Count |
-| Silver candidates | |
-| Good rows | |
-| Quarantined rows | |
-| Good plus quarantined | |
-check | Good plus quarantined equals the candidates.
-ex 2 | 3.1 (2 min) The most common `_reason` in your quarantine table, and an example row:
+## Part 2. Build the load
+| Step | Rows |
+| New batch rows in Bronze | |
+| Changes since watermark | |
+| After dedup to latest per key | |
+| MERGE inserted | |
+| MERGE updated | |
+| MERGE deleted | |
+ex 2 | 2.1 (2 min) Why must the dedup happen before the MERGE? Quote the error you get without it.
 
 #### Final check
 exlist
-1. What Bronze, Silver and Gold each promise:
-2. Why failed records go to quarantine instead of being dropped:
+1. The three parts of the incremental pattern and what each protects against:
 
 ## Notes
-- Bronze: raw plus metadata. Silver: clean, typed, deduplicated, conformed. Gold: purpose-built aggregates.
-- Row rules route records; table rules stop the batch.
-- Coalesce rule expressions so null counts as a failure.
+- Detect change: watermark, new files, incrementing id, CDC (only CDC sees deletes).
+- Deduplicate each batch to one row per key before MERGE.
+- Advance the watermark only after the target write commits.

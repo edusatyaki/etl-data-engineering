@@ -1,203 +1,377 @@
-title: Airflow schedules, trigger rules, retries and backfills
+title: Data contracts, quality checks and quality gates
 lecture: 25
-co: CO4
-reading: T4 Ch. 3; T4 Ch. 12
+co: CO5
+reading: R6 Ch. 4 to 6; R5 Ch. 3
 
 == attendance 3
-Start Airflow and open your DAG from Lecture 24. Pull today's starter, which adds a flaky download server:
-```bash
-cd etl-course && git pull
-cd starter/etl-s18 && docker compose up -d
+Open Lab 9 part 2 in the workspace: `starter/etl-s20/05_quality`. Install the test library on your cluster from the first cell:
+```python
+%pip install great_expectations==1.* pyyaml
 ```
 
 == homework
 sub: Post-class items from Lecture 24
-[] DAG with parallel downloads, green run
-[] Graded assignment 3 started
-[] T4 Ch. 2
-> Did anyone's `date +%F` version process the wrong day? Keep that bug in mind for backfills.
+[] Lab 9 part 1: full pipeline green with a recovered failure
+[] T4 Ch. 8
+> What broke in Silver last time? A changed column from the app team. Today we write the rule that catches it before Silver.
 
-== story office | We lost February
-where: Tuesday, 11 AM · a new request
-Farah: The auditors want February by city, day by day.
-Kabir: The pipeline started on 1 March. Do I change the date and run it twenty-eight times?
-Dev: By hand? I will order lunch. And dinner.
-Meera: One command, twenty-eight runs. It is called a backfill.
-> Teach the pipeline about time.
+== story office | A small rename on Friday evening
+where: Friday, 6:45 PM · app release 5.2
+Dev: I renamed "amount" to "order_amount". Much clearer, no?
+Kabir: ...
+Farah: Is that why weekend revenue is zero?
+Dev: Nobody told me anybody was using it!
+Meera: Dev is right. We never wrote it down. Today we do.
+> The fix is not a person who remembers. It is an agreement.
 
-== statement
-A reliable pipeline is not one that never fails. It is one that is *boring to recover*.
+== section Expected schemas and data contracts
 
-== section Task order and schedules
+== real contract | A rent agreement for data
+Rooms and fittings listed = Schema
+"Rent includes water, not electricity" = Semantics
+Pay by the 5th = Freshness SLA
+One month's notice before changes = Change policy
+Owner's name and phone = Dataset owner
+> Good friends also sign the agreement. That is how they stay friends.
 
-== real departures | A departure board is a schedule with rules
-06:10 every day = cron: 10 6 * * *
-Special train at Diwali = Manual trigger
-"Will wait for the connecting train" = Dependency on an upstream task
-"Announcement in every case" = trigger_rule all_done
-> Time is one reason to start. Someone else finishing is another.
+== def Data contract
+A written, versioned agreement between the producer of a dataset and its consumers about its schema, meaning, quality and service levels, enforced by automated checks.
+```yaml sm
+dataset: orders_events
+owner: app-platform-team
+version: 2.1.0
+schema:
+  - {name: order_id,   type: bigint,    required: true, unique: true}
+  - {name: amount,     type: decimal,   required: true, min: 1, max: 500000}
+  - {name: status,     type: string,    required: true, allowed: [PLACED, SHIPPED, DELIVERED, CANCELLED, RETURNED]}
+  - {name: order_ts,   type: timestamp, required: true}
+sla: {freshness: "landed by 01:30 IST", completeness: ">= 99.5% of app orders"}
+change_policy: breaking changes need a new major version and 14 days notice
+```
+= R6 Ch. 4 to 6: contracts have schema, semantics, quality rules, SLAs and ownership.
 
-== slide Schedules
-| Schedule | Meaning |
-| `"@daily"` | once a day at midnight |
-| `"0 2 * * *"` | cron: 02:00 every day |
-| `"0 */4 * * *"` | every 4 hours |
-| `None` | only when triggered |
-| a Dataset or Asset | when an upstream DAG updates it |
-| `CronTriggerTimetable(...)` | cron, with the run named at the trigger time |
-~ Always set `start_date` to a fixed past date with a timezone, never `datetime.now()`.
+== slide What a contract contains
+| Part | Example |
+| Schema | column names, types, required or optional |
+| Semantics | "amount is in INR including tax, excluding shipping" |
+| Quality rules | unique order_id, amount between 1 and 5 lakh |
+| Service levels | landed by 01:30; at least 99.5 percent complete |
+| Ownership | who to call, who approves changes |
+| Versioning | breaking changes get a new major version |
 
 == mcq q1
-What does the cron schedule "0 2 * * *" mean?
-opt: On 2 January
-opt: Every 2 hours
-opt: Every day at 02:00
-opt: Every 2 minutes
-ans: C | Minute 0, hour 2, every day, every month, every weekday.
+"Files must land by 01:30 every night." Which part of the contract is this?
+opt: Service level (SLA)
+opt: Schema
+opt: Semantics
+opt: Ownership
+ans: A | Freshness and completeness promises are service levels.
 
-== slide Dependencies beyond a line
-```python
-download_orders >> validate_orders
-download_items  >> validate_items
-[validate_orders, validate_items] >> build_silver >> [gold_city, gold_category] >> notify
-```
-flow: download_orders, download_items > validate_orders, validate_items > build_silver > gold_city, gold_category > notify
-- Fan out: independent work runs in parallel
-- Fan in: a join step waits for all its inputs
-
-== slide Trigger rules
-| `trigger_rule` | The task runs when |
-| `all_success` (default) | every upstream task succeeded |
-| `all_done` | every upstream task finished, in any state |
-| `one_failed` | at least one upstream task failed |
-| `none_failed` | no upstream failed (skips are fine) |
-```python
-@task(trigger_rule="one_failed")
-def alert_on_failure(): ...
-@task(trigger_rule="all_done")
-def cleanup_temp_files(): ...
-```
+== slide Breaking and non-breaking changes
+| Change | Breaking? |
+| Add an optional column | no |
+| Rename a column | yes |
+| Change a type (string to int) | yes |
+| Make a column nullable | yes, for consumers that assumed it was not |
+| Add a value to an enum (new status) | often yes: downstream CASE statements miss it |
+| Tighten a range | no for consumers |
 
 == mcq q2
-Which trigger rule runs a cleanup task whatever happened upstream?
-opt: all_success
-opt: one_failed
-opt: none_failed
-opt: all_done
-ans: D | all_done waits for every upstream to finish in any state.
+The app team renames `amount` to `order_amount`. Under the contract, what kind of change is it?
+opt: A freshness SLA
+opt: A quality check
+opt: Non-breaking
+opt: Breaking: it needs a new major version and notice
+ans: D | Renames break every consumer that reads the old name.
 
-== watch
-`depends_on_past=True` makes each run wait for the same task in the previous run to succeed. Useful for strictly cumulative steps; dangerous during a backfill, where one failed day blocks every later day.
+== section Completeness, validity, uniqueness
 
-== section Retries and backfills
+== real eggs | Checking a tray of eggs
+Are all 30 there? = Completeness
+Any broken or strange ones? = Validity
+Is one egg counted twice? = Uniqueness
+Does the bill also say 30? = Consistency
+How old are they? = Timeliness
+> You do this in ten seconds at the shop. Your pipeline should do it every night.
 
-== real notes | Copying the notes you missed
-You were absent for a week = No runs for past dates
-Borrow a friend's notebook, copy day by day = Backfill, one run per date
-Write under the correct date = Logical date, not today's date
-Four friends copy four days together = max-active-runs 4
-> Catch up day by day, each page under its own date.
-
-== slide Retries
-```python
-default_args = {
-    "retries": 3,
-    "retry_delay": pendulum.duration(minutes=5),
-    "retry_exponential_backoff": True,
-    "max_retry_delay": pendulum.duration(minutes=30),
-    "execution_timeout": pendulum.duration(hours=1),
-}
-@dag(..., default_args=default_args)
-```
-| Failure | Retry helps? |
-| Source API timed out once | yes |
-| S3 returned a 503 | yes |
-| Bug in the code | no: it fails 4 times, slower |
-| Input file has a new column | no: fix the code or the contract |
+== slide The quality dimensions we check
+| Dimension | Question | BazaarKart check |
+| Completeness | is everything there? | row count within 30 percent of 7-day average; no nulls in required columns |
+| Validity | are values allowed? | amount between 1 and 5,00,000; status in the allowed set |
+| Uniqueness | are keys unique? | order_id unique per batch and in Silver |
+| Consistency | do tables agree? | every order_line has an order |
+| Timeliness | is it fresh? | max order_ts within the last 26 hours |
 
 == mcq q3
-Which failure will a retry probably fix?
-opt: The source API timed out once
-opt: A wrong password
-opt: A spelling mistake in the code
-opt: A renamed column
-ans: A | Retries help with short, passing problems. A bug fails the same way every time.
+Which check is about uniqueness?
+opt: Row count within 30 percent of average
+opt: No duplicate order_id values
+opt: amount between 1 and 5 lakh
+opt: max order_ts in the last 26 hours
+ans: B | Uniqueness checks the key.
+
+== slide Checks in plain PySpark
+```python sm
+def check_orders(df, expected_rows):
+    n = df.count()
+    results = {
+      "row_count_in_range": 0.7 * expected_rows <= n <= 1.3 * expected_rows,
+      "order_id_not_null":  df.filter(F.col("order_id").isNull()).count() == 0,
+      "order_id_unique":    df.select("order_id").distinct().count() == n,
+      "amount_valid":       df.filter(~F.col("amount").between(1, 500000)).count() == 0,
+      "status_valid":       df.filter(~F.col("status").isin(STATUSES)).count() == 0,
+    }
+    failed = [k for k, ok in results.items() if not ok]
+    if failed:
+        raise ValueError(f"Quality checks failed: {failed}")
+    return results
+```
+
+== slide The same checks with a library
+```python sm
+import great_expectations as gx
+ctx = gx.get_context()
+batch = ctx.data_sources.add_spark("bk").add_dataframe_asset("orders") \
+          .add_batch_definition_whole_dataframe("b").get_batch({"dataframe": df})
+suite = gx.ExpectationSuite(name="orders_contract")
+suite.add_expectation(gx.expectations.ExpectColumnValuesToNotBeNull(column="order_id"))
+suite.add_expectation(gx.expectations.ExpectColumnValuesToBeUnique(column="order_id"))
+suite.add_expectation(gx.expectations.ExpectColumnValuesToBeBetween(column="amount", min_value=1, max_value=500000))
+suite.add_expectation(gx.expectations.ExpectColumnValuesToBeInSet(column="status", value_set=STATUSES))
+result = batch.validate(suite)
+```
+~ Libraries add reports, history and many ready checks. Plain PySpark is fine for a handful of rules.
+
+== slide Generating checks from the contract
+```python
+import yaml
+contract = yaml.safe_load(open("contracts/orders_events.yaml"))
+for col in contract["schema"]:
+    if col.get("required"):
+        suite.add_expectation(gx.expectations.ExpectColumnValuesToNotBeNull(column=col["name"]))
+    if "allowed" in col:
+        suite.add_expectation(gx.expectations.ExpectColumnValuesToBeInSet(column=col["name"], value_set=col["allowed"]))
+```
+> One source of truth: change the contract, and the checks change with it.
+
+== section Where to apply the checks
+
+== real breaker | The switch that trips to save the house
+A short circuit in the kitchen = A bad batch
+The breaker trips = The quality gate fails
+Fridge and fan stay safe = Gold and dashboards stay correct
+Fix the fault, then switch on = Fix, then rerun from Silver
+> An annoying dark room is cheaper than a fire.
+
+== slide Checks at each boundary
+flow: Landing::schema check > Bronze::contract checks · warn > Silver::row rules · quarantine · stop on table rules > Gold::reconciliation · freshness > Consumers
+| Boundary | Check | On failure |
+| Landing to Bronze | file parses, expected columns present | stop, alert the producer |
+| Bronze to Silver | contract rules per row and per batch | quarantine rows; stop if batch rules fail |
+| Silver to Gold | consistency and reconciliation | do not publish Gold, alert |
+| Gold | freshness and volume | alert consumers |
+
+== def Circuit breaker
+A check that stops the pipeline before the next layer when a batch-level rule fails, so bad data never reaches consumers. Yesterday's good Gold stays in place.
+```python
+@task
+def silver_quality_gate(ds=None):
+    r = run_checks("bazaarkart.silver.orders_clean", ds)
+    if not r["success"]:
+        raise AirflowFailException(f"Silver checks failed for {ds}: {r['failed']}")
+silver >> silver_quality_gate() >> gold
+```
+= Stale but correct beats fresh but wrong.
 
 == mcq q4
-A task fails because of a bug that raises a KeyError. retries=3. What happens?
-opt: Downstream tasks run anyway
-opt: It fails four times and then is marked failed
-opt: The retries fix it
-opt: Airflow skips the bug
-ans: B | Retries help with transient errors, not deterministic bugs.
+What is a circuit breaker in a pipeline?
+opt: A Spark setting
+opt: A retry policy
+opt: An S3 lifecycle rule
+opt: A check that stops downstream steps when a batch fails its rules
+ans: D | It keeps bad data out of the next layer.
 
-== def Backfill
-Running a DAG for past logical dates, to fill history after a new DAG is created or to reprocess days after a fix.
-```bash
-airflow backfill create --dag-id bazaarkart_daily \
-    --from-date 2026-02-01 --to-date 2026-02-28 \
-    --max-active-runs 4
-```
-= 28 DAG runs, each with its own `ds`, up to 4 at a time.
+== real trafficlight | Red, amber, green
+Green: go = All checks pass
+Amber: slow down and look = Warn: a new status value
+Red: stop = Stop: 40 percent nulls
+A signal that is always red gets ignored = Too many stop rules
+> Choose the colour before the night shift, not during it.
 
-== slide Catchup
-- `catchup=True`: when a DAG is turned on, Airflow creates a run for every interval since `start_date`
-- `catchup=False`: it creates only the latest interval; history needs an explicit backfill
-- Airflow 3 defaults to `catchup=False`
-> A DAG with `start_date` two years ago and `catchup=True` launches 730 runs the moment you unpause it. Decide on purpose.
+== slide Severity: warn or stop
+| Rule | Severity | Why |
+| order_id null | stop | without a key nothing downstream works |
+| amount out of range in 3 rows | quarantine those rows, continue | a few bad rows should not block finance |
+| amount null in 40 percent of rows | stop | something changed upstream |
+| new status value | warn, then stop after review | could be a legitimate new state |
+| row count 35 percent below average | stop | likely a missing file |
 
 == mcq q5
-You create a DAG with start_date one year ago and catchup=True, then unpause it. What happens?
-opt: About 365 runs are created for the past year
-opt: An error
-opt: Nothing until you trigger it
-opt: One run for today
-ans: A | Catchup schedules every missed interval.
+A batch arrives with 40 percent of amount values null. What should the Silver quality gate do?
+opt: Fill the nulls with zero
+opt: Quarantine 40 percent of rows and continue
+opt: Stop the pipeline before Gold and alert
+opt: Nothing: Bronze accepted it
+ans: C | A batch-level failure suggests an upstream change; publishing would show wrong revenue.
 
-== slide Clearing tasks
-- **Clear** a task instance in the UI: it reruns, and with "Downstream" checked so do the tasks after it
-- Clear a whole DAG run to reprocess one day
-- Clearing is how you recover after fixing a bug: fix, deploy, clear the failed runs
-> Every recovery action in Airflow is "run this task for that date again". That is only safe if the task is idempotent.
-
-== handson 8 Worksheet sprint
-where: today's worksheet, on paper, in pairs
-1. Retry or fix
-@ Every table filled, and one answer you can explain to the next pair.
+== handson 12 Contract and quality gate
+where: Lab 9 part 2, notebook `05_quality`, and your pipeline DAG · start in class, finish at home
+1. Write `contracts/orders_events.yaml` for the orders source: schema, allowed status values, amount range, uniqueness, freshness.
+2. Generate an expectation suite (or PySpark checks) from the contract.
+3. Run it on today's Bronze batch. Then run it on `bad_batch_0305` (renamed column, duplicates, 40 percent nulls). Record what fails.
+4. Add `silver_quality_gate` between Silver and Gold in the DAG. Trigger the bad date and confirm Gold does not run.
+5. Check the quarantine table holds the out-of-range rows with reasons.
+@ A contract file, a check report for a good and a bad batch, and a DAG run where the gate stopped Gold.
+answers: Extra slides A2
 
 == takeaways
-Schedules, dependencies and trigger rules define when and in what order tasks run.
-Retries handle transient failures; backfills and clears rerun past dates after a fix.
-
-== explore
-+ Data Pipelines with Apache Airflow Ch. 3 | Time-based scheduling, backfilling, atomicity and idempotency.
-+ Data Pipelines with Apache Airflow Ch. 12 | Best practices: clean DAGs, reproducible tasks, efficient resources.
+A data contract states schema, meaning, quality rules, service levels and ownership for a dataset.
+Check completeness, validity, uniqueness, consistency and timeliness with automated rules.
+Apply checks at every boundary; quarantine bad rows and stop the pipeline when batch rules fail.
+Choose severity on purpose: a few strong stop rules beat many noisy ones.
 
 == thanks
-- Add retries, exponential backoff and a timeout to your DAG (15 min)
-- Start Graded assignment 3: DAG with a backfill and a recovered failure
-- Read T4 Ch. 3 (25 min)
-next: Lecture 26: Idempotent, atomic tasks and failure handling.
+- Data contract for one source, with an automated quality-check suite (40 min)
+- Read R6 Ch. 5 (25 min)
+next: Lecture 26: Pipeline reliability and observability.
+
+== appendix
+
+== slide A1. Quality dimensions
+| Dimension | Typical checks |
+| Completeness | row counts, not-null on required columns, expected partitions present |
+| Validity | ranges, allowed values, regex for formats (PIN codes, emails) |
+| Uniqueness | primary key unique, no duplicate events |
+| Consistency | foreign keys present, totals reconcile across layers |
+| Timeliness | max event time recent, partition for today exists |
+
+== slide A2. Check values for the hands-on
+| Batch | Checks failed |
+| Good batch 2026-03-04 | none |
+| bad_batch_0305 | amount column missing (schema), order_id unique, amount not null above threshold |
+| Quarantined rows from 2026-03-04 | 14 (amount out of range) |
+| Gold for 2026-03-05 | not built: gate failed |
+
+== slide A3. Delta constraints as a last line
+```sql
+ALTER TABLE bazaarkart.silver.orders_clean
+  ADD CONSTRAINT amount_positive CHECK (amount > 0);
+ALTER TABLE bazaarkart.silver.orders_clean
+  ALTER COLUMN order_id SET NOT NULL;
+```
+~ A write that violates a constraint fails the whole commit. Use for rules that must never be broken.
+
+== slide The Monday morning incident
+- The app team renamed `amount` to `order_amount` in the order events on Friday
+- Bronze accepted it (Bronze keeps everything); Silver's cast made `amount` null
+- Gold showed revenue down 100 percent for Saturday and Sunday
+- Finance noticed on Monday; three days were rebuilt by hand
+> Nobody broke a rule, because there were no rules. A contract would have failed the run on Friday night.
+
+== key
+A contract moves the conversation upstream. The producer learns they are about to break a consumer before they ship, not three days after. The checks are how the contract is enforced.
+
+== mcq x1
+status = "DELIVRED" appears in the data. Which check catches it?
+opt: Freshness
+opt: Validity: allowed values
+opt: Uniqueness
+opt: Row count
+ans: B | The value is not in the allowed set, so a validity rule fails.
+
+== mcq x2
+Why generate checks from the contract file?
+opt: It is faster to run
+opt: Libraries require YAML
+opt: The contract stays the single source of truth; changing it updates the checks
+opt: To avoid writing any tests
+ans: C | One definition, enforced automatically.
+
+== story nightoffice | Wrong numbers at 6 AM, or no numbers?
+where: 5:40 AM · the check has just failed
+Kabir: 40 percent of amounts are null. If I stop, finance has no new numbers.
+Joseph: And if you do not stop?
+Farah: Then I tell the CEO we lost 40 percent of our sales.
+Meera: Stop it. Yesterday's correct number is better than today's wrong one.
+> Where do we check, and who has the power to stop the line?
+
+== mcq x3
+The gate stops Gold. What do dashboards show?
+opt: Random numbers
+opt: Yesterday's correct numbers
+opt: Nothing at all
+opt: Wrong numbers
+ans: B | Gold is not touched. Stale but correct beats fresh but wrong.
+
+== mcq x4
+3 rows out of 1,20,000 have a negative amount. Best action?
+opt: Quarantine 3 rows and continue
+opt: Change them to zero
+opt: Delete the table
+opt: Stop the whole pipeline
+ans: A | A few bad rows should not block everyone. Keep them aside with the reason.
+
+== watch
+Too many stop-level checks and the pipeline fails every night for trivial reasons; people stop reading the alerts. Start with a few strong checks on what consumers depend on, and tune thresholds with real history.
+
+== mcq x5
+The pipeline fails every night for tiny reasons. What happens next?
+opt: People stop reading the alerts
+opt: Quality improves
+opt: Nothing changes
+opt: Spark gets faster
+ans: A | Alert fatigue. Keep a few strong stop rules on things that matter.
+
+== checkpoint Checkpoint 1
+? Think | The gate stopped Gold on 5 March. Finance asks why yesterday's numbers are still showing. What do you tell them, and what do you do next?
+! The source sent data that breaks the contract (renamed column). We kept yesterday's correct numbers instead of showing wrong ones. Next: contact the owner in the contract, fix or map the column, rerun from Silver.
+
+== explore
++ Data Contracts, Ch. 4 to 6 | What a contract is, its components, and how teams adopt them.
++ Data Quality Fundamentals Ch. 3 | Collecting, cleaning, transforming and testing data.
++ Great Expectations docs | Expectations, suites and checkpoints. | https://docs.greatexpectations.io/
 
 === worksheet
-sub: Backfill and recover
-starter: Starter files: `starter/etl-s18/`: `dags/bazaarkart_daily.py`, `Makefile` (with `fix-feb17`) and the flaky download server.
+sub: The orders data contract
+starter: Starter: notebook `starter/etl-s20/05_quality`, `contracts/` folder, batches `good_0304` and `bad_batch_0305`.
 
-## Part 1. Retry or fix
-| Failure | Retry helps? | What you do instead |
-| Download timed out once | yes | |
-| KeyError in the parsing code | | |
-| Source added a column | | |
-| S3 returned 503 | | |
+## Part 1. Breaking or not
+| Change by the app team | Breaking? | Why |
+| Add optional `coupon_code` | no | consumers ignore unknown columns |
+| Rename `amount` to `order_amount` | | |
+| Add status `PARTIALLY_SHIPPED` | | |
+| Change `order_id` from bigint to string | | |
 
-ex 2 | 1.1 (2 min) A task has `retries=3` and `retry_delay` of 5 minutes. All attempts fail at once. How long after the first failure does the task finally fail?
-ex 3 | 1.2 (3 min) The DAG was off for 1 to 28 February. Write the `airflow backfill create` command, and one thing you check in the task before you run it.
+## Part 2. Write the contract
+ex 6 | 2.1 (8 min) Write the YAML contract for `orders_events`: owner, version, schema with types and required flags, allowed status values, amount range, uniqueness, freshness SLA and change policy.
+
+## Part 3. Run the checks
+| Check | Dimension | good_0304 | bad_batch_0305 |
+| order_id not null | completeness | | |
+| order_id unique | | | |
+| amount between 1 and 5,00,000 | | | |
+| status in allowed set | | | |
+| row count within 30 percent | | | |
+check | Your bad batch report names at least three failed checks.
+
+## Part 4. The gate
+ex 2 | 4.1 (2 min) Where in the DAG did you put the gate, and what happened to Gold for 2026-03-05?
+| Rule | Severity you chose | Why |
+| amount out of range in a few rows | | |
+| amount null in 40 percent | | |
+| new status value | | |
+
+#### If you finish early
+ex 2 | 4.2 Add a Delta CHECK constraint on Silver for `amount > 0`. Try to insert a negative amount and copy the error.
 
 #### Final check
 exlist
-1. Which failures retries fix and which they do not:
+1. Five parts of a data contract:
+2. One check for each of completeness, validity and uniqueness on BazaarKart orders:
+3. Why the pipeline stops before Gold instead of publishing partial data:
 
 ## Notes
-- `retries`, `retry_delay`, `retry_exponential_backoff`, `execution_timeout` in `default_args`.
-- Backfill: `airflow backfill create --dag-id ... --from-date ... --to-date ...`.
-- Clear a task with downstream to rerun it and what follows.
+- Contract: schema, semantics, quality rules, SLAs, owner, versioning.
+- Renames, type changes and new enum values are usually breaking.
+- Check at landing, Bronze to Silver, Silver to Gold, and on Gold freshness.
+- Quarantine bad rows; stop on batch-level failures. Stale but correct beats fresh but wrong.

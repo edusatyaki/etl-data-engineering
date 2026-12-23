@@ -1,236 +1,367 @@
-title: Data contracts and quality dimensions
+title: Capstone: the brief and the five slices
 lecture: 28
-co: CO5
-reading: R6 Ch. 4 to 6; R5 Ch. 3
+co: CO6
+reading: T1 Ch. 3
 
 == attendance 3
-Open Lab 9 part 2 in the workspace: `starter/etl-s20/05_quality`. Install the test library on your cluster from the first cell:
-```python
-%pip install great_expectations==1.* pyyaml
+Open your capstone repository and run the pipeline end to end once, before we start:
+```bash
+cd capstone
+airflow dags test capstone_daily 2026-03-01
 ```
+Note the result: success, or the first failing task.
 
 == homework
 sub: Post-class items from Lecture 27
-[] Lab 9 part 1: full pipeline green with a recovered failure
-[] T4 Ch. 8
-> What broke in Silver last time? A changed column from the app team. Today we write the rule that catches it before Silver.
+[] Capstone proposal: use case, data sources, architecture (one page)
+[] R4 Ch. 4
+[] Lab 10 Kafka table complete
+> Today is a studio. You build; the instructor and TAs walk the room with the rubric.
 
-== story office | A small rename on Friday evening
-where: Friday, 6:45 PM · app release 5.2
-Dev: I renamed "amount" to "order_amount". Much clearer, no?
-Kabir: ...
-Farah: Is that why weekend revenue is zero?
-Dev: Nobody told me anybody was using it!
-Meera: Dev is right. We never wrote it down. Today we do.
-> The fix is not a person who remembers. It is an agreement.
+== story whiteboard | Now you are Meera
+where: Today · your desk
+Meera: I am on leave for two weeks. The pipeline is yours.
+Kabir: Ours? All of it?
+Farah: I will need my numbers at six, as usual.
+Joseph: And my packing list.
+> Four people depend on you. Build something they can trust.
 
-== statement
-Quality is not a clean-up job after the dashboard is wrong. It is an *agreement* and a *check* at every boundary.
+== section The capstone brief
 
-== slide The Monday morning incident
-- The app team renamed `amount` to `order_amount` in the order events on Friday
-- Bronze accepted it (Bronze keeps everything); Silver's cast made `amount` null
-- Gold showed revenue down 100 percent for Saturday and Sunday
-- Finance noticed on Monday; three days were rebuilt by hand
-> Nobody broke a rule, because there were no rules. A contract would have failed the run on Friday night.
+== real blueprint | Draw before you dig
+Plan on paper = Architecture diagram
+Why is the kitchen here? = Decisions with reasons
+Water and power lines marked = Data flow and dates
+The owner can read it = README
+> Moving a wall on paper takes an eraser. Moving it later takes a hammer.
 
-== section Expected schemas and data contracts
+== slide What you deliver
+| Part | What it must show | Weight |
+| Architecture | sources, layers, tools, why each choice (one diagram, one page) | 15 |
+| Ingestion | raw data landed in Bronze, partitioned by date, rerunnable | 15 |
+| Transformation | Spark jobs Bronze to Silver to Gold; incremental MERGE | 20 |
+| Orchestration | Airflow DAG with retries, idempotent tasks, backfill for 3 days | 15 |
+| Quality and contracts | checks at the Silver gate; a failed check stops Gold | 15 |
+| Observability | run metrics table, freshness and volume alerts | 10 |
+| Demonstration and viva | live run, one failure and recovery, questions | 10 |
+~ Full rubric with levels: Extra slides A1. Submission and viva in Lecture 30.
 
-== real contract | A rent agreement for data
-Rooms and fittings listed = Schema
-"Rent includes water, not electricity" = Semantics
-Pay by the 5th = Freshness SLA
-One month's notice before changes = Change policy
-Owner's name and phone = Dataset owner
-> Good friends also sign the agreement. That is how they stay friends.
-
-== def Data contract
-A written, versioned agreement between the producer of a dataset and its consumers about its schema, meaning, quality and service levels, enforced by automated checks.
-```yaml sm
-dataset: orders_events
-owner: app-platform-team
-version: 2.1.0
-schema:
-  - {name: order_id,   type: bigint,    required: true, unique: true}
-  - {name: amount,     type: decimal,   required: true, min: 1, max: 500000}
-  - {name: status,     type: string,    required: true, allowed: [PLACED, SHIPPED, DELIVERED, CANCELLED, RETURNED]}
-  - {name: order_ts,   type: timestamp, required: true}
-sla: {freshness: "landed by 01:30 IST", completeness: ">= 99.5% of app orders"}
-change_policy: breaking changes need a new major version and 14 days notice
-```
-= R6 Ch. 4 to 6: contracts have schema, semantics, quality rules, SLAs and ownership.
-
-== slide What a contract contains
-| Part | Example |
-| Schema | column names, types, required or optional |
-| Semantics | "amount is in INR including tax, excluding shipping" |
-| Quality rules | unique order_id, amount between 1 and 5 lakh |
-| Service levels | landed by 01:30; at least 99.5 percent complete |
-| Ownership | who to call, who approves changes |
-| Versioning | breaking changes get a new major version |
-
-== mcq q1
-"Files must land by 01:30 every night." Which part of the contract is this?
-opt: Service level (SLA)
-opt: Schema
-opt: Semantics
-opt: Ownership
-ans: A | Freshness and completeness promises are service levels.
-
-== slide Breaking and non-breaking changes
-| Change | Breaking? |
-| Add an optional column | no |
-| Rename a column | yes |
-| Change a type (string to int) | yes |
-| Make a column nullable | yes, for consumers that assumed it was not |
-| Add a value to an enum (new status) | often yes: downstream CASE statements miss it |
-| Tighten a range | no for consumers |
-
-== mcq q2
-The app team renames `amount` to `order_amount`. Under the contract, what kind of change is it?
-opt: A freshness SLA
-opt: A quality check
-opt: Non-breaking
-opt: Breaking: it needs a new major version and notice
-ans: D | Renames break every consumer that reads the old name.
+== slide Reference architecture
+flow: orders.csv · clickstream.jsonl::source files > Bronze::raw · by ingest_date > Silver::cleaned · MERGE on keys > Gold::daily_revenue · funnel > Dashboard::analyst query
+~ You may use a different dataset of similar size. The layers, checks and orchestration are what is assessed.
 
 == key
-A contract moves the conversation upstream. The producer learns they are about to break a consumer before they ship, not three days after. The checks are how the contract is enforced.
+Build the thinnest pipeline that goes all the way from source to Gold first. Then add checks, then metrics, then backfill. A complete thin pipeline scores far more than a perfect Bronze layer and nothing after it.
 
-== section Completeness, validity, uniqueness
+== mcq q1
+What should you build first in the capstone?
+opt: The slides
+opt: A beautiful dashboard
+opt: A thin pipeline from source to Gold
+opt: A perfect Bronze layer
+ans: C | A complete thin pipeline touches every part of the rubric.
 
-== real eggs | Checking a tray of eggs
-Are all 30 there? = Completeness
-Any broken or strange ones? = Validity
-Is one egg counted twice? = Uniqueness
-Does the bill also say 30? = Consistency
-How old are they? = Timeliness
-> You do this in ten seconds at the shop. Your pipeline should do it every night.
+== slide Design decisions you must defend
+| Decision | Lecture | A good answer names |
+| Batch or streaming | 1, 27 | the freshness the users need |
+| File format and partition column | 13 | query filter, file size |
+| Full reload or incremental | 17, 18 | volume, late data, MERGE key |
+| Where checks run and what they stop | 25 | the contract and the gate |
+| Retries and idempotency | 23 | what happens on rerun |
+| What you monitor | 26 | freshness, volume, duration |
+> The viva in Lecture 30 asks "why?" for each row. Write the answer in your README as you decide.
 
-== slide The quality dimensions we check
-| Dimension | Question | BazaarKart check |
-| Completeness | is everything there? | row count within 30 percent of 7-day average; no nulls in required columns |
-| Validity | are values allowed? | amount between 1 and 5,00,000; status in the allowed set |
-| Uniqueness | are keys unique? | order_id unique per batch and in Silver |
-| Consistency | do tables agree? | every order_line has an order |
-| Timeliness | is it fresh? | max order_ts within the last 26 hours |
+== section Build in slices
+
+== real bridge | A bridge is built span by span
+First pillar on the near bank = Slice 1: Bronze
+Next span joins it = Slice 2: Silver
+Touch the other bank = Slice 3: Gold
+Railings and lights come later = Checks, metrics, backfill
+> Half a wide bridge carries nobody. A narrow complete one does.
+
+== slide Slice 1: ingest to Bronze
+```python sm
+def ingest(run_date: str):
+    raw = spark.read.option("header", True).csv(f"{LANDING}/orders/{run_date}/")
+    (raw.withColumn("ingest_date", F.lit(run_date))
+        .withColumn("_source_file", F.input_file_name())
+        .write.format("delta").mode("overwrite")
+        .option("replaceWhere", f"ingest_date = '{run_date}'")
+        .saveAsTable("capstone.bronze.orders"))
+```
+- `replaceWhere` makes the task idempotent: a rerun replaces only that day
+- Keep Bronze close to the source; do not clean here
+@ Running it twice for the same date gives the same row count.
+
+== mcq q2
+Your ingest task appends to Bronze. Airflow retries it after a timeout. What goes wrong?
+opt: The day's rows are loaded twice
+opt: The task cannot retry
+opt: Bronze is deleted
+opt: Nothing, retries are safe
+ans: A | Append is not idempotent; use replaceWhere or MERGE.
+
+== slide Slice 2: Silver with MERGE
+```sql sm
+MERGE INTO capstone.silver.orders AS t
+USING (
+  SELECT * FROM capstone.bronze.orders
+  WHERE ingest_date = '{{ ds }}'
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY updated_at DESC) = 1
+) AS s
+ON t.order_id = s.order_id
+WHEN MATCHED AND s.updated_at > t.updated_at THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *;
+```
+- Deduplicate within the batch before MERGE, or MERGE fails on multiple matches
+- The `updated_at` condition stops an old file from overwriting newer data
 
 == mcq q3
-Which check is about uniqueness?
-opt: Row count within 30 percent of average
-opt: No duplicate order_id values
-opt: amount between 1 and 5 lakh
-opt: max order_ts in the last 26 hours
-ans: B | Uniqueness checks the key.
+Why does the Silver MERGE check s.updated_at > t.updated_at?
+opt: To delete duplicates
+opt: So an old file cannot overwrite newer data
+opt: Because SQL needs it
+opt: To make it faster
+ans: B | Newer wins. A late or replayed file cannot undo a fresh status.
 
-== slide Checks in plain PySpark
+== slide Slice 3: Gold
+```sql
+CREATE OR REPLACE TABLE capstone.gold.daily_revenue AS
+SELECT order_date, city, COUNT(*) AS orders, SUM(amount) AS revenue
+FROM capstone.silver.orders
+WHERE status <> 'CANCELLED'
+GROUP BY order_date, city;
+```
+~ Rebuilding a small Gold table fully is fine and simple. Make it incremental only if it is slow.
+
+== slide Slice 4: the DAG
 ```python sm
-def check_orders(df, expected_rows):
-    n = df.count()
-    results = {
-      "row_count_in_range": 0.7 * expected_rows <= n <= 1.3 * expected_rows,
-      "order_id_not_null":  df.filter(F.col("order_id").isNull()).count() == 0,
-      "order_id_unique":    df.select("order_id").distinct().count() == n,
-      "amount_valid":       df.filter(~F.col("amount").between(1, 500000)).count() == 0,
-      "status_valid":       df.filter(~F.col("status").isin(STATUSES)).count() == 0,
-    }
-    failed = [k for k, ok in results.items() if not ok]
-    if failed:
-        raise ValueError(f"Quality checks failed: {failed}")
-    return results
+from airflow.sdk import dag, task
+from datetime import datetime, timedelta
+
+@dag(schedule="@daily", start_date=datetime(2026, 3, 1), catchup=False,
+     default_args={"retries": 2, "retry_delay": timedelta(minutes=5)})
+def capstone_daily():
+    @task
+    def ingest(ds=None): ...
+    @task
+    def silver(ds=None): ...
+    @task
+    def check_silver(ds=None): ...
+    @task
+    def gold(ds=None): ...
+    @task
+    def record_metrics(ds=None): ...
+    ingest() >> silver() >> check_silver() >> gold() >> record_metrics()
+
+capstone_daily()
 ```
 
 == mcq q4
-status = "DELIVRED" appears in the data. Which check catches it?
-opt: Freshness
-opt: Validity: allowed values
-opt: Uniqueness
-opt: Row count
-ans: B | The value is not in the allowed set, so a validity rule fails.
+In the DAG, where does check_silver sit?
+opt: Before ingest
+opt: In a different DAG
+opt: After gold
+opt: Between silver and gold
+ans: D | The gate must stop bad data before Gold is built.
 
-== slide The same checks with a library
-```python sm
-import great_expectations as gx
-ctx = gx.get_context()
-batch = ctx.data_sources.add_spark("bk").add_dataframe_asset("orders") \
-          .add_batch_definition_whole_dataframe("b").get_batch({"dataframe": df})
-suite = gx.ExpectationSuite(name="orders_contract")
-suite.add_expectation(gx.expectations.ExpectColumnValuesToNotBeNull(column="order_id"))
-suite.add_expectation(gx.expectations.ExpectColumnValuesToBeUnique(column="order_id"))
-suite.add_expectation(gx.expectations.ExpectColumnValuesToBeBetween(column="amount", min_value=1, max_value=500000))
-suite.add_expectation(gx.expectations.ExpectColumnValuesToBeInSet(column="status", value_set=STATUSES))
-result = batch.validate(suite)
-```
-~ Libraries add reports, history and many ready checks. Plain PySpark is fine for a handful of rules.
-
-== slide Generating checks from the contract
-```python
-import yaml
-contract = yaml.safe_load(open("contracts/orders_events.yaml"))
-for col in contract["schema"]:
-    if col.get("required"):
-        suite.add_expectation(gx.expectations.ExpectColumnValuesToNotBeNull(column=col["name"]))
-    if "allowed" in col:
-        suite.add_expectation(gx.expectations.ExpectColumnValuesToBeInSet(column=col["name"], value_set=col["allowed"]))
-```
-> One source of truth: change the contract, and the checks change with it.
+== slide Slice 5: checks and metrics
+| Check at Silver gate | Rule | On failure |
+| Not null | `order_id`, `order_date`, `amount` | stop |
+| Unique | `order_id` | stop |
+| Range | `amount` between 1 and 5,00,000 | stop |
+| Volume | rows at least 70 percent of 7-day average | stop |
+| Freshness | max `order_date` is the run date | warn |
+~ Write each run's rows, duration and check results to `capstone.ops.run_metrics` (Lecture 26).
 
 == mcq q5
-Why generate checks from the contract file?
-opt: It is faster to run
-opt: Libraries require YAML
-opt: The contract stays the single source of truth; changing it updates the checks
-opt: To avoid writing any tests
-ans: C | One definition, enforced automatically.
+Where should the volume check sit in the capstone DAG?
+opt: In the dashboard
+opt: At the Silver gate, before Gold
+opt: After Gold
+opt: Before ingest
+ans: B | Stop bad data before it reaches users.
 
-== handson 8 Worksheet sprint
-where: today's worksheet, on paper, in pairs
-1. Breaking or not
-2. Write the contract
-@ Every table filled, and one answer you can explain to the next pair.
+== real carpenter | Workshop day
+Tools on the wall, each in its place = Repository with clear folders
+Measure twice, cut once = Test one date before the backfill
+Glue one joint, let it set = One slice at a time
+The master walks around and watches = Instructor and TAs at your desk
+> Nobody learns carpentry from slides. Pick up the tools.
+
+== slide The README
+| Section | Contents |
+| Overview | the use case and users in three lines |
+| Architecture | the diagram and a table of decisions with reasons |
+| How to run | setup, one command per step, sample dates |
+| Data contracts | schema and rules per table |
+| Operations | metrics, alerts, how to backfill, how to recover |
+| Evidence | check results, run metrics, Spark UI screenshots |
+| Limits | what you would do with another week |
+~ T1 Ch. 3: good data architecture is documented so that it can be changed.
+
+== handson 12 Build your pipeline
+where: Your capstone repository. Instructor and TAs check slices at your desk · start in class, finish at home
+1. Slice 1: ingest one date into Bronze; run it twice; row count unchanged.
+2. Slice 2: MERGE into Silver; rerun for the same date; Silver unchanged.
+3. Slice 3: build Gold; check one city's revenue by hand against Silver.
+4. Slice 4: wire the DAG; `airflow dags test` passes for one date.
+5. Slice 5: add the Silver gate checks and the metrics task.
+6. Backfill three dates and record the run metrics.
+```bash
+airflow backfill create --dag-id capstone_daily --from-date 2026-03-01 --to-date 2026-03-03
+```
+@ Three successful runs in Airflow and three rows in `capstone.ops.run_metrics`.
+answers: Extra slides A2
 
 == takeaways
-A data contract states schema, meaning, quality rules, service levels and ownership for a dataset.
-Check completeness, validity, uniqueness, consistency and timeliness with automated rules.
-
-== explore
-+ Data Contracts, Ch. 4 to 6 | What a contract is, its components, and how teams adopt them.
-+ Data Quality Fundamentals Ch. 3 | Collecting, cleaning, transforming and testing data.
+Build thin first: source to Gold in one pass, then add checks, metrics and backfill.
+Every task must be idempotent: replaceWhere for Bronze, MERGE for Silver, rebuild or MERGE for Gold.
+Write decisions and reasons in the README as you go; the viva asks "why?".
+Checks at the Silver gate stop bad data before Gold; metrics show every run's health.
+Ask a partner to break your pipeline; every break shows you a check to add.
 
 == thanks
-- Finish the YAML contract for `orders_events` (25 min)
-- Read R6 Ch. 4 (25 min)
-next: Lecture 29: Quality gates, quarantine and circuit breakers.
+- Finish all five slices and the three-date backfill (3 to 4 hours)
+- Complete the README; prepare a 5-minute demonstration (60 min)
+- Read R5 Ch. 5 and 6 (30 min)
+next: Lecture 29: Capstone: evidence and rehearsal.
 
 == appendix
 
-== slide A1. Quality dimensions
-| Dimension | Typical checks |
-| Completeness | row counts, not-null on required columns, expected partitions present |
-| Validity | ranges, allowed values, regex for formats (PIN codes, emails) |
-| Uniqueness | primary key unique, no duplicate events |
-| Consistency | foreign keys present, totals reconcile across layers |
-| Timeliness | max event time recent, partition for today exists |
+== slide A1. Capstone rubric
+| Part | Excellent | Adequate | Missing |
+| Architecture (15) | decisions with reasons, diagram matches code | diagram only | none |
+| Ingestion (15) | idempotent, partitioned, rerun proven | works once | manual |
+| Transformation (20) | MERGE, dedupe, Gold verified | full reload, unverified | no Gold |
+| Orchestration (15) | retries, backfill of 3 dates | DAG runs once | scripts |
+| Quality (15) | gate stops Gold on failure | checks only report | none |
+| Observability (10) | metrics table and alerts | logs only | none |
+| Demo and viva (10) | live failure and recovery, clear answers | runs only | absent |
+
+== slide A2. Check values for the studio
+| Step | Expected with BazaarKart data |
+| Bronze, one date, rerun | same row count both times (about 1,650 per day) |
+| Silver after 3 dates | about 4,950 orders; rerun adds 0 |
+| Gold, Bengaluru, 2026-03-01 | matches the Silver sum for the same filter |
+| run_metrics | 3 rows, all checks passed |
+
+== mcq x1
+Which order of work scores best with three days left?
+opt: Perfect Bronze, then Silver, then maybe Gold
+opt: Build the dashboard first
+opt: Write the README last only
+opt: A thin pipeline to Gold, then checks, metrics, backfill
+ans: D | A complete thin pipeline shows every rubric part.
+
+== mcq x2
+A database password appears in `dags/capstone.py`. What should replace it?
+opt: A comment saying "change me"
+opt: An Airflow connection or secret scope, read at runtime
+opt: A config file committed to Git
+opt: An environment variable typed in the DAG
+ans: B | Secrets stay out of code and out of the repository.
+
+== story codelaptop | Works once. On my machine.
+where: Studio day · every seat taken
+Kabir: It runs! It runs! Nobody touch anything.
+Dev: Can I run it a second time?
+Kabir: ...please don't.
+Meera: If you are afraid of the second run, that is today's work.
+> Today you finish, then your partner tries to break it.
+
+== watch
+Do not hard-code dates, paths or credentials. Dates come from `{{ ds }}`; paths from a config file; credentials from Airflow connections or a secret scope. A hard-coded secret in the repository loses marks and is a real security incident.
+
+== mcq x3
+Where should a database password live?
+opt: On a sticky note
+opt: In an Airflow connection or secret store
+opt: In the README
+opt: In the DAG file
+ans: B | Secrets are read at run time. They never go into the repository.
+
+== real crashtest | We crash the car so people do not
+A new car hits a wall on purpose = Your partner breaks your pipeline
+Sensors record everything = Metrics and logs
+Airbag opens = The gate stops the batch
+Fix the design, test again = Add the check, rerun
+> A failure in the lab is a lesson. The same failure at 2 AM is an incident.
+
+== activity 8 In pairs | Swap and break
+Swap laptops with your partner. Try to break their pipeline in one way: rerun a task, drop a file, add a duplicate order, change a column type. Note what happened and whether it was caught.
+~ Every break you find today is one you will not meet in the viva.
+
+== mcq x4
+Which evidence best shows the pipeline is rerunnable?
+opt: The DAG code
+opt: A screenshot of one green run
+opt: Row counts before and after rerunning the same date, unchanged
+opt: The Spark UI
+ans: C | Idempotency is proven by rerunning and comparing.
+
+== checkpoint Checkpoint 1
+? Think | Your partner reran the Silver task for 2026-03-02. Silver row count went up by 3,104. What is wrong and how do you fix it?
+! Silver is not idempotent: the task inserts instead of MERGE, or the batch has duplicates and the MERGE key is wrong. Switch to MERGE on `order_id`, deduplicate the batch first, then restore with time travel and rerun.
+
+== mcq x5
+Silver grows by 3,104 rows after a rerun of the same date. This means...
+opt: Silver is not idempotent
+opt: Spark is broken
+opt: Bronze is empty
+opt: Great, more data
+ans: A | A rerun must change nothing. Use MERGE on order_id with a deduplicated batch.
+
+== explore
++ Fundamentals of Data Engineering Ch. 3 | Designing good data architecture: principles, reversible decisions, trade-offs.
++ Delta Lake: selective overwrite | `replaceWhere` and dynamic partition overwrite. | https://docs.delta.io/latest/delta-batch.html
++ Airflow: best practices | Idempotent tasks, no top-level code, connections and variables. | https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html
 
 === worksheet
-sub: The orders data contract
-starter: Starter: notebook `starter/etl-s20/05_quality`, `contracts/` folder, batches `good_0304` and `bad_batch_0305`.
+sub: Capstone build log
+starter: Starter files: `starter/capstone/`: `dags/`, `jobs/`, `config.yaml`, `README_template.md`.
 
-## Part 1. Breaking or not
-| Change by the app team | Breaking? | Why |
-| Add optional `coupon_code` | no | consumers ignore unknown columns |
-| Rename `amount` to `order_amount` | | |
-| Add status `PARTIALLY_SHIPPED` | | |
-| Change `order_id` from bigint to string | | |
+## Part 1. Design decisions
+| Decision | Your choice | Reason |
+| Dataset and users | | |
+| Batch or streaming | | |
+| Partition column | | |
+| Incremental key for MERGE | | |
+| Checks at the Silver gate | | |
+| Metrics recorded | | |
 
-## Part 2. Write the contract
-ex 6 | 2.1 (8 min) Write the YAML contract for `orders_events`: owner, version, schema with types and required flags, allowed status values, amount range, uniqueness, freshness SLA and change policy.
+## Part 2. Slices
+| Slice | Done | Evidence (count, screenshot, command) |
+| 1. Bronze, idempotent | | |
+| 2. Silver MERGE | | |
+| 3. Gold verified | | |
+| 4. DAG passes `dags test` | | |
+| 5. Checks and metrics | | |
+| 6. Backfill 3 dates | | |
+check | Bronze and Silver row counts unchanged after a rerun of the same date.
+
+## Part 3. Swap and break
+| What your partner did | What happened | Caught by | Fix |
+| | | | |
+| | | | |
+ex 3 | 3.1 (3 min) The break that was not caught, and the check you will add for it:
+
+## Part 4. Verification
+ex 2 | 4.1 (3 min) One Gold value checked by hand against Silver: the query and both numbers.
+check | Three successful runs and three rows in run_metrics.
+
+#### If you finish early
+ex 2 | 4.2 Add a freshness alert that warns when max `order_date` lags the run date by more than one day.
 
 #### Final check
 exlist
-1. Five parts of a data contract:
-2. One check for each of completeness, validity and uniqueness on BazaarKart orders:
+1. The one decision you are least sure of, and why:
+2. What you will show in the failure and recovery demo:
+3. What remains before submission:
 
 ## Notes
-- Contract: schema, semantics, quality rules, SLAs, owner, versioning.
-- Renames, type changes and new enum values are usually breaking.
+- Thin pipeline to Gold first, then checks, metrics, backfill.
+- README records every decision and its reason.
+- Every task idempotent; prove it by rerunning the same date.
+- No hard-coded dates, paths or secrets.

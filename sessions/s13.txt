@@ -1,326 +1,300 @@
-title: Working in Databricks
+title: Lakehouse storage design
 lecture: 13
 co: CO3
-reading: R3 Ch. 1
+reading: T1 Ch. 6; T3 Ch. 1
 
 == attendance 3
-Sign in to the course Databricks workspace (Free Edition is fine). Import the starter folder:
-```text
-Workspace > Import > URL: <course-repo-url>/starter/etl-s09
-```
-Your instructor shares the workspace link on the LMS.
+In the workspace, open `starter/etl-s10/storage_layout`. The first cell writes the order history in three layouts; start it now, it takes about 4 minutes.
 
 == homework
 sub: Post-class items from Lecture 12
-[] Graded assignment 1 submitted
-[] R2 Ch. 19
-> One change in your report that did not help: what did the metrics say?
+[] Two tables ported to your Databricks schema
+[] Workspace folder pushed to GitHub
+[] R3 Ch. 1
+> Did "Run all" work first time on a fresh cluster? Hands up if a cell was out of order.
 
-== story coworking | It works on my laptop
-where: Monday, 10 AM · the shared table
-Nandini: Your notebook does not run on my machine.
-Kabir: It works on mine!
-Dev: Which Spark version? Which Java? Which folder?
-Meera: Enough. We are moving to one shared workspace, where someone else looks after the machines.
-> Same Spark you know. Less plumbing.
+== story office | Rs 40,000 to read one day
+where: Month end · the cloud bill arrives
+Farah: Who spent forty thousand rupees on "storage reads"?
+Kabir: My report. It only needs one day of orders...
+Farah: Then why did it read three years?
+Meera: Because of how we laid out the files. That is our mistake, and we can fix it.
+> Layout decides cost before anyone writes a query.
 
-== slide What Databricks adds to Spark
-| You had to do it yourself | Databricks gives you |
-| Install Spark, Java and Python on machines | managed compute, started with a click or an API call |
-| Jupyter notebooks on a laptop | shared notebooks with comments and revision history |
-| Files on local disk | managed tables and volumes on cloud storage |
-| cron or Airflow for schedules | Workflows (Jobs), Lecture 21 |
-| Ad hoc permissions | Unity Catalog, Lecture 21 |
-| Plain Parquet | Delta Lake by default, Lecture 15 |
-~ R3 Ch. 1. Databricks was founded by the people who created Spark.
+== section Lake, warehouse, lakehouse
 
-== real coworking | Rent a desk or build an office?
-Buy land, wiring, furniture = Install Spark and Java yourself
-Walk in and start working = Managed cluster in one click
-Shared rooms and whiteboards = Shared notebooks
-Entry card decides your floor = Unity Catalog permissions
-> You still do your own work. Somebody else fixes the lights.
+== real library | A library, a store room, and both together
+Every book catalogued before it enters = Data warehouse
+Store room where people dump cartons = Data lake (or a swamp)
+Store room plus a proper catalogue = Lakehouse
+The register at the desk = Transaction log
+> The books cost the same. The catalogue is what makes them useful.
 
-== section Workspace, notebooks, data objects
+== slide Three places to keep analytical data
+| | Data warehouse | Data lake | Lakehouse |
+| Stores | structured tables | any files: CSV, JSON, images, logs | open files plus a table layer |
+| Format | proprietary, inside the warehouse | open (Parquet, JSON, CSV) | open (Parquet) plus a transaction log |
+| Schema | enforced on write | applied on read | enforced on write, can evolve |
+| Transactions | yes | no | yes |
+| Cost of storage | high | low (object storage) | low (object storage) |
+| Good for | BI and SQL | cheap storage, data science, raw history | both, on one copy |
 
-== slide The workspace
-- **Workspace browser**: folders of notebooks, files and Git folders
-- **Catalog Explorer**: catalogs, schemas, tables, volumes
-- **Compute**: clusters and SQL warehouses
-- **Workflows**: scheduled jobs
-- **SQL editor**: queries and dashboards
-> One workspace per team or environment. Our course workspace has a folder per student.
+== slide Why lakes turned into swamps
+- Files land with no schema check; one bad file breaks every reader
+- Two jobs write the same folder at once; readers see half-written data
+- No way to update or delete one row without rewriting files
+- Nobody knows which files are current and which are leftovers
+> The lakehouse keeps the cheap open files of the lake and adds the guarantees of the warehouse. Delta Lake, next lecture, is how.
 
-== slide Notebooks in Databricks
-```python
-# cell 1: Python is the default language of this notebook
-orders = spark.read.table("bazaarkart.bronze.orders")
-display(orders.limit(10))
+== def Lakehouse
+An architecture that stores data as open files in object storage, with a table format on top that adds transactions, schema enforcement and versioning, so the same data serves BI, SQL and machine learning.
+```text
+s3://bazaarkart-lake/silver/orders_clean/
+  _delta_log/00000000000000000000.json
+  part-00000-....snappy.parquet
+  part-00001-....snappy.parquet
 ```
-```sql
-%sql
-SELECT city, COUNT(*) AS orders
-FROM bazaarkart.bronze.orders
-GROUP BY city ORDER BY orders DESC
-```
-- `%sql`, `%python`, `%md`, `%sh` switch the language of one cell
-- `display()` shows a sortable table with a built-in chart
-- `spark` and `dbutils` already exist
-
-== def Three-level namespace
-In Unity Catalog every table is addressed as catalog.schema.table. A catalog groups schemas; a schema (also called a database) groups tables, views and volumes.
-```sql
-SELECT * FROM bazaarkart.silver.orders_clean;
-USE CATALOG bazaarkart;
-USE SCHEMA silver;
-SELECT * FROM orders_clean;
-```
-= Same table both ways.
-
-== slide Data objects
-| Object | What it is | BazaarKart example |
-| Catalog | top level, often one per environment or domain | `bazaarkart` |
-| Schema | a group of related objects | `bronze`, `silver`, `gold` |
-| Managed table | Databricks manages data and metadata | `silver.orders_clean` |
-| External table | data at a path you manage | `bronze.clicks` on S3 |
-| View | a saved query | `gold.v_daily_revenue` |
-| Volume | governed files, any format | `/Volumes/bazaarkart/raw/landing/` |
+= Parquet files plus a log that says which files make up the table.
 
 == mcq q1
-Which object governs non-tabular files with catalog permissions?
-opt: A widget
-opt: A managed table
-opt: A view
-opt: A volume
-ans: D | Volumes hold files under Unity Catalog governance.
-
-== mcq q2
-You `DROP TABLE bronze.clicks`, an external table. What happens to the files on S3?
-opt: They are converted to Delta
-opt: They are deleted
-opt: They stay; only the table definition is removed
-opt: They move to a trash folder in Databricks
-ans: C | External tables leave the data where it is.
-
-== section Compute
-
-== real autorickshaw | The meter keeps running
-Asking the auto to wait outside all day = All-purpose cluster left on
-Book, ride, pay, done = Job cluster
-"Bhaiya, leave after 20 minutes" = Auto-termination
-Paying for the wait, not the ride = Idle hours on the bill
-> An idle cluster is an auto waiting outside with the meter on.
-
-== slide All-purpose compute against job compute
-<<
-### All-purpose cluster
-- Started by you for interactive work in notebooks
-- Shared by several users and notebooks
-- Stays up until it auto-terminates after idle minutes
-- Costs more per hour
-||
-### Job cluster
-- Created when a scheduled job starts, deleted when it ends
-- Runs one workload, isolated
-- Cheaper per hour
-- What production pipelines use
->>
-~ There are also serverless compute and SQL warehouses for SQL and BI work.
-
-== slide Choosing a cluster
-| Setting | Meaning | For our labs |
-| Runtime version | Spark, Scala, Python and library versions | latest LTS |
-| Worker type | memory and cores per machine | smallest general purpose |
-| Workers / autoscaling | fixed count or a min to max range | 1 to 2, autoscale |
-| Auto-termination | stop after idle minutes | 20 minutes |
-| Access mode | who can attach and how they are isolated | standard (shared) or dedicated |
+What does a lakehouse add to a data lake?
+opt: A table layer with transactions, schema enforcement and versioning over open files
+opt: A row-oriented format
+opt: An in-memory cache only
+opt: Proprietary storage
+ans: A | The open files stay; the table format adds the guarantees.
 
 == key
-Develop on all-purpose compute; run production on job compute. Auto-termination is not optional on a student budget: an idle 4-node cluster left on over a weekend costs more than the whole lab.
+Warehouse, lake and lakehouse are trade-offs, not generations. Many companies still use a warehouse for finance reporting. The lakehouse wins when one copy of the data has to serve many kinds of work.
+
+== section Parquet and columnar storage
+
+== slide Row layout against column layout
+<<
+### Row-oriented (CSV, most OLTP databases)
+```text
+1001,7,2026-03-03,DELIVERED,Pune,1299
+1002,9,2026-03-03,CANCELLED,Delhi,450
+1003,7,2026-03-04,DELIVERED,Pune,899
+```
+Good for: reading or writing one whole order.
+||
+### Column-oriented (Parquet)
+```text
+order_id: 1001 1002 1003
+city:     Pune Delhi Pune
+amount:   1299 450 899
+```
+Good for: summing one column over millions of rows.
+>>
+
+== slide What Parquet does for analytics
+- **Column pruning**: read only the columns a query names
+- **Compression**: similar values sit together, so Snappy or Zstd shrink them 3 to 10 times
+- **Encoding**: dictionary encoding turns repeated cities into small integers
+- **Statistics**: min and max per column per row group let readers skip whole blocks
+- **Schema in the file**: types travel with the data
+~ A row group is a block of rows, typically 128 MB, inside one Parquet file.
+
+== mcq q2
+Why does a Parquet scan of `SUM(amount)` read far less than a CSV scan?
+opt: CSV cannot store numbers
+opt: Parquet files are encrypted
+opt: Parquet reads only the needed column, and that column is compressed
+opt: Parquet keeps data in memory
+ans: C | Column pruning plus compression.
+
+== predict How much is read?
+```sql
+SELECT SUM(amount) FROM orders WHERE order_date = '2026-03-03';
+-- orders: 22 columns, 3 years, 180 GB as CSV, 38 GB as Parquet
+```
+= CSV: all 180 GB. Parquet, unpartitioned: 2 columns of 38 GB, about 4 GB, minus skipped row groups
+Parquet reads only `amount` and `order_date`. Partitioning by date (next section) cuts it to one day's files.
+
+== section File layout and partitioning
+
+== def Partitioned table (directory partitioning)
+A table whose files are stored in one folder per value of a partition column. A filter on that column lets the reader skip whole folders.
+```text
+orders/
+  order_date=2026-03-01/part-0000.parquet
+  order_date=2026-03-02/part-0000.parquet
+  order_date=2026-03-03/part-0000.parquet
+```
+= `WHERE order_date = '2026-03-03'` reads one folder. This is partition pruning.
+
+== slide Writing a partitioned table
+```python
+(orders_clean
+   .write
+   .partitionBy("order_date")
+   .mode("overwrite")
+   .parquet("/Volumes/bazaarkart/lab/files/orders_by_date/"))
+```
+In the plan:
+```text
+FileScan parquet ... PartitionFilters: [isnotnull(order_date), (order_date = 2026-03-03)]
+```
 
 == mcq q3
-A nightly pipeline should run on which compute?
-opt: A job cluster created for each run
-opt: The SQL editor
-opt: A laptop
-opt: An all-purpose cluster left running
-ans: A | Job compute is isolated, cheaper and exists only while the job runs.
+Which plan line shows partition pruning?
+opt: `ReadSchema: struct<amount:double>`
+opt: `PartitionFilters: [(order_date = 2026-03-03)]`
+opt: `PushedFilters: [EqualTo(city,Pune)]`
+opt: `Exchange hashpartitioning(order_date, 200)`
+ans: B | PartitionFilters means whole folders are skipped.
 
-== predict Where does the cost go?
-```text
-All-purpose cluster, 4 workers, started 10 AM Friday
-Notebook work finished 11 AM
-Auto-termination: disabled
-```
-= 59 idle hours until Monday 9 AM
-A 20-minute auto-termination would have cost 20 minutes of idle time instead.
-
-== section Running a Spark workload in Databricks
-
-== slide Porting the Lecture 9 notebook
-| On your laptop | In Databricks |
-| `SparkSession.builder...getOrCreate()` | delete it: `spark` exists |
-| `spark.read.csv("data/orders.csv")` | `spark.read.table("bazaarkart.bronze.orders")` or a volume path |
-| `df.write.parquet("out/x/")` | `df.write.saveAsTable("bazaarkart.silver.x")` |
-| `df.show()` | `display(df)` |
-| `pip install` in a terminal | `%pip install` in a cell, or cluster libraries |
+== slide Choosing a partition column
+| Good partition column | Bad partition column |
+| Filtered in most queries (date) | Rarely filtered |
+| Low to medium number of values: days over years | Very many values: `order_id`, `customer_id` |
+| Each partition holds at least about 1 GB | Thousands of partitions of a few KB |
+| Values do not change | Values that are updated |
+> For BazaarKart: partition order facts by `order_date`. Never by `customer_id`: 21,000 tiny folders, and most queries do not filter on it.
 
 == mcq q4
-What does `display(df)` do that `df.show()` does not?
-opt: Runs on the driver only
-opt: Shows a sortable table with built-in charts in the notebook
-opt: Caches the DataFrame
-opt: Writes the DataFrame to a table
-ans: B | display is the Databricks notebook renderer.
+Which column is the best partition column for the BazaarKart orders table?
+opt: `order_id`
+opt: `customer_id`
+opt: `amount`
+opt: `order_date`
+ans: D | It is filtered in most queries and has a moderate number of values with sizable partitions.
 
-== slide Files in volumes
-```python
-dbutils.fs.ls("/Volumes/bazaarkart/raw/landing/orders/")
-raw = (spark.read
-       .option("header", True)
-       .schema(order_schema)
-       .csv("/Volumes/bazaarkart/raw/landing/orders/2026-03-03/"))
-raw.write.mode("append").saveAsTable("bazaarkart.bronze.orders")
-```
-~ Volumes give files the same catalog permissions as tables. Older workspaces use `dbfs:/` paths, which are being phased out.
-
-== slide Organising the work
-- One Git folder per project, linked to GitHub: commit from the workspace
-- Notebooks for exploration; Python files and small notebooks for pipeline steps
-- Parameters with widgets, so one notebook runs for any date
-```python
-dbutils.widgets.text("run_date", "2026-03-03")
-run_date = dbutils.widgets.get("run_date")
-```
-> A notebook that only works with the dates typed into its cells cannot be scheduled. Lecture 21 schedules ours.
+== real coins | Paying Rs 10,000 in one-rupee coins
+Ten thousand coins = Thousands of tiny files
+Counting takes longer than shopping = Opening files costs more than reading
+Twenty notes of Rs 500 = A few files of 128 MB to 1 GB
+Exchange coins at the bank = OPTIMIZE compacts small files
+> Same amount of money. Very different amount of work.
 
 == mcq q5
-Why parameterise the run date with a widget?
-opt: To hide the date from users
-opt: So the notebook runs faster
-opt: Because Databricks forbids hard-coded dates
-opt: So the same notebook can be scheduled for any date without editing code
-ans: D | Parameters make the notebook a reusable, schedulable step.
+A table partitioned by `customer_id` has 21,000 folders of about 40 KB each. What is the main problem?
+opt: Small files: opening and listing dominate, and most queries do not filter on customer_id
+opt: Parquet does not allow more than 1,000 partitions
+opt: It cannot be read by Spark
+opt: Customer data must not be partitioned
+ans: A | Too many tiny files and a partition column that queries rarely use.
 
-== handson 12 Port the pipeline to Databricks
-where: course workspace, your folder, notebook `01_port_pipeline` · start in class, finish at home
-1. Start (or attach to) the lab cluster. Check the runtime version and number of workers.
-2. Upload the five BazaarKart files into your volume: `/Volumes/bazaarkart/raw/<your_id>/`.
-3. Read `orders` and `order_items` from the volume with explicit schemas.
-4. Run your Lecture 9 cleaning and `order_lines` code. Save both as tables in your schema.
-5. Open the Spark UI from the cluster page and find the job that wrote `order_lines`.
+== section Measuring the layouts
+
+== handson 12 CSV, Parquet and partitioned Parquet
+where: notebook `storage_layout`, cells under "Measure" · start in class, finish at home
+1. The first cell wrote three copies of 1 year of orders: CSV, Parquet, Parquet partitioned by `order_date`.
+2. For each copy, record total size and number of files with `dbutils.fs.ls` (the helper `folder_stats` sums them).
+3. Run Query A, revenue for one day, on each copy. Record time and "files read" from the SQL tab of the Spark UI.
+4. Run Query B, revenue per city for the whole year, on each copy. Record the same.
+5. Write which layout you would choose for BazaarKart and why, citing two numbers.
 ```python
-lines.write.mode("overwrite").saveAsTable(f"bazaarkart.{user}.order_lines")
+for name, path in layouts.items():
+    df = spark.read.format(fmt[name]).load(path)
+    bench(name, lambda: df.filter("order_date = '2026-03-03'").agg(F.sum("amount")))
 ```
-@ Two tables visible in Catalog Explorer with the same row counts as your laptop run.
+@ A filled table of size, files, and time and files read for both queries, with a two-sentence decision.
 answers: Extra slides A2
 
+== slide What you should see
+| Layout | Size | Query A (one day) | Query B (whole year) |
+| CSV | largest | reads everything | reads everything |
+| Parquet | about 4 to 5 times smaller | reads 2 columns of all files | reads 2 columns of all files |
+| Partitioned Parquet | same as Parquet, more files | reads one folder | reads 2 columns of all files, a little slower from many files |
+> Partitioning helps queries that filter on the partition column, and costs a little for those that do not.
+
 == takeaways
-Databricks runs managed Spark with notebooks, catalogs, compute and schedules in one workspace.
-Tables are addressed as catalog.schema.table; managed tables own their data, external tables do not.
-Use all-purpose compute for development and job compute for production; always set auto-termination.
-Port code by removing session setup, reading tables or volumes, and writing with saveAsTable.
+Warehouses enforce structure, lakes store cheap open files, lakehouses add a table layer to open files.
+Parquet is columnar: pruning, compression and statistics make analytical scans read far less.
+Partition by a column most queries filter on, with few enough values for large files.
+Too many small files is a performance bug; aim for 128 MB to 1 GB per file.
 
 == thanks
-- Finish the port: two tables in your schema, row counts checked (20 min)
-- Link your workspace folder to your GitHub repo and push (10 min)
-- Read R3 Ch. 1 (25 min)
-next: Lecture 14: Lakehouse storage design.
+- Storage-layout decision note backed by your scan measurements: one page (30 min)
+- Read T3 Ch. 1 (20 min)
+next: Lecture 14: Delta Lake: the transaction log and schemas.
 
 == appendix
 
-== slide A1. dbutils you will use
-```python
-dbutils.fs.ls(path)                 # list files
-dbutils.fs.cp(src, dst, recurse=True)
-dbutils.fs.rm(path, recurse=True)   # careful
-dbutils.widgets.text("name", "default")
-dbutils.widgets.get("name")
-dbutils.notebook.run("child_nb", 600, {"run_date": "2026-03-03"})
-```
+== slide A1. Compression codecs
+| Codec | Speed | Ratio | Default in |
+| Snappy | very fast | moderate | Spark Parquet |
+| Zstd | fast | high | newer Databricks runtimes for Delta |
+| Gzip | slow | high | legacy pipelines |
+| None | fastest write | none | debugging only |
 
 == slide A2. Check values for the hands-on
-| Item | Value |
-| `bronze` orders rows | 50,000 |
-| `orders_clean` rows | 49,631 |
-| `order_lines` rows | 1,37,380 |
-| Jobs for the `order_lines` write | 1 to 3 depending on AQE |
+| Layout | Size | Files | Query A files read | Query B files read |
+| CSV | about 14 GB | about 110 | all | all |
+| Parquet | about 3 GB | about 24 | all (row groups skipped partly) | all |
+| Partitioned Parquet | about 3.1 GB | 365 or more | 1 folder | all |
+~ One year of the synthetic history. Your sizes depend on the generator seed.
 
-== slide A3. Laptop to Databricks cheat sheet
-| Laptop | Databricks |
-| `pyspark` shell | notebook attached to a cluster |
-| `localhost:4040` | Spark UI link on the cluster page |
-| `spark-submit job.py` | a job task of type Python script |
-| local folder | volume or table |
-| `git commit` in a terminal | Git folder, Commit and push |
-
-== watch
-Dropping a **managed** table deletes its data. Dropping an **external** table deletes only the metadata; the files stay at their path. Know which one you are dropping.
-
-== recap
-? Explain | Why does Databricks use catalog.schema.table instead of just a table name?
-! Many teams share one workspace. The catalog and schema give each table a unique, governed address and let permissions be set at each level.
-? Apply | Write the full name of the clean orders table in the silver schema of the bazaarkart catalog.
-! `bazaarkart.silver.orders_clean`
+== slide A3. Measuring a folder
+```python
+def folder_stats(path):
+    files, total = 0, 0
+    for f in dbutils.fs.ls(path):
+        if f.isDir():
+            n, s = folder_stats(f.path); files += n; total += s
+        else:
+            files += 1; total += f.size
+    return files, total
+```
 
 == watch
-Notebooks make it easy to run cells out of order. A notebook that works only because cell 7 ran before cell 3 will fail as a job. Before you commit, use **Run all** on a fresh cluster.
+The small-files problem: too many partitions or too many writes give thousands of files of a few KB. Listing and opening each file costs more than reading it. Aim for files of 128 MB to 1 GB. Delta's OPTIMIZE compacts them (Lecture 15).
+
+== slide Other layout tools
+| Tool | What it does | Where |
+| Partition pruning | skip folders | partitioned tables |
+| Data skipping | skip files using min/max stats | Delta, Parquet |
+| Z-ordering | co-locate rows with similar values of several columns, so stats skip better | Delta `OPTIMIZE ... ZORDER BY` |
+| Liquid clustering | Databricks layout that replaces partitioning and Z-order, changeable later | Delta on Databricks |
+~ For new Databricks tables, liquid clustering is the recommended default. We still teach partitioning because every engine understands it.
 
 == checkpoint Checkpoint 1
-? Think | Your notebook works when you run it, but fails for a classmate with "table not found". Name two likely reasons.
-! The code uses your schema name or a path typed into a cell, or the classmate lacks permission on your schema. Use parameters for names and grant access (Lecture 21).
+? Think | Marketing mostly asks for "revenue per city for a date range". Would you add city as a second partition column?
+! Probably not: 365 days x 40 cities is 14,600 folders per year, many tiny. Keep date partitions and let file statistics or Z-ordering on city skip within a day.
 
 == explore
-+ Databricks Certified DE Associate Study Guide Ch. 1 | Workspace, clusters, notebooks and Git folders, with exam-style questions.
-+ Databricks Academy: Get Started with Data Engineering | Free self-paced course on the same workspace. | https://www.databricks.com/learn/training
-+ Databricks Free Edition | Sign up to practise outside the course workspace. | https://www.databricks.com/learn/free-edition
++ Fundamentals of Data Engineering Ch. 6 | Storage abstractions: warehouse, lake, lakehouse, and object storage underneath.
++ Delta Lake: The Definitive Guide Ch. 1 | Why the lakehouse format was created, from the team that built it.
++ Liquid clustering | Databricks' newer alternative to partitioning and Z-order. | https://docs.databricks.com/aws/en/delta/clustering
 
 === worksheet
-sub: The pipeline on Databricks
-starter: Starter: course workspace, folder `starter/etl-s09/`, and your volume `/Volumes/bazaarkart/raw/<your_id>/`.
+sub: The storage-layout decision
+starter: Starter: workspace notebook `starter/etl-s10/storage_layout` and the helper `folder_stats`.
 
-## Part 1. Find your way around
-Fill the table from the workspace.
-| Item | Where you found it | Value |
-| Runtime version of the lab cluster | Compute | |
-| Auto-termination minutes | | |
-| Number of workers or the autoscale range | | |
-| Schemas in the `bazaarkart` catalog | Catalog Explorer | |
-ex 2 | 1.1 (2 min) One difference between all-purpose and job compute that matters for cost:
+## Part 1. Lake, warehouse or lakehouse
+| Need | Best fit | Why |
+| Finance reports in SQL, strict schema, small data | warehouse | structured, BI-first |
+| Keep raw clickstream JSON for 5 years cheaply | | |
+| One copy of orders for BI dashboards and an ML model | | |
+ex 2 | 1.1 (2 min) Two things that went wrong in plain data lakes and that a table format fixes:
 
-## Part 2. Data objects
-| Object | Managed or external, table or view or volume |
-| `bazaarkart.bronze.orders` | |
-| `bazaarkart.bronze.clicks` | |
-| `/Volumes/bazaarkart/raw/landing` | |
-| `bazaarkart.gold.v_daily_revenue` | |
-ex 2 | 2.1 (2 min) What happens to the data when each of the first two is dropped?
+## Part 2. Columnar storage
+ex 2 | 2.1 (2 min) A query sums `amount` for one day over a 22-column table. Which parts of a Parquet file does it read, and which does it skip?
 
-## Part 3. Port the pipeline
-| Laptop line | Databricks line you wrote |
-| `SparkSession.builder.getOrCreate()` | |
-| `spark.read.csv("data/orders.csv", ...)` | |
-| `lines.write.parquet("out/order_lines/")` | |
-| Table | Rows on laptop | Rows in Databricks |
-| `orders_clean` | | |
-| `order_lines` | | |
-check | Both tables are visible in Catalog Explorer under your schema.
+## Part 3. Measure the layouts
+| Layout | Size | Files | Query A time | Query A files read | Query B time | Query B files read |
+| CSV | | | | | | |
+| Parquet | | | | | | |
+| Partitioned Parquet | | | | | | |
+check | Your table has all 15 numbers, and you can show the PartitionFilters line for Query A.
 
-## Part 4. Make it schedulable
-ex 2 | 4.1 (3 min) Add a `run_date` widget and use it to read one day's folder. Paste the two lines.
-ex 2 | 4.2 (2 min) Run all on a fresh cluster. Did it work first time? If not, what was out of order?
+## Part 4. Decide
+ex 4 | 4.1 (5 min) Storage-layout decision note: which layout for BazaarKart orders, which partition column, and why. Cite at least two of your measurements and one trade-off.
+ex 2 | 4.2 (2 min) Why not partition by `customer_id` as well?
 
 #### If you finish early
-ex 2 | 4.3 Open the Spark UI for the `order_lines` write. Compare the stage count with your laptop trace from Lecture 5.
+ex 2 | 4.3 Write the partitioned copy with `.repartition("order_date")` before `partitionBy`. How did the number of files change, and why?
 
 #### Final check
 exlist
-1. The three levels of a table name and what each groups:
-2. Managed against external table, in one sentence each:
-3. Two changes you made to port the notebook from a laptop:
+1. One difference each between a warehouse, a lake and a lakehouse:
+2. Three features of Parquet that make analytical scans fast:
+3. Two rules for choosing a partition column:
 
 ## Notes
-- Tables: `catalog.schema.table`. Volumes: `/Volumes/catalog/schema/volume/path`.
-- Managed tables own their data; external tables point at a path you own.
-- All-purpose compute for development; job compute for production; always set auto-termination.
-- In notebooks: `spark`, `dbutils` and `display` already exist.
+- Lakehouse = open files in object storage + a table format with transactions and schema.
+- Parquet: columnar, compressed, with min/max statistics per row group.
+- Partition pruning skips folders: `PartitionFilters` in the plan.
+- Aim for files of 128 MB to 1 GB; avoid thousands of tiny partitions.

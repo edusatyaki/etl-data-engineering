@@ -1,229 +1,186 @@
-title: Partitions, shuffles and broadcast joins
+title: Data skew and salting
 lecture: 10
 co: CO2
 reading: T2 Ch. 7; R2 Ch. 8
 
 == attendance 3
-Open the notebook. It generates a skewed copy of the order items, so give it two minutes:
-```bash
-cd etl-course/starter/etl-s07
-jupyter lab joins_skew.ipynb
-```
+Sit with the same partner as last class.
+1. Open the same starter folder as in the last lecture.
+2. Keep your Lecture 9 worksheet beside you.
+3. Compare one answer with your partner.
 
 == homework
 sub: Post-class items from Lecture 9
-[] Transformation notebook with four tables
-[] One UDF rewritten with built-ins
-[] R2 Ch. 8, Joins
-> How many rows did your `order_lines` have? If it was more than 1,37,380, we find out why today.
+[] Force a sort-merge join and a broadcast join on the same query, and save both plans
+[] Read T2 Ch. 7, the sections on joins
+> One thing that did not work? Say it now. Someone else had the same problem.
 
-== story diwali | 4 minutes in January, 47 at Diwali
-where: Diwali sale, day 1 · 11 PM
-Arjun: The sale is a hit! Where is my category report?
-Kabir: Still running. It normally takes four minutes. It has been forty-seven.
-Joseph: Same code?
-Meera: Same code, same cluster. The shape of the data changed. Let us open the Spark UI.
-> Two lectures, one slow job. Today: partitions and joins.
+== story warehouse | One seller, four lakh boxes
+where: Diwali sale, day 2 · dispatch area
+Joseph: One seller got four lakh orders today. My other sellers are bored.
+Kabir: That is exactly what my Spark job looks like! 199 tasks done, one still running.
+Joseph: So what do you do? I put sixteen people on that one seller.
+Meera: And that, Joseph, is called salting.
+> Spot the one task that keeps everybody waiting.
 
-== statement
-The fastest shuffle is the one you *never run*.
+== section Data skew
 
-== slide The slow job
-kicker: One slow job, two lectures
-BazaarKart's daily "revenue by category and seller" job took 4 minutes in January. During the Diwali sale it took 47 minutes and then failed.
-- Same code, same cluster
-- Items for one mega-seller grew 30 times during the sale
-- The Spark UI shows one task in the join stage running for 40 minutes
-> This lecture and the next are about finding and fixing exactly this.
+== real crowded_train | One coach packed, the next one half empty
+Coaches = Partitions
+Everybody boards near the staircase = A hot key
+The train leaves when the last person boards = The stage waits for its slowest task
+Adding more coaches does not help = More executors do not fix skew
+> The problem is not the number of people. It is that they all chose one coach.
 
-== section Repartition and coalesce
+== def Data skew
+Uneven distribution of rows across partitions, usually because a few key values have far more rows than the rest. The partition with the hot key becomes the slowest task.
+```text
+seller_id   items (Diwali day)
+S-0001      4,10,000   <- the mega-seller
+S-0002          2,100
+S-0003          1,900
+...
+```
+= One task gets 4 lakh rows; 199 tasks get about 2,000.
 
-== real toll | Lanes at the toll plaza
-Lanes = Partitions
-Open more lanes and re-queue every car = repartition: a full shuffle
-Close lanes, cars merge into the next one = coalesce: cheap merge
-One lane for the whole highway = coalesce(1): a traffic jam
-> Too few lanes, long queues. Too many lanes, empty booths you still pay for.
-
-== slide Controlling the number of partitions
-| Call | What it does | Shuffle? |
-| `df.repartition(64)` | exactly 64 partitions, rows spread evenly | yes, full shuffle |
-| `df.repartition(64, "city")` | 64 partitions, rows hashed by city | yes |
-| `df.coalesce(8)` | merges into 8 partitions, no rebalancing | no |
-| `spark.sql.shuffle.partitions` | partitions after every shuffle | sets the default |
-
-== slide When to use which
-<<
-### repartition
-- Too few partitions for your cores (a 1 GB file read as 2 partitions)
-- Badly uneven partitions after a filter
-- Before writing, to control files per partition key
-||
-### coalesce
-- Reduce the number of output files after a big filter
-- Cheap: just merges neighbouring partitions
-- Can create uneven partitions, and pulls parallelism down for the whole stage
->>
+== slide Spotting skew in the Spark UI
+- Stage page, **Summary Metrics**: compare the Max with the 75th percentile of Duration and Shuffle Read Size
+- One or two tasks far slower than the rest, often with spill to disk
+- The stage sits at 199 of 200 tasks for most of its time
+| Metric | Min | Median | 75th | Max |
+| Duration | 0.4 s | 1.1 s | 1.3 s | 38 min |
+| Shuffle read | 1 MB | 3 MB | 3 MB | 2.1 GB |
 
 == mcq q1
-Which call reduces the number of output files without a shuffle?
-opt: `distinct()`
-opt: `coalesce(8)`
-opt: `repartition(8)`
-opt: `orderBy("city")`
-ans: B | coalesce merges existing partitions without moving rows across the network.
-
-== predict How many files?
-```python
-(orders.filter(F.col("city") == "Pune")   # 400 input partitions
-       .write.parquet("out/pune/"))
-```
-= 400 files, most of them tiny
-Writing keeps the partition count. A filter that keeps 2 percent of rows still has 400 partitions. Add `.coalesce(4)` before the write.
+In the Spark UI, Max task duration is 30 minutes and the 75th percentile is 2 seconds. What is the most likely cause?
+opt: The cluster manager is down
+opt: Column pruning failed
+opt: Data skew: one partition has far more rows
+opt: Too many executors
+ans: C | A huge gap between max and 75th percentile is the classic skew signature.
 
 == mcq q2
-Why is coalesce(1) dangerous on big data?
-opt: One core must do all the work
-opt: It encrypts the file
-opt: It deletes rows
-opt: It needs a UDF
-ans: A | One partition means one task on one core. Everything else waits.
+199 tasks finish in 2 seconds. One runs for 38 minutes. How long is the stage?
+opt: 199 times 2 seconds
+opt: About 12 seconds (the average)
+opt: 2 seconds
+opt: 38 minutes
+ans: D | A stage finishes only when its slowest task finishes.
 
-== watch
-`coalesce(1)` to get "one nice file" forces the whole stage before it to run on one core. On the 3-year history, that is hours. Only coalesce small results to 1.
+== slide Fixes for skew
+| Fix | How | When |
+| Broadcast the other side | `broadcast(sellers)` | the other side is small |
+| AQE skew join | `spark.sql.adaptive.skewJoin.enabled=true` (default on) | sort-merge joins in Spark 3 |
+| Salting | add a random suffix to the hot key, replicate the other side | AQE is not enough or the operation is a groupBy |
+| Filter or split the hot key | process the hot key separately and union | one known giant key |
 
 == mcq q3
-products is 3 GB. Should you broadcast it to 40 executors?
-opt: Yes, if you also coalesce
-opt: Yes, broadcast is always faster
-opt: No: the driver must collect it and 120 GB would be sent over the network
-opt: No, because products has no key
-ans: C | Broadcast only small tables; 3 GB per executor is too big.
+The other side of the skewed join is small. What do you try first?
+opt: Deleting the big seller
+opt: Broadcast join
+opt: Buying more machines
+opt: Salting
+ans: B | Broadcast removes the shuffle, so the hot key never piles up. Salt only as a last step.
 
-== section Shuffles and broadcast joins
+== real security_lanes | Split one long queue into many lanes
+One flight, a thousand passengers = One hot key
+"Lanes 1 to 16, any lane is fine" = Add a random salt from 0 to 15
+Every lane needs its own scanner = Copy the small side 16 times
+More lanes, more scanners to buy = Keep N small
+> Salting is opening more lanes for the same flight.
 
-== real newspapers | Deliver the paper, do not move the city
-Print one small copy for each home = Broadcast the small table
-Everyone travels to one library to read = Shuffle the big table
-A paper is thin, so copying is cheap = Small table under 10 MB
-Try delivering an encyclopedia daily = Broadcasting a 3 GB table
-> Copy the small thing to everyone. Leave the big thing where it is.
-
-== slide Sort-merge join
-flow: orders::shuffle by order_id, items::shuffle by order_id > Sort::both sides > Merge::matching keys > Result
-- Both sides are shuffled so that equal keys land in the same partition
-- Each partition is sorted, then merged
-- Works for any size; costs two shuffles
-~ Physical plan: `SortMergeJoin` with an `Exchange hashpartitioning` under each side.
-
-== def Broadcast hash join
-The small table is copied whole to every executor. Each executor joins its own partitions of the big table locally, so the big table is never shuffled.
-```python
-from pyspark.sql.functions import broadcast
-items.join(broadcast(products), "product_id")
+== slide Salting, step by step
+```python sm
+N = 16
+items_s = items.withColumn("salt", (F.rand() * N).cast("int"))
+sellers_s = sellers.crossJoin(spark.range(N).withColumnRenamed("id", "salt"))
+joined = items_s.join(sellers_s, ["seller_id", "salt"])
 ```
-= Physical plan: `BroadcastHashJoin` and `BroadcastExchange` on products only.
-
-== slide Shuffle against broadcast
-| | Sort-merge | Broadcast hash |
-| Big table shuffled | yes | no |
-| Small table moved | shuffled | copied to every executor |
-| Size limit | none | small side must fit in executor and driver memory |
-| Auto threshold | | `spark.sql.autoBroadcastJoinThreshold`, 10 MB |
-| BazaarKart fit | items with orders | items with products (2,400 rows) |
+- The hot seller's rows spread across 16 partitions instead of 1
+- The other side is copied 16 times, so keep N small
+> Salt only after AQE and broadcast have failed. It makes the code harder to read.
 
 == mcq q4
-Why is a broadcast join faster than a sort-merge join for items and products?
-opt: It skips the join keys
-opt: The big table is never shuffled; only the small one is copied to executors
-opt: It writes less output
-opt: It uses more executors
-ans: B | Removing the shuffle of the big side is the whole gain.
+What does salting do?
+opt: Adds a random suffix to a hot key so its rows spread over several partitions
+opt: Encrypts the join key
+opt: Sorts the join keys
+opt: Removes null keys
+ans: A | The hot key is split; the other side is replicated once per salt value.
 
-== key
-Broadcast whenever one side is small: dimension tables such as products, cities, sellers. It turns a two-shuffle join into a no-shuffle join. AQE can switch to broadcast at runtime when it sees a side is small.
-
-== watch
-Broadcasting a big table is worse than shuffling it: the driver collects it first, then sends a copy to every executor. A 2 GB "small" table on 50 executors is 100 GB of network traffic and often a driver out-of-memory error.
-
-== predict Which join will Spark pick?
+== handson 15 Fix the slow seller join
+where: `starter/etl-s07/joins_skew.ipynb` · start in class, finish at home
+1. Run the baseline: skewed items joined to sellers (not broadcast), revenue per seller. Record the time and the max task duration.
+2. Read the plan: which join strategy did Spark use?
+3. Turn AQE off, rerun, and compare. Turn it back on.
+4. Rerun with `broadcast(sellers)`. Record the time and plan.
+5. Rerun with salting (N = 8) instead. Record the time.
 ```python
-items      # 1,38,400 rows, about 6 MB
-orders     # 50,000 rows, about 2 MB
-items.join(orders, "order_id").explain()
+spark.conf.set("spark.sql.adaptive.enabled", "false")   # step 3 only
+spark.conf.set("spark.sql.autoBroadcastJoinThreshold", "-1")  # force sort-merge
 ```
-= BroadcastHashJoin
-Both are under the 10 MB threshold, so the smaller side (orders) is broadcast. On the full history (orders about 40 GB) it would be a SortMergeJoin.
+@ A table with time, max task duration and join strategy for each of the four runs.
+answers: Extra slides A1
 
-== mcq q5
-Items: 13 crore rows. Products: 2,400 rows. Best join?
-opt: Sort-merge join
-opt: Broadcast the items table
-opt: Cross join
-opt: Broadcast the products table
-ans: D | Copy the tiny table to every executor and the big one never moves.
-
-== handson 8 Worksheet sprint
-where: today's worksheet, on paper, in pairs
-1. Repartition or coalesce
-2. Join strategies
-@ Every table filled, and one answer you can explain to the next pair.
+== checkpoint Checkpoint 1
+? Think | Broadcasting sellers fixed the join. A week later the job is slow again in a groupBy on seller_id. Why did broadcast not help there?
+! A groupBy has no small side to broadcast: every item of the hot seller still goes to one partition. Partial aggregation helps a lot for sums; for skew it may still need salting with a two-step aggregation.
 
 == takeaways
-repartition shuffles to set an exact count; coalesce merges cheaply to fewer partitions.
-Sort-merge joins shuffle both sides; broadcast joins shuffle neither when one side is small.
+Skew shows as one task far slower than the 75th percentile; the stage waits for it.
+Fix skew with broadcast, AQE skew handling, or salting, in that order.
+
+== mcq q5
+Will adding 10 more executors fix a skewed join?
+opt: Yes, always
+opt: Only on Fridays
+opt: Yes, if they have more disk
+opt: No, the hot key still goes to one task
+ans: D | One key lands in one partition, and one partition is one task on one core.
+
+== statement
+Next lecture: proving a change made things faster. *Caching, the Spark UI and benchmarking*.
 
 == explore
-+ Learning Spark Ch. 7 | A family of Spark joins: broadcast, shuffle hash, sort-merge and when Spark chooses each.
-+ AQE in Spark 3 | How coalescing partitions, switching joins and skew handling work at runtime. | https://spark.apache.org/docs/latest/sql-performance-tuning.html#adaptive-query-execution
++ Spark: The Definitive Guide Ch. 8 | Communication strategies for joins, with diagrams.
 
 == thanks
-- Force a sort-merge join and a broadcast join on the same query, and save both plans (20 min)
-- Read T2 Ch. 7, the sections on joins (20 min)
-next: Lecture 11: Data skew and salting.
+- Finish the four-run table in the notebook (20 min)
+- Start Graded assignment 1: baseline and optimised pipeline, due before Lecture 12 (see Lecture 11)
+- Read T2 Ch. 7 sections on joins (20 min)
+next: Lecture 11: Spark performance tuning.
 
 == appendix
 
-== slide A1. Join hints
-```python
-items.join(broadcast(products), "product_id")
-items.hint("broadcast").join(products, "product_id")
-spark.sql("SELECT /*+ BROADCAST(p) */ * FROM items i JOIN products p USING (product_id)")
-spark.sql("SELECT /*+ MERGE(o) */ * FROM items i JOIN orders o USING (order_id)")
-```
-
-== slide A2. Settings from today
-| Setting | Default |
-| `spark.sql.autoBroadcastJoinThreshold` | 10 MB (`-1` disables) |
-| `spark.sql.adaptive.enabled` | true |
-| `spark.sql.adaptive.skewJoin.enabled` | true |
-| `spark.sql.adaptive.skewJoin.skewedPartitionFactor` | 5 (times the median) |
-| `spark.sql.adaptive.coalescePartitions.enabled` | true |
+== slide A1. Check values for the hands-on
+| Run | Join strategy | Typical time on a laptop |
+| Baseline, AQE on, no broadcast | SortMergeJoin with skew split | 40 to 60 s |
+| AQE off | SortMergeJoin | 3 to 5 min |
+| Broadcast sellers | BroadcastHashJoin | 10 to 15 s |
+| Salted, N = 8 | SortMergeJoin on two keys | 50 to 80 s |
+~ Times vary; the order should match.
 
 === worksheet
 sub: The Diwali seller join
 starter: Starter files: `starter/etl-s07/`: `joins_skew.ipynb`, `data/items_skewed/` and `data/sellers.csv`.
 
-## Part 1. Repartition or coalesce
-| Situation | Your choice | Why |
-| 400 partitions after a filter that kept 2 percent of rows, before writing | coalesce | merges without a shuffle |
-| A 1 GB CSV read as 2 partitions on a 16-core cluster | | |
-| Write orders so each city's rows are together | | |
-ex 2 | 1.1 (2 min) Why is `coalesce(1)` on a large DataFrame dangerous?
+## Part 1. The four runs
+| Run | Time | Max task duration | 75th percentile duration | Join strategy |
+| Baseline | | | | |
+| AQE off | | | | |
+| Broadcast sellers | | | | |
+| Salted, N = 8 | | | | |
+ex 3 | 1.1 (4 min) Which fix would you ship, and why? Mention one risk of it.
 
-## Part 2. Join strategies
-| Join | Size of each side | Strategy you expect | Strategy in the plan |
-| items with products | | | |
-| items with orders | | | |
-| full history items with orders | 120 GB and 40 GB | | n/a |
-check | You can point to `BroadcastExchange` in one plan and two `Exchange hashpartitioning` in another.
+## Part 2. Spot the skew
+ex 2 | 2.1 (2 min) Copy the Summary Metrics row for Shuffle Read Size from the baseline join stage. Which value shows the skew?
+
+#### If you finish early
+ex 2 | 2.2 Revenue per seller with groupBy on the skewed data: try a two-step salted aggregation and compare times.
 
 #### Final check
 exlist
-1. When repartition is right and when coalesce is right:
-2. Why a broadcast join avoids shuffling the big table, and its size limit:
+1. How to recognise skew in the Spark UI, and the order of fixes you try:
 
 ## Notes
-- `repartition(n)` shuffles; `coalesce(n)` merges without a shuffle.
-- Sort-merge join: shuffle and sort both sides. Broadcast hash join: copy the small side to every executor.
-- `spark.sql.autoBroadcastJoinThreshold` is 10 MB by default.
+- Skew: max task far above the 75th percentile. Fix with broadcast, AQE skew join, then salting.

@@ -1,227 +1,321 @@
-title: Idempotent, atomic tasks and failure handling
+title: Pipeline reliability and observability
 lecture: 26
-co: CO4
-reading: T4 Ch. 3; T4 Ch. 12
+co: CO5
+reading: R5 Ch. 4; T4 Ch. 15
 
 == attendance 3
-Sit with the same partner as last class.
-1. Open the same starter folder as in the last lecture.
-2. Keep your Lecture 25 worksheet beside you.
-3. Compare one answer with your partner.
+Pull Lab 10. It adds a failure injector to your pipeline:
+```bash
+cd etl-course && git pull && cd starter/etl-s21
+make list-failures      # bad_file, late_data, failed_task, slow_job
+```
 
 == homework
 sub: Post-class items from Lecture 25
-[] Add retries, exponential backoff and a timeout to your DAG
-[] Start Graded assignment 3: DAG with a backfill and a recovered failure
-[] Read T4 Ch. 3
-> One thing that did not work? Say it now. Someone else had the same problem.
+[] Data contract with an automated check suite
+[] R6 Ch. 5
+> Whose gate stopped Gold on 5 March? That was the pipeline protecting finance. Today: how would you have known at 2 AM?
 
-== story callcentre | Finance got the same email four times
-where: 2:20 AM, then 2:25, 2:35 and 2:55
-Farah: Your robot wrote to me four times. Each time with double the orders.
-Kabir: The task retried three times...
-Dev: And every retry added the rows again AND sent the mail again.
-Meera: Retries are on. Now let us make the task deserve them.
-> A retry must be boring.
+== story meeting | The CEO found it first
+where: Monday, 10:05 AM · one quiet phone call
+Farah: The CEO asked why the dashboard still shows Friday.
+Kabir: But no task failed! No alert came!
+Meera: Nothing failed because nothing ran. The scheduler was down all weekend.
+Joseph: In my warehouse, silence is the first alarm.
+> How do you notice something that did NOT happen?
 
-== section Idempotent tasks and failure handling
+== slide Monitoring against observability
+| Monitoring | Observability |
+| Did the job succeed? | Is the data right, and if not, why? |
+| Known failure checks | Signals that let you ask new questions |
+| Task states, CPU, memory | plus row counts, freshness, distributions, lineage |
+| Tells you something broke | Helps you find where and what |
+> R5 Ch. 4: data observability watches the data itself, not only the jobs that move it.
 
-== real upi | "Payment pending." Do you pay again?
-You scan and pay, the network drops = Task fails after doing its work
-You are scared to press Pay again = A non-idempotent task
-Same transaction number, charged only once = MERGE on a key
-The shop hears one "payment received" = One result, however many tries
-> A good payment system lets you retry without fear. So does a good task.
+== section Logs and metrics for health and freshness
 
-== def Idempotent task
-A task that leaves the target in the same state whether it runs once or several times for the same logical date.
-```text
-NOT idempotent: append rows for ds to orders
-NOT idempotent: write output/orders_{now}.parquet
-Idempotent:     overwrite partition order_date = ds
-Idempotent:     MERGE rows for ds on order_id
-```
-= T4 Ch. 3: atomicity and idempotency.
+== real cardash | Your car tells you before it stops
+Fuel gauge = Freshness
+Speedometer = Volume
+Temperature needle in the red = Distribution looks wrong
+Check-engine light = Schema change
+You do not open the engine every morning = Metrics, not manual checks
+> A driver without a dashboard finds out on the highway.
+
+== slide The five signals of data health
+| Signal | Question | BazaarKart metric |
+| Freshness | is it up to date? | hours since max `order_ts` in Gold |
+| Volume | is the amount normal? | rows loaded today vs 7-day average |
+| Schema | did the structure change? | columns and types vs the contract |
+| Distribution | do values look normal? | share of null city, mean order amount |
+| Lineage | what is affected? | downstream tables of a failed one |
 
 == mcq q1
-Which write is idempotent for a daily task?
-opt: Overwrite the partition `order_date = ds`
-opt: Write `orders_<current timestamp>.parquet`
-opt: Insert rows and ignore errors
-opt: Append the day's rows to the table
-ans: A | Overwriting exactly that day's partition gives the same result on every rerun.
+A run succeeded with 30 percent of the normal row count. What is the right reading?
+opt: All good: the run succeeded
+opt: The cluster was too small
+opt: Likely missing or late input; investigate before trusting Gold
+opt: Spark dropped rows
+ans: C | Volume anomalies on a green run are a classic silent failure.
 
-== slide Making tasks idempotent
-| Pattern | Example |
-| Write to a path derived from `ds` | `s3://.../landing/orders/ingest_date={{ ds }}/` |
-| Overwrite the partition, not append | `replaceWhere "order_date = '{{ ds }}'"` |
-| MERGE on a business key | Lecture 19 |
-| Delete-then-insert in one transaction | `DELETE WHERE d = ds; INSERT ...` inside a transaction |
-| Make side effects conditional | send the report email only if not already sent for ds |
+== slide Emit metrics from every run
+```python sm
+def record_run_metrics(table, ds, df, started):
+    m = df.agg(F.count("*").alias("rows"),
+               F.max("order_ts").alias("max_ts"),
+               F.avg("amount").alias("avg_amount"),
+               F.avg(F.col("city").isNull().cast("int")).alias("null_city_share")).first()
+    (spark.createDataFrame([(table, ds, m.rows, m.max_ts, m.avg_amount,
+                             m.null_city_share, time.time() - started)],
+        "table string, run_date string, rows long, max_ts timestamp, avg_amount double, null_city_share double, seconds double")
+     .write.mode("append").saveAsTable("bazaarkart.ops.pipeline_metrics"))
+```
+~ One small row per table per run. A month of history answers "is today normal?".
+
+== slide Structured logs
+### Hard to search
+```text
+done!!
+loaded stuff for today, looks ok
+ERROR something failed
+```
+### Easy to search
+```text xs
+02:14:09 INFO  stage=silver run_date=2026-03-04 rows_in=7143 rows_out=7102 quarantined=41
+02:14:10 ERROR stage=gold   run_date=2026-03-04 error=AnalysisException msg="amount not found"
+```
+> Every log line says which stage, which date and what numbers. Then "grep run_date=2026-03-04" tells the whole story of one day.
+
+== def Freshness check
+A check that the newest data in a table is recent enough for its consumers, run on a schedule separate from the pipeline itself.
+```sql
+SELECT DATEDIFF(current_date(), MAX(order_date)) AS days_behind
+FROM bazaarkart.gold.daily_city_revenue;
+-- alert if days_behind > 1 at 06:00
+```
+= It catches the failure the pipeline cannot report: the pipeline that never started.
 
 == mcq q2
-Which file name is safe for a daily task that may be retried?
-opt: orders_copy(2).parquet
-opt: orders_{current time}.parquet
-opt: orders/ingest_date={{ ds }}/
-opt: orders_final_new.parquet
-ans: C | The path comes from the logical date, so a retry writes to the same place.
-
-== real atm | The ATM: all or nothing
-Cash comes out and the account is debited = The task finishes completely
-No cash, no debit = The task has no effect
-Debit without cash = Half-written output
-The slip prints only at the end = Rename or commit as the last step
-> Nobody accepts "half a withdrawal". Do not accept half a file.
-
-== def Atomic task
-A task whose effect either happens completely or not at all; a failure halfway leaves no partial output.
-```python
-tmp = f"/data/landing/orders/_tmp_{ds}.json"
-final = f"/data/landing/orders/{ds}.json"
-download(url, tmp)
-validate(tmp)
-os.replace(tmp, final)   # atomic rename on a local file system
-```
-= Readers never see half a file. On S3, write a new object key; Delta commits atomically.
-
-== mcq q3
-Why write to a temporary file and rename it at the end?
-opt: Airflow requires it
-opt: So readers never see a partially written file: the output appears atomically
-opt: It makes the task faster
-opt: Renames compress the file
-ans: B | The final name appears only when the file is complete.
+The DAG did not run at all last night because the scheduler was down. Which check catches it?
+opt: A freshness check on Gold, scheduled separately
+opt: A task failure alert
+opt: A schema check
+opt: A Spark UI metric
+ans: A | No task ran, so no task can fail. Freshness sees the missing day.
 
 == key
-Retries, clears and backfills all rerun tasks. Atomic and idempotent tasks turn every one of those into a safe, boring operation instead of a data incident.
+A failed task alerts you. A pipeline that silently did not run, or ran on empty input and "succeeded", does not. Freshness and volume checks catch those.
 
-== slide Basic failure handling
-- **Alert**: `on_failure_callback` or a `one_failed` task sends Slack or email with the DAG, task, date and log link
-- **Fail loudly**: raise an exception on bad input; never catch and continue silently
-- **Timeouts**: `execution_timeout` so a hung task fails instead of blocking the run
-- **SLAs and freshness**: alert when Gold for yesterday is not ready by 06:00 (Lecture 30)
-```python
-def notify(context):
-    ti = context["task_instance"]
-    send_slack(f"FAILED {ti.dag_id}.{ti.task_id} for {context['ds']}: {ti.log_url}")
+== section Alerts, retries and recovery
+
+== real extinguisher | Practise before the fire
+Alarm rings with floor and room = Alert with stage, date and link
+Steps printed on the cylinder = Runbook
+Close the doors first = Contain: pause publishing
+Drill once a year = Inject failures on purpose
+Report afterwards, no blame = Blameless incident report
+> Nobody reads a manual during a fire. They follow four short steps.
+
+== slide Good alerts
+| Bad alert | Good alert |
+| "DAG failed" | "build_silver failed for 2026-03-04: AnalysisException amount not found. Log: link. Runbook: link" |
+| sent to a list of 40 people | sent to the on-call engineer and the team channel |
+| fires every night for a known warning | fires only on things someone must act on |
+| no severity | P1: finance Gold stale at 06:00; P3: quarantine above 1 percent |
+> Every alert should say what broke, for which date, how bad it is, and where to start.
+
+== mcq q3
+Which alert is most useful?
+opt: An email to everyone in the company
+opt: A daily "all good" message
+opt: "build_gold failed for 2026-03-04: KeyError city. Log and runbook links."
+opt: "Pipeline failed"
+ans: C | It says what, when, the error and where to start.
+
+== slide From failure to recovery
+1. **Detect**: alert from a failed task, a freshness check or a volume check
+2. **Triage**: which stage, which date, what error, what is affected downstream (lineage)
+3. **Contain**: stop or pause downstream publishing if needed; tell consumers
+4. **Fix**: code, data, configuration or the source
+5. **Recover**: clear and rerun from the failed stage for the affected dates
+6. **Learn**: write the incident report; add a check that would have caught it sooner
+
+== def Runbook
+A short document for one known failure: how to recognise it, how to confirm it, the exact steps to recover, and who to tell. Written in calm daylight for use at 2 AM.
+```text
+Runbook: Silver fails with "column not found"
+Symptom: build_silver failed; error AnalysisException ... not found
+Confirm: compare Bronze columns for run_date with contracts/orders_events.yaml
+Recover: 1. Contact owner (contract). 2. Add mapping or wait for fix.
+         3. Clear build_silver with downstream for affected dates.
+Tell:    #bk-data, finance-analytics if Gold delayed past 06:00
 ```
 
 == mcq q4
-A task gets bad input. What should it do?
-opt: Catch the error and continue
-opt: Write zeros
-opt: Sleep for an hour
-opt: Raise an error and fail
-ans: D | Fail loudly. A silent success with bad data is much harder to find.
+How should a wrong Gold number for one date be fixed?
+opt: Wait for the next run
+opt: UPDATE the Gold row by hand
+opt: Delete Gold
+opt: Fix the cause and rerun the pipeline from the failed stage for that date
+ans: D | The fix lives in code and history, and reruns are idempotent.
 
-== predict Is this task safe to retry?
-```python
-@task
-def load(ds=None):
-    df = read_landing(ds)
-    df.to_sql("orders", engine, if_exists="append")
-    send_email("finance@bk.in", f"{len(df)} orders loaded for {ds}")
-```
-= No, for two reasons
-A retry after the insert appends the rows again, and every retry emails finance. Write with delete-then-insert or MERGE for `ds`, and send the email in a separate task that runs once.
+== section Diagnosing failures from history
+
+== slide Where the evidence lives
+| Evidence | Where |
+| Which task failed, when, how many tries | Airflow grid view and task logs |
+| Spark errors, slow stages, skew | Databricks run page and Spark UI |
+| What the table looked like before | Delta `DESCRIBE HISTORY` and time travel |
+| What normal looks like | `ops.pipeline_metrics` over the last 30 days |
+| What is downstream | Unity Catalog lineage |
+
+== slide Reading run history
+| run_date | rows | max_ts | null_city_share | seconds |
+| 2026-03-01 | 7,021 | 03-01 23:59 | 0.008 | 412 |
+| 2026-03-02 | 6,988 | 03-02 23:58 | 0.009 | 398 |
+| 2026-03-03 | 7,143 | 03-03 23:59 | 0.008 | 405 |
+| 2026-03-04 | 2,310 | 03-04 11:02 | 0.007 | 160 |
+> 4 March succeeded, but with a third of the rows and nothing after 11 AM. A file arrived late. Success is not the same as correct.
+
+== slide The incident report
+| Section | Content |
+| Summary | what happened, impact, duration, in three lines |
+| Timeline | detection, triage, fix, recovery, with times |
+| Root cause | the real cause, not the symptom |
+| Impact | which tables, dates and consumers |
+| What went well, what did not | including how long detection took |
+| Actions | checks, alerts or code changes, each with an owner |
+> Blameless: describe the system that allowed the failure, not the person who triggered it.
 
 == mcq q5
-Where should the "send email to finance" step live?
-opt: At the top of the DAG file
-opt: Inside the load task
-opt: In its own task after the load
-opt: In the retry settings
-ans: C | Then a retry of the load never sends the email again.
+What makes an incident report blameless?
+opt: It lists no actions
+opt: It focuses on the system conditions that allowed the failure, not on who triggered it
+opt: It has no timeline
+opt: It is never shared
+ans: B | Blameless reports find system fixes and keep people honest.
 
-== handson 15 Retries, a backfill and a recovered failure
-where: `starter/etl-s18/dags/bazaarkart_daily.py` · start in class, finish at home
-1. Add retries (3, exponential, 2 minutes) and a 10-minute execution timeout to `default_args`.
-2. Make `load_bronze` idempotent: write to `ingest_date={{ ds }}` and overwrite, never append.
-3. Run a backfill for 2026-02-01 to 2026-02-28 with 4 active runs. The flaky server fails about 1 in 5 downloads: watch the retries in the logs.
-4. One day has a corrupt file on purpose. Find the failed run, fix the file (`make fix-feb17`), clear the task with downstream, and confirm it goes green.
-5. Rerun 2026-02-10 and check the row count in Bronze did not change.
-@ 28 green runs, a log showing a retry, a cleared and recovered run, and an unchanged count after the rerun.
+== handson 12 Inject, detect, recover
+where: Lab 10, your pipeline DAG, `ops.pipeline_metrics` · start in class, finish at home
+1. Add `record_run_metrics` at the end of Silver and Gold, and a separate freshness DAG that runs at 06:00.
+2. Run three normal days. Then inject `bad_file` for 2026-03-07, `late_data` for 2026-03-08 and `failed_task` for 2026-03-09.
+3. For each, write how you detected it (which alert or metric) and how long it took.
+4. Recover each by fixing and rerunning, never by editing tables.
+5. Pick one and write the incident report and runbook.
+@ Three detected and recovered failures, the metric or alert that caught each, and one incident report with a runbook.
 answers: Extra slides A2
 
-== checkpoint Checkpoint 1
-? Think | During the backfill, 2026-02-17 failed and every later day went ahead. With `depends_on_past=True`, what would have happened?
-! Every run after 17 February would have waited for 17 February's `load_bronze` to succeed. The backfill stalls until you fix and clear it. Correct for cumulative steps, painful otherwise.
-
 == takeaways
-Every rerun is safe only if tasks are idempotent (same result on rerun) and atomic (all or nothing).
-Fail loudly, time out hung tasks, and alert with the date and log link.
-
-== statement
-Next lecture: Airflow triggering *Spark and Databricks* jobs for the whole pipeline.
-
-== explore
-+ Airflow best practices | Official guidance on top-level code, idempotency and testing DAGs. | https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html
+Observe the data, not just the jobs: freshness, volume, schema, distribution, lineage.
+Emit a metrics row and structured logs from every run; history tells you what normal looks like.
+Alerts must say what broke, for which date, how bad, and where to start; freshness checks catch pipelines that never ran.
+Recover by rerunning from the failed stage, then write a blameless incident report and a runbook.
 
 == thanks
-- Graded assignment 3: DAG code with run logs showing a successful backfill and a recovered task failure. Due Sunday 11:59 PM (3 hours)
-- Read T4 Ch. 3 (25 min)
-next: Lecture 27: Orchestrating Spark and Databricks pipelines.
+- Incident report and runbook for one failure scenario (40 min)
+- Capstone proposal: use case, data sources and architecture, one page, due before Lecture 28
+- Read R5 Ch. 4 (25 min)
+next: Lecture 27: Streaming and Kafka: topics, consumer groups and offsets.
 
 == appendix
 
-== slide A1. Assignment 3 rubric
-| Criterion | Marks |
-| DAG structure: dependencies, parameters by `ds`, clear names | 2 |
-| Retries, timeouts and an alert on failure | 2 |
-| Backfill of February with logs showing retries | 2 |
-| Recovered failure: cause, fix, clear, green run | 2 |
-| Idempotency proof: rerun with unchanged counts | 2 |
-| Total | 10 |
-
-== slide A2. Check values for the hands-on
-| Item | Value |
-| DAG runs in the backfill | 28 |
-| Expected retried downloads | about 5 to 6 |
-| Failed day before the fix | 2026-02-17 |
-| Bronze rows for 2026-02-10 before and after rerun | 6,912 and 6,912 |
-
-== slide A3. Delete-then-insert in one transaction
-```python
-with engine.begin() as conn:          # commits on success, rolls back on error
-    conn.execute(text("DELETE FROM orders WHERE order_date = :d"), {"d": ds})
-    df.to_sql("orders", conn, if_exists="append", index=False)
+== slide A1. Incident report template
+```text
+Title:        Silver orders missing 70% of rows for 2026-03-08
+Severity:     P2 (finance Gold wrong for one day, fixed before 10 AM)
+Detected:     06:00 volume alert;  Resolved: 08:40
+Root cause:   source file for afternoon orders landed at 05:10, after the 02:00 run
+Impact:       gold.daily_city_revenue for 03-08 under-reported by 68%
+Actions:      [ ] volume gate at Silver (owner: A)   [ ] sensor waits for _SUCCESS (owner: B)
 ```
 
+== slide A2. Check values for Lab 10
+| Failure | Expected detection |
+| bad_file (2026-03-07) | Bronze schema check fails, task alert |
+| late_data (2026-03-08) | volume metric at 33 percent; freshness at 06:00 shows max_ts 11:02 |
+| failed_task (2026-03-09) | task failure alert after retries |
+
+== slide A3. Freshness DAG
+```python sm
+@dag(schedule="0 6 * * *", start_date=pendulum.datetime(2026, 3, 1, tz="Asia/Kolkata"), catchup=False)
+def bazaarkart_freshness():
+    DatabricksSqlOperator(
+        task_id="gold_is_fresh",
+        sql="SELECT assert_true(MAX(order_date) >= date_sub(current_date(), 1)) "
+            "FROM bazaarkart.gold.daily_city_revenue",
+        on_failure_callback=page_on_call)
+bazaarkart_freshness()
+```
+
+== watch
+Recovering by hand-editing tables ("I just ran an UPDATE in Gold") leaves no trace and is overwritten by the next run. Recover by rerunning the pipeline for the affected dates, so the fix is in the code and the history.
+
+== predict What happened on this day?
+```text
+run_date 2026-03-06: rows 7,090 (normal), seconds 2,940 (7x normal)
+Spark UI: one task in the join stage ran 41 minutes; median 9 s
+```
+= Data skew, not a failure
+Volume is normal; one task dominates. A seller or city spiked (a sale). Lecture 10 fixes apply; meanwhile the freshness alert at 06:00 tells you whether it is urgent.
+
+== checkpoint Checkpoint 1
+? Think | `late_data` did not fail any task. How did you catch it, and what would have caught it sooner?
+! The volume metric showed a third of normal rows and max_ts stopped at 11 AM. A volume check with a threshold (stop below 70 percent of the 7-day average) at the Silver gate would have caught it at 2 AM.
+
+== slide A demonstration next lecture
+Some BazaarKart questions cannot wait for 2 AM: the Diwali live counter, fraud checks, low-stock alerts.
+- Lab 10 also includes a Kafka demonstration: a producer writing order events and a consumer group reading them
+- We watch partitions and offsets move
+> Next lecture explains what you will see, and when streaming is worth its cost.
+
+== explore
++ Data Quality Fundamentals Ch. 4 | Monitoring and anomaly detection for data pipelines: the five pillars.
++ Data Pipelines with Apache Airflow Ch. 15 | Operating Airflow in production: logging, metrics, alerting.
++ Google SRE book, postmortem culture | How blameless postmortems work. | https://sre.google/sre-book/postmortem-culture/
+
 === worksheet
-sub: Backfill and recover
-starter: Starter files: `starter/etl-s18/`: `dags/bazaarkart_daily.py`, `Makefile` (with `fix-feb17`) and the flaky download server.
+sub: Inject, detect, recover
+starter: Starter files: `starter/etl-s21/`: `Makefile` with the failure injector, `freshness_dag.py`, notebook `06_metrics`.
 
-## Part 1. Idempotent or not
-| Task | Idempotent? | Fix if not |
-| Append day's rows to `orders` | | |
-| Write `landing/orders/ingest_date={{ ds }}/` with overwrite | | |
-| Email finance after loading | | |
-| MERGE day's rows on `order_id` | | |
+## Part 1. Signals
+| Signal | Metric you emit | Threshold for an alert |
+| Freshness | | |
+| Volume | | |
+| Schema | | |
+| Distribution | | |
 
-## Part 2. Backfill
-| Item | Value |
-| Command you ran | |
-| Runs created | |
-| Runs that retried at least once | |
-| Run that failed | |
-ex 2 | 2.1 (2 min) Copy one log line that shows a retry:
-check | Your backfill shows 27 green runs and one failed run before the fix.
+## Part 2. Run history
+Fill from `ops.pipeline_metrics` after three normal days and three injected failures.
+| run_date | rows | max_ts | null_city_share | seconds | Normal? |
+| | | | | | |
+| | | | | | |
+| | | | | | |
+| | | | | | |
+| | | | | | |
+| | | | | | |
 
-## Part 3. Recover
-ex 3 | 3.1 (4 min) What failed on 17 February, how you found it, what you fixed and how you reran it:
-| | Bronze rows for 2026-02-10 |
-| Before rerun | |
-| After rerun | |
+## Part 3. Detect and recover
+| Failure | How you detected it | Time to detect | How you recovered |
+| bad_file | | | |
+| late_data | | | |
+| failed_task | | | |
+check | All three recovered by rerunning, with no manual table edits.
+
+## Part 4. Incident report and runbook
+ex 6 | 4.1 (8 min) Incident report for one failure: summary, timeline, root cause, impact, actions with owners.
+ex 4 | 4.2 (5 min) Runbook for the same failure: symptom, how to confirm, recovery steps, who to tell.
 
 #### If you finish early
-ex 2 | 3.2 Add an `on_failure_callback` that prints the DAG id, task id, date and log URL. Trigger a failure and paste the output.
+ex 2 | 4.3 Add a volume gate at Silver that stops below 70 percent of the 7-day average. Rerun `late_data`. When is it caught now?
 
 #### Final check
 exlist
-1. Two patterns that make a task idempotent:
-2. The steps to recover a failed day after you fix the bug:
+1. The five signals of data health, with one BazaarKart metric each:
+2. What makes an alert actionable:
+3. The six steps from detection to learning:
 
 ## Notes
-- Clear a task with downstream to rerun it and what follows.
-- Idempotent: overwrite the `ds` partition or MERGE. Atomic: write temp, then rename or commit.
+- Freshness, volume, schema, distribution, lineage.
+- One metrics row per table per run; structured logs with stage and run_date.
+- Freshness checks run separately from the pipeline, so they catch runs that never happened.
+- Recover by rerunning; write blameless incident reports and runbooks.

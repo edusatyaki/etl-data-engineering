@@ -1,183 +1,233 @@
-title: Predicate pushdown and column pruning
+title: Joins, aggregations and cleaning
 lecture: 7
 co: CO2
-reading: T2 Ch. 3; R2 Ch. 4
+reading: T2 Ch. 5; R2 Ch. 7 and 8
 
 == attendance 3
-Sit with the same partner as last class.
-1. Open the same starter folder as in the last lecture.
-2. Keep your Lecture 6 worksheet beside you.
-3. Compare one answer with your partner.
+Open the notebook. Today we turn raw BazaarKart tables into analysis-ready ones:
+```bash
+cd etl-course/starter/etl-s06
+jupyter lab transformations.ipynb
+```
 
 == homework
 sub: Post-class items from Lecture 6
-[] Run `explain()` on two queries from the last lab and mark every `Exchange`
-[] Read T2 Ch. 3, the Catalyst section
-> One thing that did not work? Say it now. Someone else had the same problem.
+[] Note on PushedFilters and ReadSchema for Query 2
+[] One blocked filter rewritten, with both plans
+[] T2 Ch. 3, Catalyst
+> Whose rewrite of `year(order_ts) == 2025` got pushed down? Read it out.
 
-== story warehouse | Bring me the whole godown
-where: Thursday, 10 AM · warehouse floor
-Joseph: Your report asked for two columns for Pune. My system says you read everything we have!
-Kabir: I filtered it afterwards...
-Joseph: So you carried the whole godown to your desk to pick up one box?
-Meera: Next time, let us send the list to the storekeeper.
-> Read less. It is the cheapest speed-up there is.
-
-== section Predicate pushdown and column pruning
-
-== real kirana | Give the shopkeeper your list
-"Two soaps, one kilo sugar" at the counter = Filter pushed into the scan
-The shopkeeper skips every other shelf = Row groups never read
-Carrying the whole shop home to search = Read everything, filter later
-Labels on the shelves = Min/max statistics
-> The filter should travel to the data. The data should not travel to the filter.
-
-== def Predicate pushdown
-Moving a filter into the file scan so the reader skips data that cannot match, instead of reading everything and filtering later.
-```text
-FileScan parquet [status,city,amount]
-  PushedFilters: [IsNotNull(status), EqualTo(status,DELIVERED)]
-```
-= With Parquet, row groups whose min/max statistics rule out the value are never read.
-
-== mcq q1
-Predicate pushdown means...
-opt: Adding more servers
-opt: Pushing results to a dashboard
-opt: Filtering while reading the file
-opt: Sorting the output
-ans: C | The filter moves into the file scan, so data that cannot match is skipped.
-
-== real buffet | Take only the dishes you will eat
-Forty dishes on the counter = Forty columns in the table
-You take rice, dal and salad = SELECT three columns
-Food you never touched stays there = Unread columns cost nothing
-A fixed thali gives you everything = CSV: every line is read whole
-> SELECT * is the plate piled with forty dishes.
-
-== def Column pruning
-Reading only the columns the query needs. Columnar formats like Parquet store each column separately, so unused columns are never touched.
-```text
-FileScan parquet [status,city,amount]
-ReadSchema: struct<status:string,city:string,amount:double>
-```
-= 3 of 11 columns read.
-
-== mcq q2
-Which plan line shows column pruning?
-opt: `ReadSchema: struct<city:string,amount:double>`
-opt: `Exchange hashpartitioning(city, 200)`
-opt: `Sort [revenue DESC]`
-opt: `HashAggregate(keys=[city])`
-ans: A | ReadSchema lists the only columns the scan reads.
-
-== slide CSV against Parquet
-| | CSV | Parquet |
-| Layout | rows, text | columns, binary, compressed |
-| Column pruning | no: every line is read whole | yes |
-| Predicate pushdown | no useful skipping | yes, with min/max per row group |
-| Schema | inferred or given | stored in the file |
-| Size of 50,000 orders | about 4.2 MB | about 1.1 MB |
-~ Lecture 14 measures this on the full history.
-
-== mcq q3
-Which file format lets Spark read only the columns it needs?
-opt: A screenshot
-opt: Plain text
-opt: CSV
-opt: Parquet
-ans: D | Parquet stores each column separately. In a CSV every line must be read whole.
-
-== watch
-Pushdown can be blocked. A filter on a computed value, such as `upper(city) == "PUNE"` or a Python UDF, cannot be pushed into the scan. Filter on the raw column when you can.
-
-== predict Pushed or not?
-```python
-orders.filter(year(col("order_ts")) == 2025).explain()
-```
-= Not pushed as a simple filter
-`year(order_ts)` is computed per row, so `PushedFilters` will not show an equality on order_ts. Rewrite as a range: `order_ts >= '2025-01-01' AND order_ts < '2026-01-01'`, which can be pushed.
-
-== mcq q4
-Which filter is most likely to be pushed into a Parquet scan?
-opt: `year(col("order_ts")) == 2025`
-opt: `col("amount") > 500`
-opt: `upper(col("city")) == "PUNE"`
-opt: a Python UDF `is_big(amount)`
-ans: B | A comparison on a raw column can be pushed. Functions and UDFs on the column usually block it.
-
-== handson 15 Find pushdown and pruning in the plan
-where: `starter/etl-s05/dataframes_plans.ipynb` · start in class, finish at home
-1. Write Query 1: all columns of all orders, then `count()`. Run `explain(mode="formatted")`.
-2. Write Query 2: delivered orders in Pune, only `order_id` and `amount`. Explain it.
-3. Compare `ReadSchema` and `PushedFilters` between the two plans.
-4. Run both on the CSV copy (`data/orders_csv/`) and explain again. What is missing?
-5. In the Spark UI SQL tab, compare "files read" and "size of files read" for Query 2 on Parquet and CSV.
-```python
-q2 = (orders.filter((col("status") == "DELIVERED") & (col("city") == "Pune"))
-            .select("order_id", "amount"))
-q2.explain(mode="formatted")
-```
-@ A short note quoting the PushedFilters and ReadSchema lines for Query 2 on Parquet and CSV.
-answers: Extra slides A1
-
-== checkpoint Checkpoint 1
-? Think | The Parquet plan shows PushedFilters for city, but the scan still read every file. Why can that happen?
-! Pushdown skips row groups whose min/max exclude Pune. If every file has orders from all cities, each row group contains Pune and none can be skipped. Partitioning by city (Lecture 14) fixes that.
-
-== takeaways
-Predicate pushdown and column pruning cut the data read, mostly with columnar formats like Parquet.
-Computed expressions and UDFs can block pushdown, so filter on raw columns.
-
-== mcq q5
-Which query usually reads the least data from Parquet?
-opt: SELECT every column WHERE city is upper-cased
-opt: SELECT amount ... WHERE order_date = one day
-opt: SELECT * FROM orders LIMIT 10 rows after sorting
-opt: SELECT * FROM orders
-ans: B | One column (pruning) and a filter on a raw column (pushdown).
+== story callcentre | Revenue is 2.8 times too good
+where: Tuesday, 2 PM · finance desk
+Farah: Congratulations everyone! Revenue is up 180 percent this week!
+Arjun: Party tonight?
+Meera: Wait. An order with three items. How many times did we count its amount?
+Kabir: ...three times. No party.
+> One wrong join can make a company look rich. Check the grain first.
 
 == statement
-Next lecture: joins, aggregations and *window functions* on the BazaarKart tables.
+Raw tables answer nobody's question. *Joins, aggregations and windows* turn them into answers.
+
+== slide The tables we combine today
+flow: orders::50,000 rows > order_items::1,38,400 rows > products::2,400 rows
+| Table | Key | Joins to |
+| `orders` | `order_id` | `customers` on `customer_id` |
+| `order_items` | (`order_id`, `line_no`) | `orders` on `order_id`, `products` on `product_id` |
+| `products` | `product_id` | |
+| `customers` | `customer_id` | |
+
+== section Joins and aggregations
+
+== real checkin | A join happens at every airport counter
+Your ID and your ticket must match = Join on a key
+Matched: you get a boarding pass = Inner join
+Ticket booked, nobody came = Left anti join
+One booking for a family of four = One order, many items: rows repeat
+> Count bookings and you get 1. Count passengers and you get 4. Decide which one you need.
+
+== slide Join types in PySpark
+```python
+items.join(products, on="product_id", how="inner")
+orders.join(customers, on="customer_id", how="left")
+orders.join(returns, on="order_id", how="left_anti")   # orders never returned
+orders.join(returns, on="order_id", how="left_semi")   # orders that were returned
+```
+| how | Keeps |
+| `inner` | rows with a match on both sides |
+| `left` | every left row; nulls where no match |
+| `left_semi` | left rows that have a match, left columns only |
+| `left_anti` | left rows that have no match |
+
+== mcq q1
+You want customers who NEVER placed an order. Which join?
+opt: left_semi
+opt: inner
+opt: left_anti
+opt: cross
+ans: C | left_anti keeps left rows that have no match on the right.
+
+== watch
+A join on a key that is not unique on one side multiplies rows. Joining `orders` (one row per order) to `order_items` (many rows per order) and then summing `orders.amount` counts each order once per item. Aggregate first or sum the item-level amount.
+
+== predict How many rows?
+```python
+orders.count()                               # 50,000
+items.count()                                # 1,38,400
+orders.join(items, "order_id").count()
+```
+= 1,38,400
+Every item row has exactly one order, so the result has one row per item. The order columns repeat on each of its items.
+
+== mcq q2
+Why can summing `orders.amount` after joining orders to order_items give a wrong total?
+opt: Spark rounds amounts in joins
+opt: The join changes the type of amount
+opt: Joins drop null amounts
+opt: Each order row repeats once per item, so its amount is counted several times
+ans: D | The join multiplies order rows to item grain.
+
+== slide Aggregations with agg
+```python
+from pyspark.sql import functions as F
+city_rev = (orders.filter(F.col("status") == "DELIVERED")
+    .groupBy("city")
+    .agg(F.count("*").alias("orders"),
+         F.sum("amount").alias("revenue"),
+         F.round(F.avg("amount"), 2).alias("avg_order"),
+         F.countDistinct("customer_id").alias("customers")))
+```
+~ `countDistinct` is exact and expensive. On huge data, `F.approx_count_distinct` is much cheaper with about 5 percent error.
+
+== slide Revenue per category: join, then aggregate
+```python
+cat_rev = (items
+    .join(products.select("product_id", "category"), "product_id")
+    .groupBy("category")
+    .agg(F.sum(F.col("qty") * F.col("unit_price")).alias("revenue"))
+    .orderBy(F.desc("revenue")))
+```
+> Select only the columns you need from the dimension table before the join. Fewer columns means a smaller shuffle.
+
+== key
+Decide the grain of your result first: one row per what? Then join at the grain of the most detailed table and aggregate up. Most wrong totals come from joining at the wrong grain.
+
+== mcq q3
+"Grain" of a table means...
+opt: How old it is
+opt: The number of columns
+opt: What one row stands for
+opt: Its file size
+ans: C | One row per order, or one row per item? Fix this before every join.
+
+== recap
+? Explain | What is the difference between a `left_anti` and a `left` join?
+! `left` keeps all left rows with right columns (null where no match). `left_anti` keeps only left rows that have no match, with left columns only.
+? Apply | Find customers who have never placed an order.
+! `customers.join(orders, "customer_id", "left_anti")`
+
+== section Cleaning with built-in functions
+
+== real sorting_tomato | Nobody cooks before sorting the vegetables
+Remove the rotten ones = Drop test orders and bad rows
+Same tomato counted twice = dropDuplicates
+Wash off the mud = trim, initcap
+No label on the crate = coalesce to "Unknown"
+> Cleaning is not glamorous. Skipping it is how wrong numbers reach the plate.
+
+== slide What is wrong with the raw orders
+| Problem | Example | Count in sample |
+| Duplicate order rows | same `order_id` twice from a retry | 312 |
+| Null city | `city` empty | 418 |
+| City spelling | `mumbai`, ` Mumbai`, `MUMBAI` | 1,206 |
+| Test orders | `customer_id` 0 | 57 |
+| Amount as text | `"1,299.00"` in a CSV copy | in the CSV only |
+
+== mcq q4
+"mumbai", " Mumbai" and "MUMBAI" in a groupBy give...
+opt: Zero rows
+opt: Three different cities
+opt: One city
+opt: An error
+ans: B | Spark compares the exact text. Clean with trim and initcap before grouping.
+
+== slide Built-in functions for cleaning
+```python
+clean = (orders
+  .dropDuplicates(["order_id"])
+  .filter(F.col("customer_id") != 0)
+  .withColumn("city", F.initcap(F.trim(F.col("city"))))
+  .withColumn("city", F.coalesce(F.col("city"), F.lit("Unknown")))
+  .withColumn("amount", F.regexp_replace("amount", ",", "").cast("double"))
+  .withColumn("order_date", F.to_date("order_ts")))
+```
+| Need | Function |
+| null to a default | `coalesce`, `fillna` |
+| text cleanup | `trim`, `lower`, `initcap`, `regexp_replace` |
+| conditional value | `when(...).otherwise(...)` |
+
+== mcq q5
+Which function replaces a null city with "Unknown"?
+opt: coalesce
+opt: trim
+opt: initcap
+opt: to_date
+ans: A | coalesce returns the first value that is not null.
+
+== handson 8 Worksheet sprint
+where: today's worksheet, on paper, in pairs
+1. Grain and joins
+2. Clean the orders
+@ Every table filled, and one answer you can explain to the next pair.
+
+== takeaways
+Fix the grain of your result before joining, and aggregate at the right level to avoid double counting.
+Clean with built-in functions; use UDFs only when nothing built in can express the logic.
 
 == explore
-+ Parquet file format | How row groups, column chunks and statistics are laid out. | https://parquet.apache.org/docs/file-format/
++ Learning Spark Ch. 5 | UDFs, pandas UDFs and common DataFrame operations.
++ Spark: The Definitive Guide Ch. 7 and 8 | Aggregations with grouping sets, and every join type with examples.
 
 == thanks
-- Finish the hands-on note on PushedFilters and ReadSchema (15 min)
-- Rewrite one filter that blocks pushdown into one that allows it, and show both plans (15 min)
-- Read T2 Ch. 3, the Catalyst section (20 min)
-next: Lecture 8: Joins, aggregations and cleaning.
+- Finish the cleaned orders table and check its row count (25 min)
+- Write the grain of three tables you use, in one line each (10 min)
+- Read R2 Ch. 8, Joins (20 min)
+next: Lecture 8: Window functions and UDFs.
 
 == appendix
 
 == slide A1. Check values for the hands-on
-| Item | Parquet | CSV |
-| ReadSchema for Query 2 | `order_id, status, city, amount` | all columns parsed |
-| PushedFilters | `IsNotNull(status), IsNotNull(city), EqualTo(status,DELIVERED), EqualTo(city,Pune)` | listed, but no row group skipping |
-| Rows returned | 1,104 | 1,104 |
+| Table | Rows on the sample |
+| `orders_clean` | 49,631 |
+| `order_lines` | 1,37,380 |
+| `customer_orders` | 49,631 |
+| `top_products` | 36 (12 categories x 3) or more with ties |
+| UDF vs built-in timing | built-in about 6x faster on a laptop |
 
 === worksheet
-sub: Reading the plan
-starter: Starter files: `starter/etl-s05/`: `dataframes_plans.ipynb`, `data/orders/` (Parquet) and `data/orders_csv/`.
+sub: From raw tables to analysis-ready tables
+starter: Starter files: `starter/etl-s06/`: `transformations.ipynb` and `data/` (orders, order_items, products, customers).
 
-## Part 1. Pushdown and pruning
-| Query | Format | ReadSchema | PushedFilters | Size of files read |
-| Query 1 | Parquet | | | |
-| Query 2 | Parquet | | | |
-| Query 2 | CSV | | | |
-ex 3 | 1.1 (4 min) Write the transformation note: what pushdown and pruning did for Query 2 on Parquet, and why CSV did not benefit.
+## Part 1. Grain and joins
+For each result, write the grain (one row per what) and the join type. The first row is an example.
+| Result | Grain | Join type |
+| Revenue per category | one row per category | inner, items to products |
+| Customers with no orders | | |
+| Each order with its customer tier | | |
+| Orders that were returned | | |
+ex 2 | 1.1 (2 min) Joining orders to items and summing `orders.amount` gave 2.8 times the right revenue. Why?
 
-## Part 2. Unblock a filter
-ex 2 | 2.1 (3 min) Rewrite `year(col("order_ts")) == 2025` so it can be pushed down. Paste the PushedFilters line you got.
-
-#### If you finish early
-ex 2 | 2.2 Run `explain(True)` and find one change Catalyst made between the analysed and the optimised plan.
+## Part 2. Clean the orders
+| Step | Rows after |
+| Raw orders | 50,000 |
+| Drop duplicate `order_id` | |
+| Remove test orders | |
+| Distinct city values before and after trim and initcap | |
+check | Your `orders_clean` count matches the extra slides.
 
 #### Final check
 exlist
-1. One filter that blocks pushdown and its rewrite:
+1. The grain of `order_lines` and why it is the right grain to sum revenue:
 
 ## Notes
-- Pushdown moves filters into the scan; pruning reads only needed columns. Both work best on Parquet.
-- Functions on a column and Python UDFs often block pushdown.
+- Decide the grain first. Joining to a more detailed table repeats rows.
+- `left_semi` keeps matching left rows; `left_anti` keeps non-matching ones.

@@ -18,7 +18,7 @@ CLASS_MIN = 60          # length of one class
 PER_WEEK = 1            # classes per week; week labels follow from this
 MAX_SLIDES = 35         # a one-hour class; the build stops if a deck is longer
 MCQ_SEC = 10            # countdown on every MCQ slide, then the deck moves to the answer
-MIDSEM_AFTER = 18
+MIDSEM_AFTER = 16
 PHOTOS = json.loads((ENG / "photos" / "credits.json").read_text())
 
 def week(lecture):
@@ -580,6 +580,7 @@ def render_slide(kind, arg, lines, meta, num):
         q = [l for l in lines if not l.strip().startswith(("opt:", "ans:"))]
         opts = [l.strip()[4:].strip() for l in lines if l.strip().startswith("opt:")]
         qn = arg[1:]
+        ql = f"Practice question {qn}" if arg[0] == "x" else f"Question {qn} of 5"
         who = list(PP.CAST)[(int(meta["lecture"]) * 5 + int(qn)) % len(PP.CAST)]
         done = kind == "mcqans"
         ob = ""
@@ -588,9 +589,9 @@ def render_slide(kind, arg, lines, meta, num):
             ob += (f'<div class="{c}" data-l="{"ABCD"[k]}"' + ("" if done else ' role="button" tabindex="0"') + f'><b>{"ABCD"[k]}</b><span>{inline(x)}</span></div>')
         body = render_body(q)
         if done:
-            return "mcqans", (f'<div class="body"><div class="kicker">Question {qn} of 5 · answer</div><div class="mq">{body}</div><div class="opts">{ob}</div>'
+            return "mcqans", (f'<div class="body"><div class="kicker">{ql} · answer</div><div class="mq">{body}</div><div class="opts">{ob}</div>'
                               f'<div class="why">{PP.avatar(who)}<div class="bub"><div class="who"><b>{who}</b> <span class="verdict"></span></div><b>{L}.</b> {inline(why.strip())}</div></div></div>')
-        return "mcq", (f'<div class="body"><div class="kicker">Question {qn} of 5</div><h2>Which one is correct?</h2><div class="mq">{body}</div><div class="opts">{ob}</div></div>'
+        return "mcq", (f'<div class="body"><div class="kicker">{ql}</div><h2>Which one is correct?</h2><div class="mq">{body}</div><div class="opts">{ob}</div></div>'
                        f'<div class="count" data-sec="{MCQ_SEC}"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52"/><circle class="run" cx="60" cy="60" r="52" pathLength="100"/></svg><b>{MCQ_SEC}</b></div>'
                        f'<div class="mctl"><button class="mp">Pause</button><button class="ma">+10 s</button><button class="ms">Show answer</button></div>'
                        f'<div class="host">{PP.avatar(who)}<span><b>{who}</b> asks</span></div>')

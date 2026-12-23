@@ -1,318 +1,324 @@
-title: Airflow fundamentals and DAG design
+title: Orchestrating Spark and Databricks pipelines
 lecture: 24
-co: CO4
-reading: T4 Ch. 1 and 2
+co: CO4, CO5
+reading: T4 Ch. 5; T4 Ch. 8
 
 == attendance 3
-Start Airflow locally (Docker or `airflow standalone`) and open the UI:
+Open Airflow and check the Databricks connection your instructor created (Admin, Connections, `databricks_default`). Pull today's starter:
 ```bash
-cd etl-course/starter/etl-s17
-docker compose up -d        # or: airflow standalone
-open http://localhost:8080
+cd etl-course && git pull && cd starter/etl-s19
 ```
 
 == homework
 sub: Post-class items from Lecture 23
-[] Lab 7: architecture diagram, S3 layout, IAM policy
-[] Lifecycle rule on landing
-[] T1 Ch. 10
-> Show of hands: whose policy had `s3:*`? We fixed it. Now, who runs the pipeline at 2 AM?
+[] Graded assignment 3 submitted
+[] T4 Ch. 3
+> Who found the corrupt file on 17 February from the logs alone, without opening it?
 
-== story nightoffice | Three cron lines and a prayer
-where: 1:30 AM · one download is still running
-Kabir: Silver starts at 1:30, whether the download is finished or not.
-Dev: And today the download is slow?
-Kabir: Fifty minutes. Silver just processed half the orders. Happily.
-Meera: Cron knows the time. It does not know what happened. We need a conductor.
-> From alarm clocks to orchestration.
+== story whiteboard | Three systems, one 6 AM deadline
+where: Sprint planning · too many sticky notes
+Dev: Files land in S3. Spark runs in Databricks. Airflow runs somewhere else.
+Joseph: And my packing list must be ready by six.
+Kabir: So who tells whom to start?
+Meera: One DAG tells everyone. And it always passes the same thing: the date.
+> One date travels through every system.
 
-== slide The cron problem
-BazaarKart's first pipeline was three cron lines on one server:
-```bash
-0 1 * * *  python download_orders.py
-30 1 * * * spark-submit build_silver.py
-0 3 * * *  spark-submit build_gold.py
-```
-- One night download took 50 minutes; Silver started on half the files
-- Gold failed on a Sunday; nobody knew until Monday's meeting
-- Rerunning last Tuesday meant editing dates by hand in three scripts
-> Orchestration solves ordering, failure, visibility and reruns. That is Airflow's whole job.
+== slide The full BazaarKart pipeline
+flow: Landing in S3 > Bronze::Databricks job > Silver MERGE::Databricks job > Gold refresh::Databricks job > Quality checks > Notify
+- Airflow owns the order, the date and the reaction to failure
+- Databricks owns the compute and the Delta tables
+- S3 owns the files
+> Lab 9 builds this DAG, parameterised by run date.
 
-== section DAGs, tasks, operators
+== section Triggering Spark and Databricks jobs
 
-== real conductor | The conductor plays no instrument
-Conductor with the score = Airflow with the DAG
-Violins, drums, flutes = Spark, Databricks, S3
-"Now you, then you" = Task dependencies
-The conductor does not carry the drums = No heavy data in Airflow workers
-> Take the conductor away and every musician still knows how to play. Just not when.
+== real port | A container port never opens the boxes
+Port control = Airflow
+Ship, crane, truck = S3, Databricks, dashboards
+Container number passed along = Run date, job id, path
+Nobody unpacks the goods on the dock = Data never moves through Airflow
+> Pass the container number, not the cargo.
 
-== def DAG
-A directed acyclic graph: a set of tasks with dependencies that say which must finish before which, with no cycles. In Airflow a DAG is a Python file that also defines a schedule.
-```python
-from airflow.sdk import dag
-import pendulum
-@dag(schedule="@daily", start_date=pendulum.datetime(2026, 3, 1, tz="Asia/Kolkata"), catchup=False)
-def bazaarkart_daily():
-    ...
-bazaarkart_daily()
-```
-= Airflow 3 syntax. Older tutorials import `DAG` from `airflow` and use a `with DAG(...)` block; the idea is the same.
-
-== slide Tasks and operators
-| Term | Meaning |
-| Operator | a template for one kind of work: run bash, run Python, call an API |
-| Task | an operator used once in a DAG, with a `task_id` |
-| Task instance | one run of a task for one DAG run (one date) |
-| Dependency | `a >> b`: b runs after a succeeds |
-| DAG run | one execution of the whole DAG for one logical date |
-
-== slide A first DAG
-```python sm
-from airflow.sdk import dag, task
-from airflow.providers.standard.operators.bash import BashOperator
-import pendulum
-
-@dag(schedule="0 2 * * *", start_date=pendulum.datetime(2026, 3, 1, tz="Asia/Kolkata"),
-     catchup=False, tags=["bazaarkart"])
-def bazaarkart_daily():
-    download = BashOperator(task_id="download_orders",
-                            bash_command="python /opt/etl/download.py --date {{ ds }}")
-
-    @task
-    def count_rows(ds=None):
-        import pandas as pd
-        return len(pd.read_json(f"/data/landing/orders/{ds}.json", lines=True))
-
-    @task
-    def report(n: int):
-        print(f"{n} orders landed")
-
-    download >> report(count_rows())
-
-bazaarkart_daily()
-```
-
-== slide Reading the DAG
-flow: download_orders > count_rows > report
-- `{{ ds }}` is a template: the logical date as `YYYY-MM-DD`, filled in at run time
-- `@task` turns a Python function into a task; returning a value passes it to the next task (XCom)
-- `download >> report(count_rows())` sets the order
-> XCom is for small values such as a row count or a file path, never for DataFrames.
-
-== section The scheduler and workers
-
-== real atc | The control tower decides who takes off
-Flight plan = DAG file
-Control tower = Scheduler
-Runways = Worker slots
-Aircraft = Task instances
-Log of every flight = Metadata database
-> The tower does not fly the planes. It decides which one goes next.
-
-== slide Airflow's components
-flow: DAG files > DAG processor::parses files > Metadata DB::state of every run > Scheduler::decides what runs > Executor > Workers::run tasks
-| Component | Job |
-| DAG processor | parses DAG files and stores their structure |
-| Scheduler | creates DAG runs on schedule and queues task instances whose dependencies are met |
-| Executor and workers | run the queued tasks (locally, on Celery workers, or Kubernetes pods) |
-| API server and UI | shows DAGs, runs, logs; lets you trigger and clear tasks |
-| Metadata database | every DAG run and task instance state |
+== slide Three ways to start Spark from Airflow
+| Way | Operator | When |
+| Run an existing Databricks job | `DatabricksRunNowOperator` | the job is defined in Databricks (Lecture 19) |
+| Submit a one-off run | `DatabricksSubmitRunOperator` | the task defines notebook and cluster itself |
+| spark-submit to a cluster | `SparkSubmitOperator` | open-source Spark on YARN or Kubernetes |
+~ Operators come from provider packages: `apache-airflow-providers-databricks`, `apache-airflow-providers-apache-spark`.
 
 == mcq q1
-Which component decides that a task instance is ready to run?
-opt: The DAG file
-opt: The UI
-opt: The scheduler
-opt: The worker
-ans: C | The scheduler checks dependencies and queues tasks.
+Which operator runs a job already defined in Databricks Workflows?
+opt: `S3KeySensor`
+opt: `BashOperator`
+opt: `DatabricksRunNowOperator`
+opt: `SparkSubmitOperator`
+ans: C | RunNow triggers an existing job by id.
 
-== slide Task instance states
-| State | Meaning |
-| scheduled / queued | dependencies met, waiting for a worker |
-| running | a worker is executing it |
-| success | finished without error |
-| failed | raised an error after all retries |
-| up_for_retry | failed, will retry after the delay |
-| upstream_failed | skipped because a task it depends on failed |
-| skipped | not run because of branching |
+== slide Run an existing Databricks job
+```python sm
+from airflow.providers.databricks.operators.databricks import DatabricksRunNowOperator
+
+build_silver = DatabricksRunNowOperator(
+    task_id="build_silver",
+    databricks_conn_id="databricks_default",
+    job_id=812345678,                       # the Silver job from Lecture 19
+    job_parameters={"run_date": "{{ ds }}"},
+    deferrable=True,                        # waits without holding a worker slot
+)
+```
+- The operator calls the Databricks Jobs API `run-now`, then polls the run
+- The task succeeds if the Databricks run succeeds, fails if it fails
+- The Databricks run page link appears in the Airflow task
 
 == mcq q2
-What does `upstream_failed` mean for a task?
-opt: It is waiting for a worker
-opt: It did not run because a task it depends on failed
-opt: It failed twice
-opt: It was skipped by a branch
-ans: B | Downstream tasks do not run on top of a failure.
+How does a DatabricksRunNowOperator task know whether to succeed?
+opt: It polls the Databricks run and mirrors its final state
+opt: It always succeeds once the request is sent
+opt: It reads the Gold table
+opt: It checks the Spark UI
+ans: A | The operator waits for the run's result state.
 
-== def Logical date
-The date a DAG run is for, not the time it runs. A daily run that covers 3 March starts after 3 March ends, early on 4 March. `{{ ds }}` gives the logical date.
-```text
-schedule: 0 2 * * *  (02:00 daily)
-run for data interval 2026-03-03 02:00 to 2026-03-04 02:00
-starts at 2026-03-04 02:00
+== slide Submit a run with its own cluster
+```python sm
+from airflow.providers.databricks.operators.databricks import DatabricksSubmitRunOperator
+
+gold = DatabricksSubmitRunOperator(
+    task_id="build_gold",
+    databricks_conn_id="databricks_default",
+    json={
+      "run_name": "gold_{{ ds_nodash }}",
+      "tasks": [{"task_key": "gold",
+        "notebook_task": {"notebook_path": "/Repos/etl/pipeline/03_gold",
+                          "base_parameters": {"run_date": "{{ ds }}"}},
+        "new_cluster": {"spark_version": "15.4.x-scala2.12",
+                        "node_type_id": "m5.xlarge", "num_workers": 2}}]})
 ```
-= Use the logical date or data interval in queries, never `datetime.now()`.
-
-== mcq q3
-A daily DAG with schedule `0 2 * * *` has a run for logical date 2026-03-03. When does it start?
-opt: 2026-03-04 02:00, after the interval ends
-opt: 2026-03-03 00:00
-opt: Whenever the user triggers it
-opt: 2026-03-03 02:00
-ans: A | A run starts at the end of its data interval.
-
-== predict What date does the task process?
-```python
-BashOperator(task_id="t", bash_command="python job.py --date $(date +%F)")
-# the run for 3 March is cleared and rerun on 10 March
-```
-= 10 March
-`date +%F` is the clock time of the rerun. Rerunning an old date processes the wrong day. Use `{{ ds }}` so a rerun of 3 March processes 3 March.
-
-== mcq q4
-Why use `{{ ds }}` instead of today's date inside a task?
-opt: So a rerun of an old DAG run processes the date it was for
-opt: It is shorter
-opt: It is faster
-opt: Airflow forbids datetime
-ans: A | The logical date stays fixed for that run, whenever it executes.
-
-== section Orchestration against processing
-
-== slide Who does what
-| Airflow does | Airflow does not |
-| start the Spark or Databricks job for 3 March | hold or transform the data |
-| wait for it, read its status | run joins on millions of rows in a worker |
-| retry on failure, alert | replace Spark |
-| run tasks in dependency order | store data between tasks |
-| keep history of every run | |
-> Airflow workers are small machines. A `@task` that loads 40 GB into pandas will kill the worker and every other task on it.
-
-== mcq q5
-Which belongs in an Airflow task?
-opt: Holding a DataFrame in XCom
-opt: Loading 40 GB into pandas to join it
-opt: A top-level database query in the DAG file
-opt: Triggering a Databricks job and waiting for it to finish
-ans: D | Airflow triggers and monitors heavy work; it does not do it.
 
 == key
-Keep orchestration and processing separate. Airflow triggers and watches; Spark, Databricks and SQL engines do the heavy work. Then you can change one without rewriting the other.
+Prefer RunNow for production: the job, its compute and permissions live in Databricks and can be run by hand the same way. Airflow then only passes the date and watches.
 
-== slide Designing a good DAG
-- One DAG per pipeline and schedule; one task per meaningful, rerunnable step
-- Tasks small enough that a failure is easy to locate, large enough not to create hundreds of tasks
-- Every task idempotent, parameterised by the logical date
-- No data passed through XCom, only references (paths, table names, row counts)
-- Names that say what the task does: `build_silver_orders`, not `task_3`
+== section Parameters and dependencies
 
-== handson 12 Your first daily ingestion DAG
-where: `starter/etl-s17/dags/bazaarkart_ingest.py`, Airflow UI · start in class, finish at home
-1. Complete the DAG: `download_orders` (BashOperator) then `count_rows` and `report` (`@task`).
-2. Use `{{ ds }}` so it downloads `orders/{{ ds }}.json` from the sample server.
-3. Drop the file in `dags/` and find it in the UI. Fix any import error the UI shows.
-4. Trigger it for 2026-03-03. Open each task's log.
-5. Add `download_items` that runs in parallel with `download_orders`, both before `count_rows`.
-@ A green DAG run in the graph view with four tasks and the row count in the report log.
+== def Templating
+Airflow renders Jinja templates in templated operator fields just before a task runs, using the run's context: dates, run id, parameters.
+```python
+job_parameters={"run_date": "{{ ds }}",
+                "landing_prefix": "s3://bazaarkart-landing/orders/ingest_date={{ ds }}/",
+                "run_id": "{{ run_id }}"}
+```
+= T4 Ch. 5: templating tasks using the Airflow context.
+
+== slide Params for manual runs
+```python
+from airflow.sdk import Param
+@dag(schedule="0 2 * * *", params={"full_refresh": Param(False, type="boolean")}, ...)
+def bazaarkart_daily():
+    gold = DatabricksRunNowOperator(task_id="build_gold", job_id=GOLD_JOB,
+        job_parameters={"run_date": "{{ ds }}",
+                        "full_refresh": "{{ params.full_refresh }}"})
+```
+~ "Trigger DAG w/ config" in the UI shows a form for params. Scheduled runs use the defaults.
+
+== slide Passing references between tasks
+```python
+@task
+def find_new_files(ds=None) -> list[str]:
+    return list_s3(f"s3://bazaarkart-landing/orders/ingest_date={ds}/")
+
+@task
+def check_not_empty(files: list[str]):
+    if not files:
+        raise AirflowFailException("No order files landed")   # no retries
+```
+> Pass paths, ids and counts. The data itself stays in S3 and Delta.
+
+== mcq q3
+Which value should be passed from Airflow to the Silver job?
+opt: The current wall-clock time
+opt: The DataFrame of new orders
+opt: The whole landing bucket
+opt: The run date (`{{ ds }}`)
+ans: D | The job derives everything from the logical date.
+
+== section Status, failures and reruns
+
+== real signal | The train waits at the signal
+Red signal = Input has not landed yet
+Signal turns green = _SUCCESS file appears
+The engine idles while waiting = poke mode holds a worker
+Driver rests in the station and checks every 5 minutes = reschedule mode
+Waited 3 hours? Call control = Sensor timeout and alert
+> Waiting is fine. Waiting while blocking the only track is not.
+
+== slide Sensing that input arrived
+```python
+from airflow.providers.amazon.aws.sensors.s3 import S3KeySensor
+wait_orders = S3KeySensor(
+    task_id="wait_for_orders",
+    bucket_key="s3://bazaarkart-landing/orders/ingest_date={{ ds }}/_SUCCESS",
+    aws_conn_id="aws_default",
+    mode="reschedule", poke_interval=300, timeout=3 * 3600)
+```
+- The upstream system writes `_SUCCESS` after all files for the day
+- `reschedule` mode frees the worker between checks
+- After 3 hours the sensor fails and alerts: the source is late
+
+== mcq q4
+Why use `mode="reschedule"` on a sensor that may wait for hours?
+opt: It checks more often
+opt: It cannot time out
+opt: It writes the _SUCCESS file
+opt: It releases the worker slot between checks instead of holding it
+ans: D | A poking sensor holds a worker for the whole wait.
+
+== slide Failure across systems
+| Failure | Where you see it | Recovery |
+| Landing files never arrive | sensor times out | chase the source; clear the sensor when files land |
+| Databricks Silver job fails | Airflow task failed, link to the run | fix, then clear `build_silver` with downstream |
+| Databricks cluster fails to start | task failed after retries | retry later; check cloud quota |
+| Gold succeeds, quality check fails | check task failed | Gold is not published; investigate Silver |
+> Because Bronze, Silver and Gold are idempotent for a date, "clear from the failed task downstream" is always the recovery.
+
+== slide Cancelling and timeouts
+- `execution_timeout` on the Airflow task cancels the Databricks run when it expires (with the provider's cancel on kill)
+- Marking a running task failed in Airflow also cancels the remote run
+- Set the timeout on the job in Databricks too: if Airflow dies, the job should not run forever
+> Two systems, two timeouts. Each should protect against the other failing.
+
+== mcq q5
+Why set a timeout in both Airflow and Databricks?
+opt: Airflow cannot cancel remote runs
+opt: Each protects against the other failing: a dead Airflow or a stuck job
+opt: It makes jobs faster
+opt: Databricks requires two timeouts
+ans: B | Defence in depth across two systems.
+
+== predict What reruns?
+```text
+DAG run for 2026-03-04:
+  wait_for_orders  success
+  build_bronze     success
+  build_silver     failed (bad schema in one file)
+  build_gold       upstream_failed
+  quality_checks   upstream_failed
+You fix the file and clear build_silver with Downstream checked.
+```
+= build_silver, build_gold, quality_checks
+The sensor and Bronze stay green and are not rerun. Silver MERGEs the day again; because it is idempotent, any partial work from the failed attempt is harmless.
+
+== handson 12 Orchestrate the full pipeline
+where: `starter/etl-s19/dags/bazaarkart_pipeline.py`, Lab 9 · start in class, finish at home
+1. Add `S3KeySensor` for `_SUCCESS` in landing for `{{ ds }}` (reschedule mode).
+2. Add `DatabricksRunNowOperator` tasks for your Bronze, Silver and Gold jobs from Lecture 19, passing `run_date`.
+3. Add a `full_refresh` param that is passed to the Gold job.
+4. Trigger the DAG for 2026-03-04. Follow each task to its Databricks run page.
+5. Break the Silver job on purpose (`make break-silver`), watch the failure, fix it, clear and recover.
+@ A green run for 2026-03-04 across Airflow and Databricks, and a recovered failure with the cleared tasks noted.
 answers: Extra slides A2
 
 == takeaways
-Airflow runs DAGs: tasks with dependencies, on a schedule, with full run history.
-The DAG processor parses files, the scheduler queues ready tasks, workers run them, the database keeps state.
-Use the logical date (`ds`, data interval) in every task so reruns process the right day.
-Airflow orchestrates; Spark and Databricks process. Keep heavy work out of Airflow workers.
+Airflow starts Databricks jobs with RunNow or SubmitRun, and Spark with SparkSubmit, passing the run date.
+Templates give every task its date and run id; params allow controlled manual options.
+Sensors wait for input; downstream tasks only run when upstream ones succeed.
+Recovery across systems is "fix, then clear from the failed task downstream", which works because each step is idempotent.
 
 == thanks
-- Finish the DAG with parallel downloads (20 min)
-- Start Graded assignment 3: DAG with backfill and recovered failure, due before Lecture 27
-- Read T4 Ch. 2 (25 min)
-next: Lecture 25: Airflow schedules, trigger rules, retries and backfills.
+- Lab 9 part 1: full pipeline DAG green for one date, with a recovered failure (30 min)
+- Read T4 Ch. 8 (25 min)
+next: Lecture 25: Data contracts, quality checks and quality gates.
 
 == appendix
 
-== slide A1. Template variables
-| Variable | Value for the run of 3 March |
-| `{{ ds }}` | `2026-03-03` |
-| `{{ ds_nodash }}` | `20260303` |
-| `{{ data_interval_start }}` | `2026-03-03T02:00:00+05:30` |
-| `{{ data_interval_end }}` | `2026-03-04T02:00:00+05:30` |
-| `{{ dag_run.run_id }}` | `scheduled__2026-03-03T...` |
-
-== slide A2. Check values for the hands-on
-| Item | Value |
-| Tasks in the final DAG | 4 |
-| Rows for 2026-03-03 | 7,143 |
-| Graph | download_orders and download_items in parallel, then count_rows, then report |
-
-== slide A3. CLI you will use
-```bash
-airflow dags list
-airflow dags test bazaarkart_ingest 2026-03-03     # run once, no scheduler
-airflow tasks test bazaarkart_ingest count_rows 2026-03-03
-airflow dags trigger bazaarkart_ingest --logical-date 2026-03-03
+== slide A1. The pipeline DAG
+```python sm
+wait  = S3KeySensor(task_id="wait_for_orders", ...)
+bronze = DatabricksRunNowOperator(task_id="build_bronze", job_id=BRONZE_JOB, job_parameters=P)
+silver = DatabricksRunNowOperator(task_id="build_silver", job_id=SILVER_JOB, job_parameters=P)
+gold   = DatabricksRunNowOperator(task_id="build_gold",   job_id=GOLD_JOB,   job_parameters=PG)
+notify = EmptyOperator(task_id="done")
+wait >> bronze >> silver >> gold >> notify
 ```
+~ `P = {"run_date": "{{ ds }}"}`, `PG` adds `full_refresh`.
+
+== slide A2. Check values for Lab 9 part 1
+| Item | Value |
+| Tasks in the DAG | 5 |
+| Silver rows after 2026-03-04 | 51,445 |
+| Tasks rerun after clearing build_silver | 3 |
+
+== slide A3. Connections
+| Conn id | Type | Holds |
+| `databricks_default` | Databricks | workspace URL and a token or service principal |
+| `aws_default` | Amazon Web Services | a role to assume, no keys in DAG code |
+| `spark_yarn` | Spark | master URL and deploy mode |
+~ Secrets live in the connection or a secrets backend, never in the DAG file.
+
+== slide SparkSubmitOperator for open-source Spark
+```python
+from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
+daily = SparkSubmitOperator(
+    task_id="daily_revenue",
+    conn_id="spark_yarn",
+    application="/opt/etl/jobs/daily_revenue.py",
+    application_args=["--date", "{{ ds }}"],
+    conf={"spark.sql.shuffle.partitions": "64"},
+    executor_cores=4, executor_memory="8g", num_executors=5)
+```
+~ The same resource flags as spark-submit in Lecture 3.
 
 == watch
-Code at the top level of a DAG file runs every time the DAG processor parses the file, every 30 seconds or so. A database query or a big import there slows every DAG. Put work inside tasks.
-
-== recap
-? Explain | What is the difference between a task and a task instance?
-! A task is the definition in the DAG (download_orders). A task instance is one run of it for one DAG run, for example download_orders for 2026-03-03.
-? Apply | Make `build_silver` run after both `download_orders` and `download_items`.
-! `[download_orders, download_items] >> build_silver`
+Do not split one Databricks job into Airflow tasks that each start a new cluster for 30 seconds of work. Cluster start-up takes minutes. Group small steps into one Databricks job with several tasks; let Airflow orchestrate the big stages.
 
 == checkpoint Checkpoint 1
-? Think | Your `count_rows` task returned a pandas DataFrame through XCom and the run failed. Why?
-! XCom values are stored in the metadata database and must be small and serialisable. Pass a path or a number, and let the next task read the file itself.
+? Think | The Gold job succeeded in Databricks, but the Airflow task shows failed after a timeout. What happened, and what is the state of Gold?
+! Airflow stopped waiting (timeout) before it saw the result, or lost the connection. Gold was built. Because the job is idempotent, clearing the Airflow task reruns it safely and the DAG goes green.
 
 == explore
-+ Data Pipelines with Apache Airflow Ch. 1 and 2 | Meet Airflow, and the anatomy of a DAG, revised for Airflow 3.
-+ Airflow core concepts | DAGs, tasks, operators, XComs and the architecture diagram. | https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/index.html
-+ Data Engineering Zoomcamp, orchestration module | Another walk-through of a daily ingestion pipeline. | https://github.com/DataTalksClub/data-engineering-zoomcamp
++ Data Pipelines with Apache Airflow Ch. 5 | Templating tasks using the Airflow context.
++ Data Pipelines with Apache Airflow Ch. 8 | Communicating with external systems such as cloud services and Spark.
++ Databricks provider for Airflow | Operators, connections and deferrable mode. | https://airflow.apache.org/docs/apache-airflow-providers-databricks/stable/index.html
 
 === worksheet
-sub: The daily ingestion DAG
-starter: Starter files: `starter/etl-s17/`: `docker-compose.yaml`, `dags/bazaarkart_ingest.py` (to complete).
+sub: One DAG for the whole pipeline
+starter: Starter files: `starter/etl-s19/`: `dags/bazaarkart_pipeline.py`, `Makefile` with `break-silver` and `fix-silver`.
 
-## Part 1. Vocabulary
-| Term | Meaning in one line | BazaarKart example |
-| DAG | | |
-| Operator | | |
-| Task instance | | |
-| Logical date | | |
-ex 2 | 1.1 (2 min) Two problems the cron version had that Airflow solves:
+## Part 1. Choose the operator
+| Need | Operator |
+| Run the Silver job already defined in Databricks | DatabricksRunNowOperator |
+| Run a notebook once on a new cluster | |
+| Run a Spark script on a YARN cluster | |
+| Wait until `_SUCCESS` lands in S3 | |
+ex 2 | 1.1 (2 min) Why prefer RunNow over SubmitRun for production jobs?
 
-## Part 2. Components
-Match each to its job: DAG processor, scheduler, worker, metadata database, UI.
-| Job | Component |
-| Stores the state of every task instance | |
-| Parses DAG files | |
-| Queues tasks whose dependencies succeeded | |
-| Executes the bash command | |
+## Part 2. Parameters
+| Task | Parameters passed | Template used |
+| build_bronze | | |
+| build_silver | | |
+| build_gold | | |
 
-## Part 3. Build and run
-| Task | Operator | State after the run | Log line you checked |
-| download_orders | | | |
-| download_items | | | |
-| count_rows | | | |
-| report | | | |
-check | The graph view shows the two downloads in parallel and all four tasks green.
+## Part 3. Run it
+| Task | State | Databricks run id or log line |
+| wait_for_orders | | |
+| build_bronze | | |
+| build_silver | | |
+| build_gold | | |
+check | One green DAG run for 2026-03-04, with links to three Databricks runs.
 
-## Part 4. Dates
-ex 2 | 4.1 (2 min) Replace `--date {{ ds }}` with `--date $(date +%F)` and clear the 3 March run. What date does it process, and why is that a bug?
+## Part 4. Recover across systems
+ex 3 | 4.1 (4 min) What broke in Silver, where you saw it first, what you fixed, which tasks you cleared and which reran:
+ex 2 | 4.2 (2 min) Why was it safe to rerun Silver after a partial failure?
 
 #### If you finish early
-ex 2 | 4.2 Run `airflow dags test bazaarkart_ingest 2026-03-02`. What is different from triggering it in the UI?
+ex 2 | 4.3 Trigger the DAG with `full_refresh = true`. Show that the Gold job received it.
 
 #### Final check
 exlist
-1. What Airflow does and what it does not do in this pipeline:
-2. Why every task uses the logical date:
-3. What may and may not be passed through XCom:
+1. What Airflow, Databricks and S3 each own in the pipeline:
+2. How the run date reaches the Silver notebook:
+3. The recovery steps when a Databricks task fails:
 
 ## Notes
-- A DAG is tasks plus dependencies plus a schedule. `a >> b` means b after a.
-- A daily run for date D starts when the interval ends, at the start of D+1.
-- `{{ ds }}` is the logical date. Never use the wall clock in a task.
-- Airflow triggers and watches heavy work; workers are not for big data.
+- `DatabricksRunNowOperator(job_id=..., job_parameters={"run_date": "{{ ds }}"})`.
+- Sensors in `reschedule` mode free the worker between checks.
+- Clear the failed task with Downstream to rerun it and everything after it.
+- Set timeouts in Airflow and in Databricks.

@@ -1,0 +1,92 @@
+## class
+Q: What does `partitionBy("customer_id")` do in a window?
++ Starts a new calculation for each customer
+- Writes a separate output file for each customer
+- Removes repeat customers
+- Sorts customers by name
+> The window function works inside each customer's rows.
+Q: Which function gives the previous row's value?
++ `lag`
+- `lead`
+- `rank`
+- `sum`
+> `lag` looks back and `lead` looks ahead.
+Q: Which frame gives a 7-day moving average on daily rows?
++ `rowsBetween(-6, 0)`
+- `rowsBetween(-7, 0)`
+- `rowsBetween(0, 7)`
+- `rowsBetween(-6, 6)`
+> The current row and the six before it make seven.
+Q: Two products tie for first place. What number does `row_number` give them?
++ 1 and 2
+- 1 and 1
+- 1 and 3
+- 0 and 0
+> row_number never repeats a number inside a window.
+Q: When should you write a Python UDF?
++ When no built-in function can do the job
+- For every new column
+- When the data is too large for built-in functions
+- To make a filter faster
+> UDFs are slower and Spark cannot optimise them.
+## post
+Q: How does a window function differ from groupBy?
++ It keeps every row and adds a value to it
+- It returns exactly one row for each group of rows
+- It works only on dates
+- It cannot use sum
+> groupBy collapses rows, a window does not.
+Q: You need the first order of each customer. Which window is correct?
++ Partition by customer, order by time ascending, keep row 1
+- Partition by order time, order by customer id ascending, keep row 1
+- No partition, order by time, keep row 1
+- Partition by customer, no order, keep row 1
+> Without an order by time, "first" has no meaning.
+Q: Values are 90, 90 and 80 in descending order. What does `dense_rank` give?
++ 1, 1, 2
+- 1, 1, 3
+- 1, 2, 3
+- 2, 2, 1
+> dense_rank gives ties the same rank and leaves no gap.
+Q: You filter `dense_rank() <= 3` for products by revenue in each category. How many rows can a category have?
++ More than 3 if there are ties
+- Always exactly 3
+- Always fewer than 3 if there are ties
+- One
+> Tied products share a rank and all of them pass the filter.
+Q: A window over 50 million orders has `orderBy` but no `partitionBy`. What goes wrong?
++ All rows go to one partition on one executor
+- Spark returns only the first row of every executor
+- The result has no order
+- Each row is counted twice
+> Spark prints a warning: "No Partition Defined for Window operation".
+Q: Which frame gives a running total?
++ `rowsBetween(Window.unboundedPreceding, Window.currentRow)`
+- `rowsBetween(Window.currentRow, Window.unboundedFollowing)`
+- `rowsBetween(-1, 1)`
+- `rowsBetween(-6, 0)`
+> It covers everything from the first row to this one.
+Q: What does `lag` return for the first order of a customer?
++ null
+- 0
+- The same row
+- The last order
+> There is no earlier row in that window.
+Q: Why does a Python UDF need extra time for every row?
++ Rows travel between the JVM and a Python process
+- Python has to download each row from S3 one at a time
+- Every row starts a new Spark job
+- The driver checks each row
+> A built-in function stays inside the JVM.
+Q: You really need custom Python logic. Which kind of UDF is usually faster?
++ A pandas UDF
+- A row-by-row Python UDF
+- A UDF that prints each row
+- A UDF called inside `collect()`
+> It works on batches of rows instead of one at a time.
+Q: `updated_at` shows several versions of each order. Which pattern keeps the latest?
++ `row_number` by order_id, newest first, keep 1
+- `rank` by updated_at, keep 1
+- `groupBy("order_id").count()`
+- `orderBy("updated_at")` on the whole table, then `limit(1)`
+> The last option keeps only one row for the whole table.

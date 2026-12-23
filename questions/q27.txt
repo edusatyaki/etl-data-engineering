@@ -1,0 +1,92 @@
+## class
+Q: What is the biggest running cost of streaming against batch?
++ Compute is on all day and night
+- It needs more columns per event
+- It needs CSV files
+- It cannot use Python
+> A nightly batch job stops after an hour or two. A stream never does.
+Q: What happens to an event in Kafka after a consumer reads it?
++ It stays until the retention period ends, and other consumers can read it too
+- It is sent back to the producer, which then has to delete it from the partition
+- It moves to another topic
+- It is deleted
+> Kafka is a log; reading does not remove events.
+Q: In Kafka, order of events is guaranteed...
++ Inside one partition
+- Never
+- Across the whole topic
+- Only on weekends
+> That is why all events of one order share one key, and so one partition.
+Q: A topic has 4 partitions. A consumer group has 6 consumers. How many are idle?
++ 2
+- 0
+- 4
+- 6
+> Each partition goes to one consumer in a group; 2 consumers get nothing.
+Q: At-least-once delivery may give duplicates. How do you make them harmless?
++ MERGE on order_id
+- Add more partitions
+- Ignore them
+- Turn off the consumer
+> Idempotent processing: writing the same order twice changes nothing.
+## post
+Q: Which question decides between batch and streaming?
++ How long can the decision wait?
+- Which tool is newest?
+- How many columns are there?
+- Who wrote the first pipeline?
+> Seconds or minutes point to streaming. Hours point to batch.
+Q: Which BazaarKart job should stay in batch?
++ The weekly training data for the returns model
+- Blocking a payment from a stolen card
+- The live counter in the Diwali sale
+- An alert that stock runs out in 5 minutes
+> Nobody waits for it within seconds.
+Q: What is an offset?
++ The position of an event inside a partition
+- The number of consumers that are in one group
+- The time an event was read
+- The size of a topic
+> Each partition counts its own offsets.
+Q: What decides the partition of an event that has a key?
++ The hash of its key
+- The time of the day
+- The consumer that is free
+- The size of the event
+> The same key always goes to the same partition, as long as the number of partitions does not change.
+Q: A topic has 6 partitions and a group has 3 consumers. How many partitions does each one read?
++ 2
+- 3
+- 6
+- 18
+> The partitions are shared out: 6 / 3.
+Q: A group of 6 consumers on 6 partitions is too slow. What do you have to do before adding more consumers?
++ Add more partitions
+- Shorten the retention
+- Remove the key
+- Turn off commits
+> Extra consumers would sit idle, since one partition has one reader in a group.
+Q: You commit the offset first and then process. The consumer crashes in between. What is the result?
++ The event is lost
+- The event is processed twice
+- The event goes to another topic
+- Nothing, the order is not important
+> This is at-most-once delivery.
+Q: A new team wants to read all events from the last 5 days. Retention is 7 days. Can they?
++ Yes, with a new group that starts from earliest
+- No, the events were deleted after the first read
+- Only if the other groups stop
+- Only if the producer sends them again
+> Kafka keeps events until the retention ends, whoever has read them.
+Q: How does Spark Structured Streaming remember what it has read from Kafka?
++ It stores the offsets in its checkpoint
+- It deletes each event from Kafka after use
+- It counts the rows in Bronze
+- It asks the producer
+> After a restart it continues from the saved offsets.
+Q: A phone was offline and sends events 10 minutes late. What does a streaming job have to handle here?
++ Late, out-of-order events
+- A change of the event schema
+- A skewed join
+- A public bucket
+> That is why streaming jobs use event time and watermarks.

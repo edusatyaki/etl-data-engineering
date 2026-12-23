@@ -1,0 +1,92 @@
+## class
+Q: What does a DataFrame schema contain?
++ Column names and types
+- The number of machines
+- The rows of the table
+- The password of the source
+> The schema describes the columns, not the data in them.
+Q: How do you read a physical plan?
++ From the bottom up
+- From the top down
+- From left to right
+- Only the last line matters
+> The file scan is at the bottom and the final result is at the top.
+Q: Which operator shows that files are being read?
++ `FileScan`
+- `Exchange`
+- `Project`
+- `HashAggregate`
+> FileScan also shows the columns read and the pushed filters.
+Q: What does `explain()` do?
++ Prints the plan without running the query
+- Runs the query and prints the first 20 rows
+- Writes a comment for your code
+- Deletes the old plan
+> It is a cheap way to see what Spark is going to do.
+Q: You type `orders.amout` by mistake. When does Spark complain?
++ At once, when it checks the column name
+- After reading all the files
+- Only when the table is saved
+- Never, the misspelt column is simply filled with null
+> Names are checked against the schema before anything runs.
+## post
+Q: Which part of Spark turns your code into an optimised plan?
++ Catalyst
+- Parquet
+- YARN
+- The Spark UI
+> The Catalyst optimizer applies rules to the logical plan.
+Q: What is the DataFrame version of `SELECT city, COUNT(*) FROM orders GROUP BY city`?
++ `orders.groupBy("city").count()`
+- `orders.count("city")`
+- `orders.select("city").sum()`
+- `orders.filter("city").count()`
+> groupBy sets the key and count gives the rows in each group.
+Q: Why pass an explicit schema when reading CSV in production?
++ Types are fixed, so nothing is guessed
+- CSV files cannot be read without one
+- It turns the CSV into a columnar file
+- It removes duplicate rows
+> One odd value can make inference choose the wrong type.
+Q: What is wrong with `from pyspark.sql.functions import *`?
++ It replaces Python functions such as `sum` and `max`
+- It makes every query in the notebook run on a single core
+- It imports data as well as functions
+- It works only in Scala
+> Use `import pyspark.sql.functions as F` instead.
+Q: A plan has two `Exchange` lines. What does that mean?
++ The query has two shuffles
+- The query reads two files
+- The query ran twice
+- The query has two columns
+> Each Exchange is one shuffle.
+Q: Which plan operator keeps or computes columns?
++ `Project`
+- `Filter`
+- `Sort`
+- `Exchange`
+> Filter works on rows and Project works on columns.
+Q: What does `partial_sum` in a plan tell you?
++ Each partition adds its own rows before the shuffle
+- Only half of the rows are added
+- The query stopped early, so the sum covers only some rows
+- The sum is an estimate
+> It cuts the number of rows that cross the network.
+Q: Which mode of `explain` shows the logical plans as well as the physical one?
++ `explain(extended=True)`
+- `explain()`
+- `explain(mode="simple")`
+- `explain(rows=5)`
+> Plain `explain()` shows only the physical plan.
+Q: Text column values "500" and "1200" are sorted in ascending order. Which one comes first?
++ "1200"
+- "500"
+- They are equal
+- Spark gives an error
+> Text is compared letter by letter, and "1" comes before "5".
+Q: What does `createOrReplaceTempView("orders")` give you?
++ A name you can use in Spark SQL
+- A new copy of the data on disk
+- A permanent table for all users
+- A faster version of the DataFrame
+> The view lives only in your session and points to the same DataFrame.

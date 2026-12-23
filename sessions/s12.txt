@@ -202,7 +202,7 @@ opt: Because Databricks forbids hard-coded dates
 opt: So the same notebook can be scheduled for any date without editing code
 ans: D | Parameters make the notebook a reusable, schedulable step.
 
-== handson 12 Port the pipeline to Databricks
+== handson 10 Port the pipeline to Databricks
 where: course workspace, your folder, notebook `01_port_pipeline` · start in class, finish at home
 1. Start (or attach to) the lab cluster. Check the runtime version and number of workers.
 2. Upload the five BazaarKart files into your volume: `/Volumes/bazaarkart/raw/<your_id>/`.

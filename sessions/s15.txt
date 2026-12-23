@@ -123,7 +123,7 @@ opt: Only on weekends
 opt: No, its files may be gone
 ans: D | VACUUM deletes the old files that time travel depends on.
 
-== handson 15 Your first Bronze, Silver and Gold
+== handson 12 Your first Bronze, Silver and Gold
 where: notebook `delta_basics`, then Lab 5 notebook `02_medallion` · start in class, finish at home
 1. Load raw orders into `bronze.orders` as Delta, exactly as they arrived, plus `_ingested_at`.
 2. Build `silver.orders_clean` from Bronze with your Lecture 7 cleaning.

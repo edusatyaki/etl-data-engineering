@@ -1,0 +1,92 @@
+## class
+Q: Your DAG ends at Gold with no check. What do you add next?
++ The Silver gate
+- A second dashboard
+- A faster cluster
+- A new data source
+> With a thin pipeline in place, checks come first, then metrics and backfill.
+Q: A database password appears in `dags/capstone.py`. What should replace it?
++ An Airflow connection or secret scope, read at runtime
+- A comment saying "change me"
+- A config file committed to Git
+- An environment variable that is typed at the top of the DAG file
+> Secrets stay out of code and out of the repository.
+Q: The Silver gate has just failed. Which task must not run?
++ gold
+- ingest
+- silver
+- An alert task set to one_failed
+> The gate protects Gold. The alert task is meant to run on failure.
+Q: Which evidence best shows the pipeline is rerunnable?
++ Row counts before and after rerunning the same date, unchanged
+- The DAG code
+- A screenshot of one green run, with the time and the date shown
+- The Spark UI
+> Idempotency is proven by rerunning and comparing.
+Q: Silver grows by 3,104 rows after a rerun of the same date. This means...
++ Silver is not idempotent
+- Spark is broken
+- Bronze is empty
+- The MERGE worked as planned
+> A rerun must change nothing. Use MERGE on order_id with a deduplicated batch.
+## post
+Q: What does "build thin first" mean?
++ Get one simple path from source to Gold working
+- Finish Bronze perfectly before starting Silver
+- Use very few rows for ever
+- Write the README last
+> Checks, metrics and backfill are added to a path that already works.
+Q: Which write makes the Bronze ingest safe to rerun?
++ Overwrite with `replaceWhere` on ingest_date
+- Append with a new file name
+- Append, with the run date in the file name
+- Insert with a random id
+> A rerun replaces only that day's rows.
+Q: The MERGE fails because several source rows match one target row. What is missing?
++ Deduplication inside the batch
+- A bigger cluster for the MERGE
+- A Gold table
+- A retry
+> Keep one row for each order_id, the latest one.
+Q: Which part of the capstone carries the most marks?
++ Transformation (20)
+- Observability (10)
+- Architecture (15)
+- Orchestration (15)
+> Bronze to Silver to Gold with an incremental MERGE is the core of the project.
+Q: Gold is small. Is a full rebuild in every run acceptable?
++ Yes, it is simple and safe to rerun
+- No, Gold must always be incremental
+- No, a rebuild creates duplicates
+- Yes, but only by hand
+> Make it incremental only if it becomes slow.
+Q: The freshness rule in the gate is set to warn. The volume rule is set to stop. What happens if only freshness fails?
++ Gold is built, and a warning is recorded
+- Gold is not built until freshness is good
+- Bronze is deleted
+- The DAG is paused
+> Only stop rules block the next step.
+Q: Your partner reruns a date and Silver grows by 1,650 rows. Where do you look first?
++ The write to Silver, which may be an append
+- The dashboard, which may have a wrong filter
+- The README
+- The Spark version
+> An idempotent write would add 0 rows.
+Q: "We chose order_date as the partition column." What reason should follow in the README?
++ Most queries filter on it
+- It was the first column
+- It has the most unique values
+- The template used it
+> The viva asks "why?" for each decision.
+Q: What should `config.yaml` or an Airflow connection hold, instead of the code?
++ Paths and connection details that change
+- The SQL and Python logic of the pipeline
+- The unit tests
+- The Gold data
+> Passwords go in a connection or secret store, not in a plain file in Git.
+Q: What does one row in `run_metrics` describe?
++ One run: its rows, duration and check results
+- One customer order
+- One student: name, team and marks received
+- One column of Silver
+> Three daily runs give three rows.

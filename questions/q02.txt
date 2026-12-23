@@ -1,0 +1,92 @@
+## class
+Q: What is a partition?
++ One slice of the data that one task works on
+- A copy of the full data on every machine
+- A machine in the cluster
+- A backup of the last run
+> Splitting data into partitions is what allows work to run in parallel.
+Q: Which step needs no data from other rows?
++ Converting paise to rupees
+- Sorting all orders by time
+- Counting orders per customer
+- Joining orders with customers
+> It looks at one row at a time, so every worker can do it alone.
+Q: 10,000 orders sit on 4 workers and there are 40 cities. With a partial count first, how many rows cross the network at most?
++ 160
+- 40
+- 10,000
+- 40,000
+> Each worker sends one row per city: 4 x 40 = 160.
+Q: What does lineage store?
++ The steps that built a dataset
+- Three copies of every row
+- The list of users who read a table
+- The password for each machine
+> Spark replays those steps to rebuild a lost partition.
+Q: Why filter rows before a shuffle?
++ Fewer rows have to be moved
+- The filter creates more partitions
+- A shuffle cannot read unfiltered rows
+- It removes the need for executors
+> A shuffle writes, sends and re-reads rows, so every row dropped early saves work.
+## post
+Q: What does a shuffle do?
++ Moves rows so that equal keys land on the same worker
+- Puts all rows into a random order so that tests are fair
+- Deletes duplicate rows from every worker
+- Copies the full dataset to every worker
+> Grouping and joining need all rows of a key in one place.
+Q: Which list contains only steps that need a shuffle?
++ Group by city, sort by time
+- Filter by status, group by city
+- Convert to rupees, parse the date
+- Select two columns, sort by time
+> Filter, convert, parse and select look at one row at a time.
+Q: A filter takes 360 seconds on 1 worker. About how long on 10 workers?
++ 36 seconds
+- 360 seconds
+- 3.6 seconds
+- 3,600 seconds
+> Row-by-row work splits almost perfectly, so time drops close to one tenth.
+Q: Why does a job stop getting faster when you keep adding workers?
++ Fixed costs and data movement start to dominate
+- Spark allows at most 10 workers
+- Each new worker deletes some of the existing partitions
+- Filters cannot run in parallel
+> Starting tasks, listing files and shuffling do not shrink with more workers.
+Q: What is data locality?
++ Running the work on the machine that holds the data
+- Storing all data in the country where the users live
+- Keeping one partition for each city
+- Copying data to a laptop before processing
+> Moving code is much cheaper than moving gigabytes.
+Q: In a cloud setup with S3 and Spark, what is true of the first read?
++ It already crosses the network
+- It always reads from executor memory
+- It never needs any network transfer
+- It is done by the driver alone
+> Storage and compute are separate machines in the cloud.
+Q: Which step is safe to replay after a failure?
++ Filter orders with amount above 500
+- Take a random sample without a seed
+- Add the current time as a column
+- Read a file that someone just overwrote
+> Replay works only when a step gives the same answer every time.
+Q: What is one cost of long lineage chains?
++ Recovery may have to replay many steps
+- The data cannot be filtered any more
+- Every partition is stored three times
+- The cluster manager stops working
+> Saving an intermediate result cuts the chain.
+Q: Compared with replicating data, what is the main advantage of recomputing from lineage?
++ It costs very little while nothing fails
+- Recovery takes no time at all
+- It also works for steps that give random results
+- It needs no input files
+> You pay only when something is lost, by rerunning the missing part.
+Q: 100 machines each have a 1 percent chance of failing in an hour. What should you expect?
++ At least one failure in most hours
+- Exactly one failure every 100 hours
+- No failures, since 1 percent is small
+- All machines failing together
+> The chance of at least one failure is about 63 percent, so fault tolerance is necessary.

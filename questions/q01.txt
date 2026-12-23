@@ -1,0 +1,92 @@
+## class
+Q: Which workload most needs streaming?
++ Blocking a payment from a stolen card
+- Monthly revenue by city
+- Weekly report of top brands
+- Training data for a returns model
+> The decision must be made before the payment completes, in under a second. The others can wait hours or days.
+Q: What should you ask FIRST before choosing streaming?
++ How long can the decision wait?
+- How many servers do we have?
+- Is the data in JSON?
+- Which tool is most popular?
+> Latency is a business question. If the decision can wait till morning, batch is simpler and cheaper.
+Q: BazaarKart loads raw order files into cloud storage every hour, then a Spark job cleans and joins them into revenue tables. Which pattern is this?
++ ELT, because raw data is loaded before it is transformed
+- Streaming, because it runs every hour
+- Neither: it is a data warehouse
+- ETL, because Spark transforms the data on a separate engine
+> The raw data lands first and the transformation runs on the platform afterwards. Hourly is still batch.
+Q: Your file is 300 MB. Which tool is the sensible start?
++ pandas on one laptop
+- A streaming system
+- Three data warehouses
+- A 20-node Spark cluster
+> 300 MB fits in laptop memory. Move to Spark when size or deadline forces you to.
+Q: Why do most cloud teams keep the raw data after loading it?
++ So the transformation can be rerun when logic changes or a bug is found
+- Regulations require it in every country
+- Dashboards read raw data directly
+- Raw data has already been cleaned, so queries on it are faster and cheaper
+> Storage is cheap and reprocessing from raw is the safest way to fix history.
+## post
+Q: What is the correct order of the data engineering lifecycle?
++ Source, ingestion, processing, storage, analytics
+- Ingestion, source, analytics, storage, processing
+- Source, analytics, processing, ingestion, storage
+- Storage, source, processing, analytics, ingestion
+> Data starts at a source, is moved in, processed, stored and then read for analytics.
+Q: The orders database has 2,140 Pune orders for 3 March, but the raw folder for that day is empty. Which stage failed?
++ Ingestion
+- Processing
+- Storage
+- Analytics
+> The source has the data and the raw copy does not, so the move between them failed.
+Q: Who owns a source system such as the orders database?
++ The team that runs the application
+- The data engineering team
+- The finance team that reads reports
+- The cloud provider
+> A source serves its own purpose. The data engineer only reads from it.
+Q: Finance needs yesterday's revenue by 9 AM each day. Which pattern is the best fit?
++ A daily batch job at night
+- A streaming job that runs all day
+- A manual export each morning
+- A streaming job with a one-second delay
+> The decision waits until morning, so batch is simpler and cheaper.
+Q: What is the main difference between ETL and ELT?
++ Where and when the transformation happens
+- Which programming language the team has chosen to use
+- Whether the data is structured
+- How many source systems there are
+> In ETL data is transformed before loading. In ELT raw data is loaded first and transformed inside the platform.
+Q: The revenue rule changes in July. Why is ELT helpful here?
++ The raw data is still there, so history can be recalculated
+- The raw data was deleted, so there is less history to recalculate
+- The source system recalculates it for you
+- Dashboards update their own formula
+> Keeping raw data lets you rerun the new logic over old orders.
+Q: BazaarKart has 3 years of orders, about 180 GB, already in cloud storage. Which tool fits a full-history job?
++ Spark on several machines
+- pandas on a 16 GB laptop
+- A spreadsheet
+- A single Python loop over the files
+> The data does not fit on one machine and can be split, so distribution is justified.
+Q: Which is a poor reason to use a Spark cluster?
++ The team wants to use a popular tool
+- The data does not fit in one machine's memory
+- One machine cannot finish before the deadline
+- Years of files already sit in cloud storage
+> Size, deadline and where the data lives are good reasons. Popularity is not.
+Q: What does latency mean in a data pipeline?
++ Time from an event happening to the data being usable
+- Number of rows that the pipeline can process each second
+- Size of the raw files on disk
+- Number of tasks in the job
+> Latency is a delay. Rows per second is throughput.
+Q: Why might phone numbers be masked before raw data is loaded?
++ Many people can read the raw zone
+- Phone numbers cannot be stored in files
+- Masking makes the load incremental
+- ELT does not allow text columns
+> "Load raw first" does not mean "load anything". Personal data is often masked or dropped before it lands.

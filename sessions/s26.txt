@@ -195,7 +195,7 @@ opt: It has no timeline
 opt: It is never shared
 ans: B | Blameless reports find system fixes and keep people honest.
 
-== handson 12 Inject, detect, recover
+== handson 10 Inject, detect, recover
 where: Lab 10, your pipeline DAG, `ops.pipeline_metrics` · start in class, finish at home
 1. Add `record_run_metrics` at the end of Silver and Gold, and a separate freshness DAG that runs at 06:00.
 2. Run three normal days. Then inject `bad_file` for 2026-03-07, `late_data` for 2026-03-08 and `failed_task` for 2026-03-09.

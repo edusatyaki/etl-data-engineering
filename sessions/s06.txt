@@ -106,7 +106,7 @@ opt: `upper(col("city")) == "PUNE"`
 opt: a Python UDF `is_big(amount)`
 ans: B | A comparison on a raw column can be pushed. Functions and UDFs on the column usually block it.
 
-== handson 15 Find pushdown and pruning in the plan
+== handson 12 Find pushdown and pruning in the plan
 where: `starter/etl-s05/dataframes_plans.ipynb` · start in class, finish at home
 1. Write Query 1: all columns of all orders, then `count()`. Run `explain(mode="formatted")`.
 2. Write Query 2: delivered orders in Pune, only `order_id` and `amount`. Explain it.

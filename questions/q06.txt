@@ -1,0 +1,92 @@
+## class
+Q: A query needs 3 of 11 columns. Which format reads all 11 anyway?
++ CSV
+- Parquet
+- Delta
+- ORC
+> A CSV line has to be read whole. The other three store columns separately.
+Q: Which line in a plan proves that a filter was pushed down?
++ `PushedFilters: [EqualTo(city,Pune)]`
+- `Exchange hashpartitioning(city, 200)`
+- `ReadSchema: struct<city:string>`
+- `Sort [city ASC]`
+> PushedFilters lists the conditions given to the file reader.
+Q: What does Parquet store that lets a reader skip blocks of rows?
++ Min and max values
+- A copy of each row
+- The name of the user
+- A list of all queries
+> If the value cannot lie between min and max, the block is skipped.
+Q: Which filter blocks a simple pushdown?
++ `upper(col("city")) == "PUNE"`
+- `col("city") == "Pune"`
+- `col("amount") > 500`
+- `col("status") == "DELIVERED"`
+> The value is computed for each row, so the reader cannot compare it with stored statistics.
+Q: Where does column pruning save the most work?
++ In the file scan
+- In the driver's memory
+- In the final `show()`
+- In the cluster manager
+> Columns that are not needed are never read from storage.
+## post
+Q: What is the difference between predicate pushdown and column pruning?
++ Pushdown skips rows, pruning skips columns
+- Pushdown skips columns, pruning skips rows
+- Both only skip duplicate rows
+- Pushdown is for CSV, pruning is for JSON
+> A predicate is a row filter. Pruning drops unused columns.
+Q: Rewrite `year(order_ts) = 2025` so that it can be pushed down.
++ `order_ts >= '2025-01-01' AND order_ts < '2026-01-01'`
+- `year(order_ts) >= 2025 AND year(order_ts) < 2026`
+- `substring(order_ts, 1, 4) = '2025'`
+- `CAST(order_ts AS STRING) LIKE '2025%'`
+> The range compares the raw column. The others compute a value for each row.
+Q: Which statement about Parquet is true?
++ It is columnar, binary and stores its schema
+- It is plain text and keeps each row on its own line
+- It can be read only by Databricks
+- It has no data types
+> CSV is the plain text format with no types.
+Q: You run `SELECT * FROM orders WHERE order_id = 7` on Parquet. Which saving do you lose?
++ Column pruning
+- Predicate pushdown
+- Compression
+- The schema in the file
+> `SELECT *` asks for every column, so none can be dropped.
+Q: A row group has min amount 10 and max amount 400. The filter is `amount > 500`. What does the reader do?
++ Skips the whole row group
+- Reads every row and then filters
+- Reads only the first row
+- Returns an error
+> No value in the group can pass the filter.
+Q: Why can a filter on `city` skip few row groups even when it is pushed down?
++ Each row group contains many different cities
+- City is a text column
+- Parquet does not keep min and max values for text columns
+- Filters work only on dates
+> If "Pune" lies between min and max in every group, no group can be skipped.
+Q: A Python UDF is used inside `filter()`. What is the effect on the scan?
++ The filter cannot be pushed into the scan
+- The scan becomes faster
+- The scan reads only the column that the UDF uses
+- The file is changed to CSV
+> Spark cannot look inside Python code, so it filters after reading.
+Q: The same 50,000 orders take about 4.2 MB as CSV and 1.1 MB as Parquet. Why?
++ Similar values stored together compress well
+- Parquet keeps only the rows that were changed last
+- Parquet removes the column names
+- CSV stores every row twice
+> Values of one column look alike, so compression works better.
+Q: Where in the Spark UI do you check how much data a scan read?
++ The scan node in the SQL tab
+- The Environment tab
+- The Storage tab
+- The Executors tab, driver row
+> The scan node shows files read and the size of files read.
+Q: A job reads every column from CSV and later keeps only `amount`. What makes it faster?
++ Store the data as Parquet
+- Add another `select("*")`
+- Use a UDF for the filter
+- Rename the column
+> With Parquet, Spark can prune down to one column even if the select comes later in the code.

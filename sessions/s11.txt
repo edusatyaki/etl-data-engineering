@@ -198,7 +198,7 @@ ans: C | Same conditions and repeated runs make the comparison meaningful.
 | Shuffle partitions 200 to 2,000 | | 118 s | 2.6 GB | no: tiny tasks |
 ~ Example numbers. Yours come from your own runs.
 
-== handson 12 Baseline and first change
+== handson 10 Baseline and first change
 where: `starter/etl-s08/tuning.ipynb` · start in class, finish at home
 1. Run the baseline pipeline three times with `bench`. Record the median.
 2. In the UI, find the slowest stage. Write its input, shuffle, spill and max vs 75th task time.

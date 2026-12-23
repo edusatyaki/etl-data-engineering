@@ -1,0 +1,92 @@
+## class
+Q: Which join keeps every order, even one with no matching customer?
++ `left`, with orders on the left
+- `inner`
+- `left_semi`, with orders on the left
+- `left_anti`, with orders on the left
+> A left join fills the customer columns with null when there is no match.
+Q: orders has 50,000 rows. items has 1,38,400 rows. Every item has one order. How many rows after an inner join on order_id?
++ 1,38,400
+- 50,000
+- 1,88,400
+- 88,400
+> Each item row matches exactly one order.
+Q: Which function changes " mumbai" into "Mumbai"?
++ `initcap(trim(col("city")))`
+- `coalesce(col("city"), lit("Mumbai"))`
+- `upper(col("city"))`
+- `to_date(col("city"))`
+> `trim` removes the space and `initcap` makes the first letter capital.
+Q: A retry stored the same order twice. Which call keeps one row per order?
++ `dropDuplicates(["order_id"])`
+- `orderBy("order_id").limit(50000)`
+- `filter("order_id > 0")`
+- `select("order_id")`
+> It keeps one row for each order_id.
+Q: What should you decide before writing a groupBy?
++ What one row of the result stands for
+- Which colours and labels the final chart will use
+- How many executors to buy
+- Which file name to use
+> That is the grain, and it decides the join and the aggregation.
+## post
+Q: You want orders that were returned, with columns from orders only. Which join fits?
++ `left_semi` with returns
+- `left_anti` with returns
+- `left` with returns
+- `full` with returns
+> left_semi keeps left rows that have a match and adds no columns.
+Q: Order 88 has amount 900 and three items. After joining to items you run `sum(orders.amount)`. What does order 88 add to the total?
++ 2,700
+- 900
+- 300
+- 3
+> The order row repeats for each of its three items: 3 x 900.
+Q: How do you fix the double counting above?
++ Sum the item-level amount instead
+- Use `left` in place of `inner`
+- Sort the rows before the sum
+- Add more shuffle partitions
+> Aggregate at the grain of the most detailed table.
+Q: What does `coalesce(col("city"), lit("Unknown"))` return for a null city?
++ "Unknown"
+- null
+- An empty string
+- An error
+> coalesce returns the first value that is not null.
+Q: The column `amount` holds the text "1,299.00". What must happen before `cast("double")`?
++ Remove the comma
+- Add a rupee sign
+- Change it to capital letters
+- Sort the column
+> With the comma still there the cast fails or gives null.
+Q: Which function is best for an if-else column, such as a city tier?
++ `when(...).otherwise(...)`
+- `fillna(...)`
+- `regexp_replace(...)`
+- `countDistinct(...)`
+> `when` gives a value for a condition and `otherwise` covers the rest.
+Q: On billions of rows, you need a rough count of distinct customers. What is a cheap choice?
++ `approx_count_distinct`
+- `countDistinct`
+- `collect` and a Python set
+- `count("*")`
+> It is much cheaper with a small error.
+Q: Why select only `product_id` and `category` from products before the join?
++ Fewer columns make a smaller shuffle
+- A join works only with two columns
+- It removes duplicate products
+- It changes the grain of items
+> Less data moves between the workers.
+Q: What does `agg(F.count("*"), F.sum("amount"))` after `groupBy("city")` return?
++ One row per city with two results
+- One row per order with two results
+- Two rows for every city
+- One row in total
+> groupBy sets the grain to one row per city.
+Q: The raw data has test orders with customer_id 0. Where should they be removed?
++ In the cleaning step, before any total
+- In the dashboard, with a hidden filter
+- In the source database, by the data engineer
+- Nowhere, 57 rows never matter
+> Clean once, early, so that every later table is correct.

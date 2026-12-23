@@ -188,7 +188,7 @@ ans: D | Only the pipeline produces Gold; consumers read it.
 == watch
 `"Action": "s3:*", "Resource": "*"` makes a policy that "just works" and gives that role every bucket in the account, including billing exports and backups. Reviewers reject it on sight.
 
-== handson 12 Build the zones and the role
+== handson 10 Build the zones and the role
 where: AWS console or CLI, then a Databricks notebook `04_s3_zones` · start in class, finish at home
 1. Create `bazaarkart-landing-<team>` and `bazaarkart-lake-<team>` in ap-south-1 with public access blocked and versioning on the lake.
 2. Upload three days of orders JSON to landing under `orders/ingest_date=.../`.
@@ -209,6 +209,7 @@ IAM policies allow specific actions on specific ARNs; everything else is denied.
 Least privilege: sources write landing, the pipeline writes the lake, people mostly read.
 
 == thanks
+- Project 2 starts: keep the zones and the role you built today (see the course outline)
 - Lab 7 deliverable: cloud architecture diagram, S3 layout and IAM policy for the case study (40 min)
 - Add a lifecycle rule to landing: delete after 7 days (5 min)
 - Read T1 Ch. 10 (25 min)

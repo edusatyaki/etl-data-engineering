@@ -190,7 +190,7 @@ opt: Which downstream tables, jobs and dashboards use it
 opt: Who created the cluster
 ans: C | Impact analysis is the main use of lineage.
 
-== handson 12 Schedule Lab 6 and lock it down
+== handson 10 Schedule Lab 6 and lock it down
 where: Workflows, then Catalog Explorer · start in class, finish at home
 1. Split your Lab 6 notebook into three: `01_bronze`, `02_silver`, `03_gold`, each reading `run_date`.
 2. Create job `bazaarkart_daily_<you>` with three dependent tasks on a job cluster, 2 retries, 60-minute timeout.
@@ -207,6 +207,7 @@ Unity Catalog grants privileges on catalog, schema, table and view levels, inher
 Lineage shows upstream and downstream tables for impact analysis and debugging.
 
 == thanks
+- Submit Project 1: the sales lakehouse, before Lecture 20
 - Lab 6 deliverables: rerun-safety test and a permissions matrix for the case-study tables (30 min)
 - Read T3 Ch. 13 (20 min)
 next: Lecture 20: Cloud data architecture.

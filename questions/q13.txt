@@ -1,0 +1,92 @@
+## class
+Q: What does a plain data lake lack?
++ Transactions
+- Cheap storage
+- Support for JSON files
+- Room for raw history
+> Without transactions, readers can see half-written data.
+Q: Which layout is best for adding up one column over millions of rows?
++ Column-oriented
+- Row-oriented
+- One file per row
+- One file per customer
+> The other columns are never read.
+Q: A table is partitioned by `order_date`. What does a filter on one date read?
++ One folder
+- All folders
+- The last file only
+- No files, only the log
+> This is partition pruning.
+Q: What is a good size for a Parquet file?
++ 128 MB to 1 GB
+- 1 KB to 10 KB
+- 100 KB to 1 MB
+- More than 100 GB
+> Tiny files waste time on listing and opening.
+Q: Why is `customer_id` a bad partition column?
++ It has too many different values
+- It is a number
+- It never changes
+- Parquet cannot store numbers as folders
+> 21,000 customers would give 21,000 tiny folders.
+## post
+Q: Which statement best describes a lakehouse?
++ Open files with a table layer that adds transactions
+- A data warehouse that is used to store images and video
+- A lake that accepts no raw data
+- A database that runs on one server
+> It combines cheap open storage with warehouse guarantees.
+Q: When is the schema applied in a plain data lake?
++ When the data is read
+- When the data is written
+- When the file is deleted
+- Never, files have no columns
+> A warehouse enforces it on write. A lake applies it on read.
+Q: Why does dictionary encoding suit the city column?
++ Few values repeat many times
+- Every value is different
+- City names are very long
+- The column is sorted by date
+> Each city is replaced by a small integer.
+Q: `SUM(amount)` for one day runs on unpartitioned Parquet with 22 columns. Which columns are read?
++ `amount` and `order_date`
+- Only `amount`
+- All 22
+- Only `order_date`, the filter
+> The filter column has to be read too.
+Q: Partitioning by date makes one-day queries faster. What can happen to whole-year queries?
++ They can be a little slower, with many files to open
+- They stop working
+- They read only one folder and miss the rest of the data
+- They return fewer rows
+> Partitioning helps only the queries that filter on that column.
+Q: Which partition column is best for clickstream events that are always queried by day?
++ `event_date`
+- `event_id`
+- `user_id`
+- `page_url`
+> It is used in the filters and has few values.
+Q: Three years of data is partitioned by both date and city, with 40 cities. About how many folders is that?
++ 44,000
+- 1,135
+- 120
+- 400
+> 1,095 days x 40 cities is 43,800, and many of them would be tiny.
+Q: What is a row group?
++ A block of rows inside one Parquet file
+- A folder of Parquet files
+- A set of rows that share the same key value
+- One row of a CSV file
+> Statistics are kept for each row group, so readers can skip some of them.
+Q: Which plan line shows that folders were skipped?
++ `PartitionFilters: [(order_date = 2026-03-03)]`
+- `PushedFilters: []`
+- `ReadSchema: struct<order_date:date,amount:double>`
+- `Exchange SinglePartition`
+> ReadSchema shows column pruning, not partition pruning.
+Q: What does Z-ordering do?
++ Keeps rows with similar values close together in files
+- Sorts the folders by name
+- Deletes the files that no query has read for a long time
+- Turns Parquet files into CSV
+> Min and max statistics can then skip more files.

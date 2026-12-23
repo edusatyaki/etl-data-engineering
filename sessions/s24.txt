@@ -206,7 +206,7 @@ You fix the file and clear build_silver with Downstream checked.
 = build_silver, build_gold, quality_checks
 The sensor and Bronze stay green and are not rerun. Silver MERGEs the day again; because it is idempotent, any partial work from the failed attempt is harmless.
 
-== handson 12 Orchestrate the full pipeline
+== handson 10 Orchestrate the full pipeline
 where: `starter/etl-s19/dags/bazaarkart_pipeline.py`, Lab 9 · start in class, finish at home
 1. Add `S3KeySensor` for `_SUCCESS` in landing for `{{ ds }}` (reschedule mode).
 2. Add `DatabricksRunNowOperator` tasks for your Bronze, Silver and Gold jobs from Lecture 19, passing `run_date`.

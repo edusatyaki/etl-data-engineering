@@ -1,0 +1,92 @@
+## class
+Q: A task fails because of a bug that raises a KeyError. retries=3. What happens?
++ It fails four times and then is marked failed
+- Downstream tasks run anyway with empty input
+- The retries fix it
+- Airflow skips the bug
+> Retries help with transient errors, not deterministic bugs.
+Q: You create a DAG with start_date one year ago and catchup=True, then unpause it. What happens?
++ About 365 runs are created for the past year
+- An error
+- Only one run is created, for the date of today
+- One run for today
+> Catchup schedules every missed interval.
+Q: Which file name is safe for a daily task that may be retried?
++ orders/ingest_date={{ ds }}/
+- orders_copy(2).parquet
+- orders_{current time}.parquet
+- orders_final_new.parquet
+> The path comes from the logical date, so a retry writes to the same place.
+Q: A task gets bad input. What should it do?
++ Raise an error and fail
+- Catch the error and continue
+- Write zeros
+- Sleep for an hour
+> Fail loudly. A silent success with bad data is much harder to find.
+Q: Where should the "send email to finance" step live?
++ In its own task after the load
+- At the top of the DAG file
+- Inside the load task
+- In the retry settings
+> Then a retry of the load never sends the email again.
+## post
+Q: What does the schedule `"0 */4 * * *"` mean?
++ Every 4 hours
+- Every 4 minutes
+- At 4 AM every day
+- On 4 days in the month
+> `*/4` is in the hour position.
+Q: What is a backfill?
++ Running a DAG for past dates
+- Filling null values with zero
+- Copying logs to S3
+- Restarting the scheduler
+> It is used after a new DAG is made or a bug is fixed.
+Q: You backfill 1 to 28 February with a daily DAG. How many DAG runs are created?
++ 28
+- 1
+- 2
+- 4
+> One run for each logical date.
+Q: What does `--max-active-runs 4` do in that backfill?
++ At most 4 days are processed at the same time
+- Only 4 days are processed
+- Each task is retried 4 times
+- The backfill stops after 4 days have been processed
+> It protects the source and the cluster from 28 runs at once.
+Q: You set `catchup=False` with a start date one year ago. What happens when the DAG is turned on?
++ Only the latest interval is run
+- All 365 days are run
+- No run is made until next year
+- The DAG is deleted
+> For the history you start a backfill on purpose.
+Q: Which trigger rule fits a task that sends an alert when something fails?
++ `one_failed`
+- `all_success`
+- `none_failed`
+- `all_done`
+> `all_done` would also send an alert after a perfect run.
+Q: What does exponential backoff change?
++ The wait between retries gets longer each time
+- The number of tasks doubles
+- The task moves to a bigger machine after each retry
+- The retry starts at once
+> It gives a struggling service time to recover.
+Q: You fixed a bug in `build_silver`. How do you rerun it and everything after it for one date?
++ Clear the task with Downstream selected
+- Mark the task as failed and wait for a day
+- Change the start date
+- Mark the task as success
+> Marking it as success would run nothing and leave the data wrong.
+Q: Which task is atomic?
++ Write to a temp file, check it, then rename it
+- Write straight to the final file, line by line
+- Write half today and half tomorrow
+- Write first and check the next day
+> The final file appears complete or not at all.
+Q: An API call normally takes 2 minutes. Which setting stops it from blocking the run for 10 hours?
++ `execution_timeout`
+- `start_date`
+- `catchup`
+- `max_retry_delay`
+> The hung task fails, so a retry or an alert can follow.

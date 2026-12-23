@@ -207,7 +207,7 @@ Keep orchestration and processing separate. Airflow triggers and watches; Spark,
 - No data passed through XCom, only references (paths, table names, row counts)
 - Names that say what the task does: `build_silver_orders`, not `task_3`
 
-== handson 12 Your first daily ingestion DAG
+== handson 10 Your first daily ingestion DAG
 where: `starter/etl-s17/dags/bazaarkart_ingest.py`, Airflow UI · start in class, finish at home
 1. Complete the DAG: `download_orders` (BashOperator) then `count_rows` and `report` (`@task`).
 2. Use `{{ ds }}` so it downloads `orders/{{ ds }}.json` from the sample server.

@@ -178,7 +178,7 @@ ans: A | Too many tiny files and a partition column that queries rarely use.
 
 == section Measuring the layouts
 
-== handson 12 CSV, Parquet and partitioned Parquet
+== handson 10 CSV, Parquet and partitioned Parquet
 where: notebook `storage_layout`, cells under "Measure" · start in class, finish at home
 1. The first cell wrote three copies of 1 year of orders: CSV, Parquet, Parquet partitioned by `order_date`.
 2. For each copy, record total size and number of files with `dbutils.fs.ls` (the helper `folder_stats` sums them).

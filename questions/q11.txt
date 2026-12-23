@@ -1,0 +1,92 @@
+## class
+Q: When does `cache()` store the data?
++ When the next action computes it
+- As soon as the line runs
+- When the notebook is saved
+- Only when the cluster stops
+> cache is lazy, like a transformation.
+Q: You use a DataFrame once and write it out. Should you cache it?
++ No, nothing reads it again
+- Yes, always cache before a write
+- Yes, it makes the write atomic
+- No, because writes need the driver
+> Caching costs memory and time, and pays back only on reuse.
+Q: What is the first step in tuning a slow job?
++ Measure and find the slowest stage
+- Add more executors
+- Cache every DataFrame
+- Change five settings together
+> Without a measurement you do not know what to fix.
+Q: What is spill?
++ Task data written to disk because memory is full
+- Rows lost during a shuffle
+- Extra columns in a table
+- Temporary files that a cleanup job has to delete
+> It works, but it is slow.
+Q: Why change only one thing at a time?
++ So you know which change helped
+- Spark accepts only one setting
+- It keeps the notebook short
+- It avoids using the Spark UI
+> Two changes can also cancel each other out.
+## post
+Q: How do you free a cached DataFrame?
++ `df.unpersist()`
+- `df.delete()`
+- `df.uncache()`
+- `df.drop()`
+> `drop` removes columns, not the cache.
+Q: What is the default storage level for `cache()` on a DataFrame?
++ Memory and disk
+- Memory only
+- Disk only
+- Two copies in memory
+> Partitions that do not fit in memory go to disk.
+Q: The stage page shows a very large Input and a long scan. What do you try first?
++ Read fewer columns and filter at the scan
+- Add salt to the join key
+- Increase the number of retries for each task
+- Broadcast the biggest table
+> The job is reading too much.
+Q: Total shuffle size is 60 GB. You aim for 150 MB per partition. How many shuffle partitions?
++ About 400
+- About 60
+- About 200
+- About 9,000
+> 60,000 MB / 150 MB is 400.
+Q: Which report is the strongest evidence of a speed-up?
++ Medians of three runs, with stage metrics
+- One very fast run
+- A screenshot of the code
+- One run on a larger cluster that was very fast
+> Several runs under the same conditions remove luck.
+Q: Why clear the cache between benchmark runs?
++ So that a later run does not reuse earlier results
+- So that the cluster restarts
+- So that the input data becomes smaller for each new run
+- So that the plan is printed
+> Otherwise the second run looks faster for the wrong reason.
+Q: What does the `noop` output format do in a benchmark?
++ Runs the full query but writes nothing
+- Skips the query and writes an empty file
+- Writes only the first partition
+- Writes to the driver
+> You time the query, not the disk.
+Q: You cache a DataFrame and then filter it. What do you lose?
++ Pushdown of that filter into the files
+- The rows that fail the filter in every table
+- The schema of the DataFrame
+- The other cached tables
+> The plan reads from memory instead of the files. Filter first, then cache.
+Q: The stage shows long GC time. What does it point to?
++ Memory pressure on the executors
+- A slow network connection to S3
+- A wrong join key
+- Too few columns
+> Try smaller partitions or fewer cached objects.
+Q: Changing shuffle partitions from 200 to 2,000 made the job slower. What belongs in the report?
++ The change, its time and why you reverted it
+- Nothing, only good results are reported
+- A new time that looks better
+- Only the final setting
+> Marks come from evidence, and that includes changes that did not help.

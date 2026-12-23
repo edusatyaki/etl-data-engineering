@@ -173,7 +173,7 @@ Job reads 400 GB a night
 = Option A
 Cross-region transfer is charged per GB and adds latency on every read. 400 GB a night across regions costs more than the compute saving.
 
-== handson 12 Sketch the cloud architecture
+== handson 10 Sketch the cloud architecture
 where: `starter/etl-s15/architecture.md` (or paper), in pairs · start in class, finish at home
 1. Draw the BazaarKart platform: sources, landing bucket, lake bucket with zones, Databricks compute, Airflow, consumers.
 2. Label each arrow with what moves and how often.

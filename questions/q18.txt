@@ -1,0 +1,92 @@
+## class
+Q: What does idempotent mean?
++ Running it twice gives the same result as once
+- It runs exactly once and can never be started again
+- It runs faster the second time
+- It never fails
+> That is what makes a rerun safe.
+Q: Which write is not idempotent?
++ `mode("append")`
+- MERGE on order_id
+- Overwrite of one day's partition
+- Overwrite of the whole table
+> Every rerun adds the rows again.
+Q: What is late-arriving data?
++ Data that comes after its day was processed
+- Data that takes a long time to be queried
+- Data with a wrong time zone
+- Data from an old database
+> Silver can take it in with MERGE, but Gold for that day must be rebuilt.
+Q: The same file is dropped into the landing folder twice. Which step protects Silver?
++ MERGE on the business key
+- A larger cluster
+- Sorting the file
+- A longer retention period
+> The second copy matches the existing keys and adds nothing.
+Q: A record for 3 March arrives on 6 March. Under which date is it filed?
++ 3 March, the business date
+- 6 March, the arrival date
+- Both dates
+- The date of the next run
+> Store the arrival date too, but count the order on its business date.
+## post
+Q: Silver had 51,445 rows after a run. You rerun the same date and it still has 51,445. What did you show?
++ The load is idempotent
+- The rerun did not start
+- The source was empty
+- The data has no nulls
+> Run it twice and compare: this is the standard proof.
+Q: What does `replaceWhere "order_date = '2026-03-04'"` do on an overwrite?
++ Replaces only that day's rows
+- Replaces the whole table
+- Deletes all the other days
+- Adds the rows at the end
+> It is cheaper than overwriting all history, and safe to rerun.
+Q: Why should you not find duplicates by "the whole row looks the same"?
++ A retry can differ in one column, such as load time
+- Spark cannot compare rows
+- Whole rows are never the same
+- It works for small tables but is too slow for large ones
+> The business key says what the record really is.
+Q: Gold is rebuilt only for yesterday. Updates for 3 March arrive on 6 March. What happens?
++ Silver is right, but Gold for 3 March stays wrong
+- Gold for 3 March is right, but Silver stays wrong
+- Both are corrected
+- Both are deleted
+> Rebuild Gold for every date that the changes touched.
+Q: How do you find which Gold dates to rebuild?
++ Take the distinct order dates in today's changes
+- Rebuild the dates that had the most orders last month
+- Ask finance every morning
+- Use only the date of the run
+> Then rebuild exactly those dates.
+Q: Updates can come up to 5 days late. Which simple rule covers them?
++ Rebuild Gold for the last 7 days in each run
+- Rebuild Gold for today only
+- Delete updates that are more than 1 day old
+- Run the job once a week
+> A rolling window that is longer than the delay catches them all.
+Q: What is a cut-off for late data?
++ After N days, corrections go to a separate table
+- The time of day at which the cluster is turned off
+- A limit on the number of rows
+- The first day of the pipeline
+> It keeps closed months from changing again and again.
+Q: A CDC tool restarts and sends the last 1,000 events again. What should your pipeline do?
++ Accept them, since MERGE makes repeats harmless
+- Stop for good
+- Append them to Silver
+- Delete the last 1,000 rows and load them by hand
+> Assume that every source will send duplicates at some time.
+Q: Which job is safe to retry without any change?
++ Overwrite `ingest_date = run_date` in Bronze
+- Append and then send an email
+- Insert rows with a new random id
+- Add today's total to a running number in Gold
+> The other three give a different result when repeated.
+Q: Two files on two days contain the same order with different status. Which one should Silver keep?
++ The one with the latest `updated_at`
+- The one that arrived first in the landing zone
+- Both, as two rows
+- Neither of them
+> One row per order, and the newer state wins.

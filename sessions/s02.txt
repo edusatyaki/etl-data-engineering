@@ -188,7 +188,7 @@ opt: `select("order_id", "amount")`
 opt: `withColumn("loaded_at", current_timestamp())`
 ans: D | Each rerun stamps a different time, so the recomputed partition differs from the original.
 
-== handson 12 Partition the orders by hand
+== handson 10 Partition the orders by hand
 where: `starter/etl-s02/partitions.ipynb` · start in class, finish at home
 1. Load `orders.csv` with pandas and split it into 4 partitions with `np.array_split`.
 2. On each partition compute revenue per city (the map side). Time each one.

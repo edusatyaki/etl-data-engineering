@@ -1,0 +1,92 @@
+## class
+Q: `df` has 8 partitions and you need 64. Which call works?
++ `repartition(64)`
+- `coalesce(64)`
+- `limit(64)`
+- `cache(64)`
+> coalesce can only reduce the number of partitions.
+Q: What does a broadcast join copy to every executor?
++ The small table
+- The big table
+- Both tables
+- Only the join key
+> The big table stays where it is.
+Q: Which plan operator shows a join that shuffles both sides?
++ `SortMergeJoin`
+- `BroadcastHashJoin`
+- `FileScan`
+- `Project`
+> Look for an `Exchange` under each side of it.
+Q: After a filter keeps 2 percent of the rows, the output has 400 tiny files. What do you add before the write?
++ `coalesce(4)`
+- `repartition(4000)`
+- `orderBy("city")`
+- `cache()`
+> Fewer partitions means fewer output files.
+Q: What is the default size limit for an automatic broadcast?
++ 10 MB
+- 10 GB
+- 128 MB
+- 200 MB
+> The setting is `spark.sql.autoBroadcastJoinThreshold`.
+## post
+Q: What is the main difference between `repartition` and `coalesce`?
++ `repartition` does a full shuffle, `coalesce` does not
+- `coalesce` does a full shuffle, `repartition` does not
+- `repartition` works only on text columns
+- `coalesce` can only increase partitions
+> coalesce merges neighbouring partitions, which is cheap but can be uneven.
+Q: What does `df.repartition(64, "city")` do?
++ Puts rows of the same city in the same partition
+- Creates exactly one partition for every city in the table
+- Sorts all rows by city
+- Keeps 64 cities and drops the rest
+> Rows are hashed by city into 64 partitions, so several cities can share one.
+Q: Which table is the best one to broadcast?
++ cities, 40 rows
+- order_items, 13 crore rows
+- orders, 40 GB
+- clickstream, 1 TB
+> Broadcast small dimension tables.
+Q: A 2 GB table is broadcast to 50 executors. How much is sent over the network in total?
++ About 100 GB
+- About 2 GB
+- About 50 MB
+- Nothing
+> Each executor gets its own copy: 2 x 50.
+Q: Why can a large broadcast crash the driver?
++ The driver collects the table before sending it
+- The driver sorts the big table
+- The driver runs every join task
+- The driver writes all the output files for the executors
+> The whole table has to fit in the driver's memory first.
+Q: How many shuffles does a sort-merge join of two large tables need?
++ Two, one for each table
+- None
+- One, for the smaller table
+- 200
+> Both sides must be arranged by the join key.
+Q: Two 40 GB tables are joined. Which strategy will Spark most likely use?
++ Sort-merge join
+- Broadcast hash join
+- A join on the driver
+- No join, it returns an error
+> Neither side is small enough to broadcast.
+Q: What does setting `spark.sql.autoBroadcastJoinThreshold` to -1 do?
++ Turns off automatic broadcast
+- Broadcasts every table
+- Sets the limit to 1 MB
+- Deletes the small table after use
+> It is useful in a lab when you want to see a sort-merge join.
+Q: How can AQE change a join while the query runs?
++ It can switch to broadcast when one side turns out small
+- It can change the join key when many rows do not match
+- It can drop unmatched rows
+- It can add more machines
+> It uses the real sizes after earlier stages finish.
+Q: Someone uses `coalesce(1)` on a 3-year history "to get one file". What is the result?
++ One core does the whole stage, so it is very slow
+- The file is split into 200 parts
+- Spark splits the file again, so nothing really changes
+- Spark ignores the call
+> Use it only for small results.

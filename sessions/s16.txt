@@ -184,7 +184,7 @@ opt: A fact
 opt: A file format
 ans: B | Facts are events with numbers. Dimensions describe them: city, date, product.
 
-== handson 12 Finish the medallion for orders
+== handson 10 Finish the medallion for orders
 where: Lab 5 notebook `02_medallion` · start in class, finish at home
 1. Rebuild `silver.orders_clean` from Bronze with deduplication on `order_id` (latest `_ingested_at`).
 2. Add the four row rules. Route failures to `silver.orders_quarantine` with a `_reason`. Use coalesce so nulls fail.
@@ -240,14 +240,6 @@ The landing zone in table form: source data stored with minimal change, plus col
 ```
 = If the cleaning logic was wrong, you rebuild Silver from Bronze. If Bronze was wrong, you may have lost the data for good.
 
-== mcq x1
-Where do we remove duplicate orders?
-opt: In the dashboard
-opt: In Bronze
-opt: On the way from Bronze to Silver
-opt: We never remove them
-ans: C | Bronze keeps everything. Silver has one clean row per order.
-
 == watch
 Do not let dashboards read Bronze or Silver directly "just this once". The day the cleaning rule changes, the dashboard breaks or shows numbers nobody agreed on. Consumers read Gold, or a Silver table that is explicitly published.
 
@@ -269,14 +261,6 @@ bad (quarantine):       262
 = No: 47 rows are missing
 49,631 + 262 = 49,893. The 47 rows had a null in a rule, so they matched neither filter. The coalesce fix sends them to quarantine.
 
-== mcq x2
-Why do rows sometimes vanish between `filter(rules)` and `filter(~rules)`?
-opt: Quarantine tables have a row limit
-opt: The filters run on different executors
-opt: Spark drops duplicates
-opt: Rules that evaluate to null are neither true nor false, so both filters exclude the row
-ans: D | Null in a boolean expression is excluded by filter; coalesce it to false.
-
 == story whiteboard | Make me a table with everything
 where: Wednesday, 3 PM · request number 47
 Arjun: Just give me one table with everything in it.
@@ -284,14 +268,6 @@ Meera: What decision will you take with it?
 Arjun: Which city gets the next campaign.
 Meera: Then you need one row per city per week, and three numbers. Not everything.
 > Start from the question. The table designs itself.
-
-== mcq x3
-What must be written in the comment of a revenue Gold table?
-opt: The exact definition of revenue
-opt: The cluster size
-opt: The password
-opt: Who likes it
-ans: A | Delivered only? With shipping? After returns? Define it once, in words.
 
 == real jewellery | Gold is shaped for one customer
 Gold bar in the vault = Silver data, reusable
@@ -303,22 +279,6 @@ New customer? Make a new ring = New use case, new Gold table
 == checkpoint Checkpoint 1
 ? Think | Marketing wants revenue including cancelled orders "to see demand". Change the Gold table?
 ! No. Create a separate Gold table (for example `gold.daily_city_demand`) with its own definition. Changing the existing one would silently change finance's numbers.
-
-== mcq x4
-Silver is wrong because a cleaning rule had a bug. What do you do?
-opt: Fix Gold by hand
-opt: Ask the source team to resend three years of data
-opt: Delete Bronze
-opt: Fix the rule and rebuild Silver from Bronze, then Gold from Silver
-ans: D | Layers make the fix a rebuild, not a manual patch.
-
-== mcq x5
-Quick revision: which operation causes a shuffle?
-opt: withColumn
-opt: filter
-opt: select
-opt: groupBy
-ans: D | groupBy is a wide transformation. Rows with the same key must meet in one partition.
 
 == explore
 + Delta Lake: The Definitive Guide Ch. 9 | Architecting your lakehouse: the medallion architecture in depth.

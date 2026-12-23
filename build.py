@@ -1,22 +1,26 @@
 #!/usr/bin/env python3
 """Build the ETL & Data Engineering course site from sessions/*.txt into dist/.
 
-Usage:  python3 build.py            build decks, worksheets and hub
+Usage:  python3 build.py            build decks, worksheets, quizzes, course outline and hub
         python3 build.py --pdf      also print every worksheet to worksheet.pdf (needs Google Chrome)
 """
-import html, re, shutil, subprocess, sys, json, random, time
+import html, re, shutil, subprocess, sys, json, random, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
 VER = str(int(time.time()))
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import icons as IC
 import people as PP
+import outline as OL
 
 ROOT = Path(__file__).resolve().parent
 SRC, ENG, OUT = ROOT / "sessions", ROOT / "engine", ROOT / "dist"
 COURSE = "ETL & Data Engineering"
-CLASS_MIN = 60          # length of one class
+CLASS_MIN = 50          # length of one class
 PER_WEEK = 1            # classes per week; week labels follow from this
-MAX_SLIDES = 35         # a one-hour class; the build stops if a deck is longer
+MAX_SLIDES = 35         # one class; a timed question and its answer share one page
+SITE = "https://edusatyaki.github.io/etl-data-engineering/"   # used for links inside outline.pdf
+MCQ_CLASS = MCQ_POST = 10   # questions in class and after class
 MCQ_SEC = 10            # countdown on every MCQ slide, then the deck moves to the answer
 MIDSEM_AFTER = 16
 PHOTOS = json.loads((ENG / "photos" / "credits.json").read_text())
@@ -544,8 +548,8 @@ def render_slide(kind, arg, lines, meta, num):
             rows += (f'<div class="ar" style="--c:{PAL[k % len(PAL)][1]};--bg:{PAL[k % len(PAL)][0]}"><span class="at">{t0:02d}–{t0+m:02d}</span>'
                      f'<span class="ib">{IC.svg(ic)}</span><p>{inline(t)}</p><em>{m} min</em></div>')
             t0 += m
-        return "agenda", (f'<div class="body"><div class="kicker">One class, one hour</div><h2>Today in {CLASS_MIN} minutes</h2><div class="sgs">{bar}</div>'
-                          f'<div class="ars">{rows}</div><p class="cap">Five quick questions are mixed in. Each one gives you {MCQ_SEC} seconds.</p></div>')
+        return "agenda", (f'<div class="body"><div class="kicker">One class, {CLASS_MIN} minutes</div><h2>Plan for today</h2><div class="sgs">{bar}</div>'
+                          f'<div class="ars">{rows}</div><p class="cap">{MCQ_CLASS} quick questions in class, {MCQ_SEC} seconds each. {MCQ_POST} more in the post-class quiz.</p></div>')
     if kind == "story":
         key, _, title = arg.partition("|")
         where, lines = pull(lines, "where:")
@@ -580,7 +584,7 @@ def render_slide(kind, arg, lines, meta, num):
         q = [l for l in lines if not l.strip().startswith(("opt:", "ans:"))]
         opts = [l.strip()[4:].strip() for l in lines if l.strip().startswith("opt:")]
         qn = arg[1:]
-        ql = f"Practice question {qn}" if arg[0] == "x" else f"Question {qn} of 5"
+        ql = f"Practice question {qn}" if arg[0] == "x" else f"Question {qn} of {MCQ_CLASS}"
         who = list(PP.CAST)[(int(meta["lecture"]) * 5 + int(qn)) % len(PP.CAST)]
         done = kind == "mcqans"
         ob = ""
@@ -614,6 +618,29 @@ def render_slide(kind, arg, lines, meta, num):
     head = (f'<div class="kicker">{inline(kick)}</div>' if kick else "") + (f"<h2>{inline(arg)}</h2>" if arg else "") + (f'<p class="sub">{inline(sub)}</p>' if sub else "")
     return "", f'<div class="body">{head}{render_body(lines, {"info": True})}</div>'
 
+def questions(meta):
+    """questions/qNN.txt -> {"class": [...], "post": [...]}, options in a fixed shuffled order"""
+    bank = {}
+    for sec in (ROOT / "questions" / f'q{int(meta["lecture"]):02d}.txt').read_text().split("## ")[1:]:
+        name, _, body = sec.partition("\n")
+        items = [("\n" + x).split("\n")[1:] for x in re.split(r"(?m)^Q: ", body)[1:]]
+        keys = list("ABCD" * (len(items) // 4 + 1)); random.Random(f'{meta["lecture"]}{name}').shuffle(keys)
+        qs = []
+        for (q, *rest), key in zip(items, keys):
+            right = next(l[2:] for l in rest if l.startswith("+ "))
+            opts = [l[2:] for l in rest if l.startswith("- ")]
+            random.Random(q).shuffle(opts); opts.insert("ABCD".index(key), right)
+            qs.append({"q": q, "opts": opts, "ans": key, "why": next(l[2:] for l in rest if l.startswith("> "))})
+        bank[name.strip()] = qs
+    if len(bank["post"]) != MCQ_POST: sys.exit(f'q{meta["lecture"]}: {len(bank["post"])} post-class questions')
+    return bank
+
+def mcq_lines(q):
+    return [q["q"]] + ["opt: " + o for o in q["opts"]] + [f'ans: {q["ans"]} | {q["why"]}']
+
+def pages(slides):
+    return sum(1 for s in slides if s[0] != "mcqans")
+
 def parse_session(path):
     text = path.read_text()
     deck_txt, _, ws_txt = text.partition("\n=== worksheet")
@@ -631,13 +658,26 @@ def parse_session(path):
         else:
             cur[2].append(ln)
     meta["id"] = path.stem
+    meta["bank"] = questions(meta)
+    main = next((i for i, x in enumerate(slides) if x[0] == "appendix"), len(slides))
+    at = next((i for i, x in enumerate(slides[:main]) if x[0] == "quiz"), None)
+    if at is not None: del slides[at]; main -= 1
+    else: at = next(i for i, x in enumerate(slides[:main]) if x[0] in ("handson", "takeaways"))
+    slides[at:at] = [["mcq", "q0", mcq_lines(q)] for q in meta["bank"]["class"]]
+    n = 0
+    for x in slides:
+        if x[0] == "appendix": break
+        if x[0] == "mcq": n += 1; x[1] = f"q{n}"
+    if n != MCQ_CLASS: sys.exit(f"{path.stem} has {n} in-class questions, not {MCQ_CLASS}")
+    for x in slides:
+        if x[0] == "thanks": x[2].insert(0, f"- Post-class quiz: {MCQ_POST} questions on the course site (10 min)")
     slides = [x for s in slides for x in ((s, ["mcqans", s[1], s[2]]) if s[0] == "mcq" else (s,))]
-    slides[0:0] = [["cover", "", []], ["agenda", agenda(slides), []]]
+    slides[0:0] = [["cover", "", []], ["agenda", agenda(slides, meta["lecture"] == "30"), []]]
     return meta, slides, ws_txt
 
-def agenda(slides):
+def agenda(slides, last=False):
     """Split the class hour over the sections of the deck."""
-    fixed = [("Check-in and homework", 5, "check"), ("The story", 3, "chat" if "chat" in IC.ICONS else "users")]
+    fixed = [("Check-in and homework", 4, "check"), ("The story", 2, "chat" if "chat" in IC.ICONS else "users")]
     secs, hand = [], None
     for kind, arg, lines in slides:
         if kind == "takeaways": break
@@ -648,22 +688,25 @@ def agenda(slides):
             m, _, t = arg.partition(" "); hand = (("Hands-on: " + t) if "sprint" not in t else t, int(m), "pencil")
         elif kind == "activity" and secs: secs[-1][2] += int(arg.split()[0])
         elif secs: secs[-1][1] += 1
-    wrap = ("Takeaways and homework", 5, "target")
-    left = CLASS_MIN - 13 - hand[1]
+    wrap = ("Takeaways and homework", 4, "target")
+    quiz = ("Quick quiz", 4, "clock")
+    left = CLASS_MIN - 14 - hand[1]
     w = [n + 2 + 2 * a for _, n, a in secs]
     mins = [max(3, round(left * x / sum(w))) for x in w]
     mins[mins.index(max(mins))] += left - sum(mins)
     mid = [(t, m, IC.pick(t) or "idea") for (t, _, _), m in zip(secs, mins)]
-    return fixed + mid + [hand, wrap]
+    return fixed + mid + ([hand, quiz] if last else [quiz, hand]) + [wrap]
 
 MARK = f'<div class="mark"><span>ETL &amp; Data<br>Engineering</span><i></i></div>'
 
 def build_deck(meta, slides, extra=False):
     out = []
-    for n, (kind, arg, lines) in enumerate(slides, 1):
+    n = 0
+    for kind, arg, lines in slides:
+        n += kind != "mcqans"
         cls, inner = render_slide(kind, arg, lines, meta, n)
         pg = "" if kind == "cover" else f'<div class="pg">{n:02d}</div>'
-        out.append(f'<section class="slide {cls}">{MARK}{inner}{pg}</section>')
+        out.append(f'<section class="slide {cls}" data-p="{n}">{MARK}{inner}{pg}</section>')
     title = f'L{meta["lecture"]} · {meta["title"]}'
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(re.sub(r"[*`]", "", title))} · {COURSE}</title><link rel="stylesheet" href="../assets/deck.css?v={VER}"></head><body>
@@ -779,11 +822,11 @@ def build_hub(entries):
     rows = []
     for e in entries:
         q = html.escape(f'{e["id"]} l{e["lecture"]} {re.sub(r"[*`]", "", e["title"]).lower()} {e["co"].lower()}')
-        rows.append(f'<a class="s" href="{e["id"]}/index.html#/1" data-id="{e["id"]}" data-deck="{e["id"]}/index.html#/1" data-sheet="{e["id"]}/worksheet.html" data-extra="{e["id"] + "/extra.html" if e["x"] else ""}" data-q="{q}"><b>L{e["lecture"]}</b><span>{inline(e["title"])}</span><small>Week {week(e["lecture"])} · {CLASS_MIN} min · {e["co"]} · {e["n"]} slides</small></a>')
+        rows.append(f'<a class="s" href="{e["id"]}/index.html#/1" data-id="{e["id"]}" data-deck="{e["id"]}/index.html#/1" data-sheet="{e["id"]}/worksheet.html" data-quiz="{e["id"]}/quiz.html" data-extra="{e["id"] + "/extra.html" if e["x"] else ""}" data-q="{q}"><b>L{e["lecture"]}</b><span>{inline(e["title"])}</span><small>Week {week(e["lecture"])} · {CLASS_MIN} min · {e["co"]} · {e["n"]} slides</small></a>')
         if int(e["lecture"]) == MIDSEM_AFTER:
             rows.append(f'<div class="sep">Mid-semester examination · Lectures 1 to {MIDSEM_AFTER}</div>')
     tpl = (ENG / "hub.html").read_text()
-    return tpl.replace("{{ROWS}}", "\n".join(rows)).replace("{{N}}", str(len(entries))).replace("{{COURSE}}", COURSE)
+    return tpl.replace("{{ROWS}}", "\n".join(rows)).replace("{{N}}", str(len(entries))).replace("{{COURSE}}", COURSE).replace("{{MIN}}", str(CLASS_MIN)).replace("{{MC}}", str(MCQ_CLASS)).replace("{{MP}}", str(MCQ_POST))
 
 def build_credits():
     li = "".join(f'<tr><td><img src="assets/photos/{k}.jpg" alt="" loading="lazy"></td><td><a href="{html.escape(c["page"])}">{html.escape(c["title"])}</a></td><td>{html.escape(c["artist"])}</td><td>{html.escape(c["lic"])}</td></tr>' for k, c in sorted(PHOTOS.items()))
@@ -799,6 +842,8 @@ def main():
     (OUT / "assets").mkdir()
     for f in ("deck.css", "deck.js", "worksheet.css"):
         shutil.copy(ENG / f, OUT / "assets" / f)
+    fonts = [l for l in (ENG / "deck.css").read_text().split("\n") if l.startswith("@font-face")]
+    (OUT / "assets" / "pages.css").write_text("\n".join(fonts) + "\n" + (ENG / "pages.css").read_text())
     shutil.copytree(ENG / "fonts", OUT / "assets" / "fonts")
     shutil.copytree(ENG / "photos", OUT / "assets" / "photos")
     (OUT / "credits.html").write_text(build_credits())
@@ -809,22 +854,29 @@ def main():
         d.mkdir()
         cut = next((i for i, x in enumerate(slides) if x[0] == "appendix"), len(slides))
         slides, extra = slides[:cut], slides[cut:]
-        if len(slides) > MAX_SLIDES:
-            sys.exit(f"{path.stem} has {len(slides)} slides, the limit is {MAX_SLIDES}. Move some below '== appendix'.")
+        if pages(slides) > MAX_SLIDES:
+            sys.exit(f"{path.stem} has {pages(slides)} slides, the limit is {MAX_SLIDES}. Move some below '== appendix'.")
         (d / "index.html").write_text(build_deck(meta, slides))
         if extra: (d / "extra.html").write_text(build_deck(meta, extra, True))
         (d / "worksheet.html").write_text(build_ws(meta, ws))
-        entries.append({"id": path.stem, "lecture": meta["lecture"], "co": meta.get("co", ""), "title": meta["title"], "n": len(slides), "x": bool(extra)})
-        print(f"{path.stem}: {len(slides)} slides + {len(extra)} extra")
+        entries.append({"id": path.stem, "lecture": meta["lecture"], "co": meta.get("co", ""), "title": meta["title"], "n": pages(slides), "x": bool(extra), "slides": slides})
+        (d / "quiz.html").write_text(OL.quiz_page(meta, COURSE, inline, VER))
+        print(f"{path.stem}: {pages(slides)} slides + {pages(extra)} extra")
     (OUT / "index.html").write_text(build_hub(entries))
+    (OUT / "outline.html").write_text(OL.outline_page(entries, COURSE, inline, VER, CLASS_MIN, MCQ_CLASS, MCQ_POST, MIDSEM_AFTER))
     (OUT / ".nojekyll").write_text("")
     shutil.copy(ROOT / "README.md", OUT / "README.md") if (ROOT / "README.md").exists() else None
     if "--pdf" in sys.argv and Path(CHROME).exists():
-        for e in entries:
-            d = OUT / e["id"]
-            subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-pdf-header-footer", "--run-all-compositor-stages-before-draw",
-                            f"--print-to-pdf={d/'worksheet.pdf'}", (d / "worksheet.html").as_uri()], capture_output=True, timeout=120)
-            print("pdf", e["id"], (d / "worksheet.pdf").exists())
+        page = OUT / "outline.html"; web = page.read_text()
+        page.write_text(web.replace('href="index.html#', f'href="{SITE}index.html#'))
+        def to_pdf(h):
+            pdf = h.with_suffix(".pdf")
+            with tempfile.TemporaryDirectory() as prof: subprocess.run([CHROME, "--headless=new", f"--user-data-dir={prof}", "--disable-gpu", "--no-pdf-header-footer", "--run-all-compositor-stages-before-draw",
+                            f"--print-to-pdf={pdf}", h.as_uri()], capture_output=True, timeout=120)
+            return f"pdf {h.parent.name} {pdf.exists()}"
+        with ThreadPoolExecutor(4) as pool:
+            print("\n".join(pool.map(to_pdf, [OUT / e["id"] / "worksheet.html" for e in entries] + [page])))
+        page.write_text(web)
 
 if __name__ == "__main__":
     main()

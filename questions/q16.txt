@@ -1,0 +1,92 @@
+## class
+Q: Where do we remove duplicate orders?
++ On the way from Bronze to Silver
+- In the source app
+- In Bronze
+- In the dashboard, with a filter
+> Bronze keeps everything. Silver has one clean row per order.
+Q: Why do rows sometimes vanish between `filter(rules)` and `filter(~rules)`?
++ Rules that evaluate to null are neither true nor false, so both filters exclude the row
+- Quarantine tables have a row limit
+- The two filters run on different executors, and rows are lost when they move between them
+- Spark drops duplicates
+> Null in a boolean expression is excluded by filter; coalesce it to false.
+Q: What must be written in the comment of a revenue Gold table?
++ The exact definition of revenue
+- The size of the cluster used
+- The password
+- Who likes it
+> Delivered only? With shipping? After returns? Define it once, in words.
+Q: Silver is wrong because a cleaning rule had a bug. What do you do?
++ Fix the rule and rebuild Silver from Bronze, then Gold from Silver
+- Fix Gold by hand
+- Ask the source team to resend three years of data, then load it again
+- Delete Bronze
+> Layers make the fix a rebuild, not a manual patch.
+Q: Quick revision: which operation causes a shuffle?
++ groupBy
+- withColumn
+- filter
+- select
+> groupBy is a wide transformation. Rows with the same key must meet in one partition.
+## post
+Q: What does the Bronze layer promise?
++ Everything that arrived is kept
+- All values are correct
+- All tables are aggregated by day
+- Only finance can read it
+> Bronze is about completeness, Silver about correctness, Gold about meaning.
+Q: Which columns are usually added when data lands in Bronze?
++ Load time and source file name
+- Revenue and profit
+- Rank and dense rank
+- User name and home address
+> They tell you when a row came and from where.
+Q: What does one row usually stand for in Silver?
++ One business entity, such as one order
+- One day of revenue for one city
+- One raw file
+- One dashboard
+> Gold has one row for each reporting unit, such as day and city.
+Q: `amount` is null and the rule is `amount BETWEEN 1 AND 500000`. What is the result of the rule?
++ null
+- true
+- false
+- an error
+> So `filter(rule)` and `filter(~rule)` both miss the row.
+Q: How do you make null count as a failed rule?
++ `F.coalesce(rule, F.lit(False))`
+- `F.lit(True)`
+- `F.coalesce(rule, F.lit(True))`
+- `dropDuplicates()`
+> The null result becomes False, so the row goes to quarantine.
+Q: 49,940 candidates give 49,631 good rows. How many must be in quarantine if nothing is lost?
++ 309
+- 262
+- 47
+- 0
+> 49,940 - 49,631 = 309.
+Q: Today's batch has 60 percent fewer rows than the 7-day average. What should the pipeline do?
++ Stop and send an alert
+- Quarantine one row and go on
+- Copy yesterday's rows
+- Go on without any message
+> A volume rule judges the whole batch, not a single row.
+Q: In "revenue by city and month", which word is the measure?
++ Revenue
+- City
+- Month
+- By
+> City and month are dimensions.
+Q: Finance and marketing show different revenue for the same day. What was most likely missing?
++ One agreed definition of revenue
+- A faster cluster
+- A larger Bronze table for both
+- More dashboards
+> One may include shipping or returns. Write the definition in the Gold table comment.
+Q: Which is the best way to serve three teams with different questions?
++ Several small Gold tables, each with a clear purpose
+- One giant Gold table with 300 columns for all three
+- Direct access to Bronze
+- A CSV export sent by email
+> Small, clear tables are easier to define and test.

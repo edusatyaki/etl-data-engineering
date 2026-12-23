@@ -25,7 +25,7 @@ sub: An online retail store selling groceries, electronics and fashion across In
 stat: 1.2 lakh | orders a day, more in the Diwali sale week | cart
 stat: 40 | Indian cities it ships to | pin
 stat: 3 | categories: groceries, electronics, fashion | box
-flow: :globe: Web store::order events, :phone: App::order events, :warehouse: Warehouse::shipment updates > :workflow: Your pipeline::built over 36 lectures > :rupee: Finance::daily revenue by city, :megaphone: Marketing::live view of the sale, :flask: Data science::clean history for returns model
+flow: :globe: Web store::order events, :phone: App::order events, :warehouse: Warehouse::shipment updates > :workflow: Your pipeline::built over 30 classes > :rupee: Finance::daily revenue by city, :megaphone: Marketing::live view of the sale, :flask: Data science::clean history for returns model
 > By Lecture 30 you will have built the pipeline that serves all three.
 
 == section The lifecycle
@@ -282,22 +282,6 @@ Streaming is not the grown-up version of batch. Most analytical workloads are ba
 For each workload, write batch or streaming and the freshness you need: daily revenue report, Diwali live sales counter, fraud check, returns model, low-stock alert for the warehouse.
 @ Five rows, each with a pattern and a freshness, and one sentence on the hardest call.
 
-== mcq x1
-Which workload most needs streaming?
-opt: Monthly revenue by city
-opt: Weekly report of top brands
-opt: Training data for a returns model
-opt: Blocking a payment from a stolen card
-ans: D | The decision must be made before the payment completes, in under a second. The others can wait hours or days.
-
-== mcq x2
-What should you ask FIRST before choosing streaming?
-opt: How many servers do we have?
-opt: Is the data in JSON?
-opt: Which tool is most popular?
-opt: How long can the decision wait?
-ans: D | Latency is a business question. If the decision can wait till morning, batch is simpler and cheaper.
-
 == story warehouse | Ten machines for a 120 MB file
 where: Wednesday, 4 PM · BazaarKart warehouse, Bhiwandi
 Kabir: I read that big companies use Spark. I will book a 10-node cluster for the daily report!
@@ -311,22 +295,6 @@ ETL vs ELT is about where and when you transform, not about tools. Many real pip
 
 == watch
 "Load raw first" does not mean "load anything". Personal data such as phone numbers and card details is often masked or dropped **before** it lands, because a raw zone is read by many people.
-
-== mcq x3
-BazaarKart loads raw order files into cloud storage every hour, then a Spark job cleans and joins them into revenue tables. Which pattern is this?
-opt: ELT, because raw data is loaded before it is transformed
-opt: Streaming, because it runs every hour
-opt: Neither: it is a data warehouse
-opt: ETL, because Spark is a separate engine
-ans: A | The raw data lands first and the transformation runs on the platform afterwards. Hourly is still batch.
-
-== mcq x4
-Your file is 300 MB. Which tool is the sensible start?
-opt: A streaming system
-opt: Three data warehouses
-opt: pandas on one laptop
-opt: A 20-node Spark cluster
-ans: C | 300 MB fits in laptop memory. Move to Spark when size or deadline forces you to.
 
 == predict Single node or Spark?
 ```text
@@ -360,14 +328,6 @@ answers: Extra slides A3
 == checkpoint Checkpoint 1
 ? Think | A teammate wants Spark for a 300 MB file "so that it scales later". What do you ask?
 ! When will it grow, and to what size? Who will maintain the cluster now? Could the code move to Spark when the data actually crosses one machine? Usually: start simple, measure, then move.
-
-== mcq x5
-Why do most cloud teams keep the raw data after loading it?
-opt: Regulations require it in every country
-opt: Dashboards read raw data directly
-opt: Raw data is faster to query than clean data
-opt: So the transformation can be rerun when logic changes or a bug is found
-ans: D | Storage is cheap and reprocessing from raw is the safest way to fix history.
 
 == explore
 + Fundamentals of Data Engineering, Ch. 2 | The full lifecycle with the undercurrents: security, DataOps and orchestration.

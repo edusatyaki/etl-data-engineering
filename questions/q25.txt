@@ -1,0 +1,92 @@
+## class
+Q: status = "DELIVRED" appears in the data. Which check catches it?
++ Validity: allowed values
+- Freshness
+- Uniqueness: no repeats
+- Row count
+> The value is not in the allowed set, so a validity rule fails.
+Q: Why generate checks from the contract file?
++ The contract stays the single source of truth; changing it updates the checks
+- It is faster to run
+- Libraries require YAML
+- The contract then no longer needs an owner, a version number or any service level
+> One definition, enforced automatically.
+Q: The gate stops Gold. What do dashboards show?
++ Yesterday's correct numbers
+- Today's unchecked numbers
+- Nothing at all
+- Wrong numbers
+> Gold is not touched. Stale but correct beats fresh but wrong.
+Q: 3 rows out of 1,20,000 have a negative amount. Best action?
++ Quarantine 3 rows and continue
+- Change them to zero
+- Delete the table
+- Stop the whole pipeline until Monday
+> A few bad rows should not block everyone. Keep them aside with the reason.
+Q: The pipeline fails every night for tiny reasons. What happens next?
++ People stop reading the alerts
+- Quality improves
+- Nothing changes
+- Spark learns to skip the errors
+> Alert fatigue. Keep a few strong stop rules on things that matter.
+## post
+Q: Who are the two sides of a data contract?
++ The producer and the consumers of a dataset
+- The cloud provider and the bank that pays for it
+- The driver and the executors
+- The student and the teacher
+> The producer promises, the consumers rely on it, and checks enforce it.
+Q: "amount is in INR, including tax, excluding shipping." Which part of the contract is this?
++ Semantics
+- Schema
+- Service level
+- Ownership
+> It explains what the value means, not just its type.
+Q: Which change does not break existing consumers?
++ Adding an optional column
+- Renaming a column
+- Changing a number to text
+- Removing a column
+> Old queries go on working because nothing they use has changed.
+Q: The contract is at version 2.1.0 and a column will be renamed. What is the next version?
++ 3.0.0
+- 2.1.1
+- 2.2.0
+- 2.0.0
+> A breaking change needs a new major version.
+Q: Every order_line must belong to an order that exists. Which dimension is this?
++ Consistency
+- Uniqueness
+- Timeliness
+- Validity
+> Consistency asks whether tables agree with each other.
+Q: Today's file has only 30 percent of the usual rows. Which dimension catches it?
++ Completeness
+- Uniqueness
+- Validity
+- Consistency
+> Each row may be fine, but many are missing.
+Q: The new status value "ON_HOLD" appears for the first time. What is a sensible first reaction?
++ Warn, and ask the producer
+- Delete the rows
+- Change it to DELIVERED
+- Stop reading the source for ever
+> It may be a real new state that the contract has to include.
+Q: What happens when a write breaks a Delta CHECK constraint?
++ The whole commit fails
+- Only the bad rows are skipped
+- The bad rows are corrected
+- A warning is printed and the write goes on
+> So use constraints only for rules that must never be broken.
+Q: Why does "stale but correct" beat "fresh but wrong" for finance?
++ A wrong number can lead to a wrong decision
+- Old data takes less space
+- Fresh data is always wrong
+- Finance never looks at the date on the dashboard
+> Yesterday's Gold stays in place while you fix the problem.
+Q: Where is the best place to stop a batch with 40 percent null amounts?
++ At the Silver gate, before Gold
+- In the landing zone
+- In the finance meeting
+- In the dashboard, with a filter
+> The earlier you stop it, the fewer tables have to be repaired.

@@ -1,0 +1,92 @@
+## class
+Q: What is an upsert?
++ Update rows that match, insert rows that do not
+- Delete all rows in the table, then insert again
+- Insert every row, even repeats
+- Update only the first row
+> In Delta this is done with MERGE.
+Q: Which command lists the versions of a Delta table?
++ `DESCRIBE HISTORY`
+- `DESCRIBE DETAIL`
+- `OPTIMIZE`
+- `SHOW TABLES`
+> It shows the version, the operation, the time and the user.
+Q: How do you read version 3 of a table?
++ `SELECT * FROM t VERSION AS OF 3`
+- `SELECT 3 FROM t`
+- `SELECT * FROM t WHERE row = 3`
+- `RESTORE TABLE t`
+> RESTORE changes the table. `VERSION AS OF` only reads it.
+Q: What does VACUUM delete?
++ Old files that no recent version needs
+- Rows that contain a null value in a key
+- Duplicate orders
+- The newest version
+> After that, time travel to those old versions is not possible.
+Q: Does OPTIMIZE change the query results?
++ No, only the file sizes change
+- Yes, it removes duplicates
+- Yes, it drops old rows
+- Yes, it rounds the amounts
+> It rewrites the same rows into fewer, larger files.
+## post
+Q: In a MERGE, what are the target and the source?
++ The target is changed, the source holds the new rows
+- The source is changed, the target holds the new rows
+- Both tables are changed
+- Neither table is changed
+> `MERGE INTO target USING source`.
+Q: 500 rows arrive. 300 order_ids already exist in Silver. What does a standard upsert do?
++ Updates 300 and inserts 200
+- Inserts 500
+- Updates 500
+- Updates 200 and inserts 300
+> Matches are updated and new keys are inserted.
+Q: Why add `s.updated_at > t.updated_at` to the update condition?
++ An older record must not overwrite a newer one
+- It makes the key unique
+- It removes every row that has no update date
+- It speeds up VACUUM
+> Files can arrive late and out of order.
+Q: A bad load created version 12. Version 11 was correct. What do you run?
++ `RESTORE TABLE t TO VERSION AS OF 11`
+- `RESTORE TABLE t TO VERSION AS OF 12`
+- `OPTIMIZE t`
+- `DROP TABLE t`
+> RESTORE brings back the state of version 11 as a new version.
+Q: What does a RESTORE do to the table history?
++ It adds a new version to it
+- It deletes all later versions
+- It resets the version number to 0
+- It stops new writes
+> The bad version stays in the history, so you can still study it.
+Q: What is the default retention period for VACUUM?
++ 7 days
+- 1 hour
+- 1 year
+- 30 minutes
+> That is 168 hours.
+Q: Which is a good use of time travel?
++ Reproducing last week's report
+- Reading tomorrow's orders
+- Making files smaller
+- Giving access to analysts
+> You can query the table as it was at a past version or time.
+Q: A table has 1,200 files of 200 KB each. Which command helps most?
++ `OPTIMIZE`
+- `VACUUM`
+- `DESCRIBE HISTORY`
+- `RESTORE`
+> It compacts small files. VACUUM only removes files that are no longer used.
+Q: What does `OPTIMIZE t ZORDER BY (city)` add to a normal OPTIMIZE?
++ Rows of similar cities are placed together
+- One folder is made for each city
+- Cities are sorted in every query result
+- Duplicate cities are removed
+> A filter on city can then skip more files.
+Q: You run the same MERGE twice with the same source batch. What does the table look like after the second run?
++ The same as after the first run
+- It has every new row twice
+- It is empty
+- It has only the updated rows
+> The keys now match, so the second run inserts nothing.

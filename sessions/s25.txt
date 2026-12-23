@@ -214,7 +214,7 @@ opt: Stop the pipeline before Gold and alert
 opt: Nothing: Bronze accepted it
 ans: C | A batch-level failure suggests an upstream change; publishing would show wrong revenue.
 
-== handson 12 Contract and quality gate
+== handson 10 Contract and quality gate
 where: Lab 9 part 2, notebook `05_quality`, and your pipeline DAG · start in class, finish at home
 1. Write `contracts/orders_events.yaml` for the orders source: schema, allowed status values, amount range, uniqueness, freshness.
 2. Generate an expectation suite (or PySpark checks) from the contract.
@@ -271,22 +271,6 @@ ALTER TABLE bazaarkart.silver.orders_clean
 == key
 A contract moves the conversation upstream. The producer learns they are about to break a consumer before they ship, not three days after. The checks are how the contract is enforced.
 
-== mcq x1
-status = "DELIVRED" appears in the data. Which check catches it?
-opt: Freshness
-opt: Validity: allowed values
-opt: Uniqueness
-opt: Row count
-ans: B | The value is not in the allowed set, so a validity rule fails.
-
-== mcq x2
-Why generate checks from the contract file?
-opt: It is faster to run
-opt: Libraries require YAML
-opt: The contract stays the single source of truth; changing it updates the checks
-opt: To avoid writing any tests
-ans: C | One definition, enforced automatically.
-
 == story nightoffice | Wrong numbers at 6 AM, or no numbers?
 where: 5:40 AM · the check has just failed
 Kabir: 40 percent of amounts are null. If I stop, finance has no new numbers.
@@ -295,32 +279,8 @@ Farah: Then I tell the CEO we lost 40 percent of our sales.
 Meera: Stop it. Yesterday's correct number is better than today's wrong one.
 > Where do we check, and who has the power to stop the line?
 
-== mcq x3
-The gate stops Gold. What do dashboards show?
-opt: Random numbers
-opt: Yesterday's correct numbers
-opt: Nothing at all
-opt: Wrong numbers
-ans: B | Gold is not touched. Stale but correct beats fresh but wrong.
-
-== mcq x4
-3 rows out of 1,20,000 have a negative amount. Best action?
-opt: Quarantine 3 rows and continue
-opt: Change them to zero
-opt: Delete the table
-opt: Stop the whole pipeline
-ans: A | A few bad rows should not block everyone. Keep them aside with the reason.
-
 == watch
 Too many stop-level checks and the pipeline fails every night for trivial reasons; people stop reading the alerts. Start with a few strong checks on what consumers depend on, and tune thresholds with real history.
-
-== mcq x5
-The pipeline fails every night for tiny reasons. What happens next?
-opt: People stop reading the alerts
-opt: Quality improves
-opt: Nothing changes
-opt: Spark gets faster
-ans: A | Alert fatigue. Keep a few strong stop rules on things that matter.
 
 == checkpoint Checkpoint 1
 ? Think | The gate stopped Gold on 5 March. Finance asks why yesterday's numbers are still showing. What do you tell them, and what do you do next?

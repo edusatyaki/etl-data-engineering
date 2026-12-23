@@ -148,7 +148,7 @@ opt: Python is not allowed on executors
 opt: Each row is serialised to a Python worker and back, and Catalyst cannot optimise inside it
 ans: D | The JVM to Python round trip and the opaque logic cost time.
 
-== handson 15 Build the analysis-ready tables
+== handson 12 Build the analysis-ready tables
 where: `starter/etl-s06/transformations.ipynb` · start in class, finish at home
 1. Clean `orders`: drop duplicate `order_id`, remove test orders, fix city, add `order_date`.
 2. Build `order_lines`: items joined to clean orders and products, one row per item, with `line_amount`.
@@ -174,6 +174,7 @@ Next lecture: what those joins cost. *Partitions, shuffles and join strategies*.
 + Window functions in Spark SQL | Frames explained with diagrams. | https://spark.apache.org/docs/latest/sql-ref-syntax-qry-select-window.html
 
 == thanks
+- Project 1 starts: keep the four tables you built today (see the course outline)
 - Transformation notebook: all four tables, plus your note on pushdown from Lecture 6 (40 min)
 - Rewrite one UDF from an old project with built-in functions (15 min)
 - Read R2 Ch. 8, Joins (20 min)

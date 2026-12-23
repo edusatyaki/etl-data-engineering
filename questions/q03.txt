@@ -1,0 +1,92 @@
+## class
+Q: How many drivers does one Spark application have?
++ One
+- One per executor
+- One per partition
+- One per file
+> The driver plans the work. Many executors do it.
+Q: Which part gives the driver its executors?
++ The cluster manager
+- The Spark UI
+- The Parquet reader
+- The SparkSession name
+> YARN, Kubernetes, standalone or Databricks can play this role.
+Q: Which call is safe on a table of 50 million rows?
++ `df.show(5)`
+- `df.collect()`
+- `df.toPandas()`
+- `list(df.toLocalIterator())`
+> `show(5)` brings only five rows to the driver.
+Q: 6 executors have 3 cores each. How many task slots are there?
++ 18
+- 9
+- 6
+- 3
+> One core runs one task at a time: 6 x 3 = 18.
+Q: Which Spark UI tab shows the size of cached data?
++ Storage
+- Environment
+- Jobs
+- Stages
+> The Storage tab lists each cached DataFrame, how much is cached and its size.
+## post
+Q: What does an executor do?
++ Runs tasks and holds data in memory
+- Builds the execution plan
+- Gives resources to every application
+- Shows the web page of the Spark UI
+> The driver plans, the cluster manager gives resources, executors do the work.
+Q: What is a SparkSession?
++ The entry point to Spark in your program
+- A copy of a DataFrame that is saved on the cluster
+- A machine in the cluster
+- A record of past logins
+> You use it to set configuration, read data and run SQL.
+Q: With `--master "local[4]"`, where do the driver and executor run?
++ In one process on your own machine
+- On four machines in the cloud
+- On the YARN cluster
+- In four separate containers
+> Local mode gives four task slots inside a single process.
+Q: A stage has 240 partitions and the cluster has 18 task slots. About how many waves of tasks are needed?
++ 14
+- 18
+- 240
+- 2
+> 240 / 18 is 13.3, so the last wave is only partly full.
+Q: Which flag sets the memory of each executor in spark-submit?
++ `--executor-memory`
+- `--driver-memory`
+- `--num-executors`
+- `--deploy-mode`
+> `--driver-memory` sets the driver's heap instead.
+Q: A laptop runs spark-submit with `--deploy-mode cluster`. What happens if the laptop is closed after the job starts?
++ The job can go on, because the driver is on the cluster
+- The job stops, because the driver is on the laptop
+- All executors move to the laptop
+- The job restarts from the first stage
+> In client mode the driver would be on the laptop and the job would fail.
+Q: What does the driver receive when you run `count()` on a large table?
++ A small count from each task
+- Every row of the table
+- A copy of each partition
+- The Parquet files
+> Executors count their own partitions, then the driver adds the numbers.
+Q: How does Spark differ from classic MapReduce?
++ It can keep data in memory between steps
+- It writes the result of every step to disk first
+- It runs only on one machine
+- It cannot run SQL
+> Avoiding a disk write after every step is a large part of Spark's speed.
+Q: Why does `inferSchema=True` slow down reading a CSV?
++ Spark reads the data an extra time to guess types
+- Spark first turns the CSV into Parquet and reads that
+- The driver downloads the whole file
+- Every column becomes a partition
+> An explicit schema avoids the extra pass and the guess.
+Q: The driver fails with an out-of-memory error. What do you check first?
++ A `collect()` or `toPandas()` on a large result
+- The number of columns that the schema defines for the table
+- The name of the application
+- The number of tabs in the Spark UI
+> Those calls bring all rows to the driver.

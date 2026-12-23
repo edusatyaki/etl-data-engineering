@@ -1,0 +1,92 @@
+## class
+Q: In our pipeline, what does Airflow own?
++ The order, the date and the reaction to failure
+- The Delta tables
+- The Spark executors and the memory they are using
+- The raw files
+> Databricks owns the compute and tables, S3 owns the files.
+Q: Which operator starts a Spark job on YARN?
++ `SparkSubmitOperator`
+- `DatabricksRunNowOperator`
+- `S3KeySensor`
+- `EmptyOperator`
+> It takes the same flags as spark-submit.
+Q: What does a sensor do?
++ Waits until something is true
+- Measures the CPU temperature
+- Transforms the data
+- Deletes old runs
+> For example, it waits until a `_SUCCESS` file is there.
+Q: No `_SUCCESS` file arrives in 3 hours and the sensor times out. What does this tell you?
++ The source is late
+- The Silver code has a bug
+- The cluster is too small
+- Gold is up to date
+> Contact the source, then clear the sensor when the files land.
+Q: `build_gold` fails. Bronze and Silver are green. Which tasks do you rerun?
++ build_gold and those after it
+- All tasks from the sensor on
+- Only the sensor
+- Only the notification
+> Fix the cause, then clear from the failed task downstream.
+## post
+Q: When would you use `DatabricksSubmitRunOperator` instead of RunNow?
++ When the task defines its own notebook and cluster
+- When the job is already defined in Databricks Workflows
+- When you want to wait for a file
+- When no cluster is needed
+> RunNow starts a job that is already defined.
+Q: Why is RunNow preferred in production here?
++ The job can also be run by hand in the same way
+- It needs no connection
+- It does not need Databricks to be available at all
+- It never fails
+> The job, its compute and its permissions stay in Databricks.
+Q: What does `deferrable=True` save?
++ A worker slot while it waits
+- The result of the job
+- The password of the user
+- A copy of the logs
+> The waiting is handed over, so the slot is free for other tasks.
+Q: Where should the Databricks token be stored?
++ In an Airflow connection or secrets backend
+- In the DAG file
+- In the task name, so that it is easy to find
+- In the README
+> DAG files are in Git, where many people can read them.
+Q: A manual run needs `full_refresh = true`, while scheduled runs use false. Which feature fits?
++ DAG params with a default value
+- Two copies of the DAG
+- A change in the code before each run
+- A new schedule
+> The UI shows a form for the params, and scheduled runs use the default.
+Q: What should `check_not_empty` do when no order files landed?
++ Raise an error, so that later tasks do not run
+- Return an empty list, so that later tasks still run
+- Create a fake file
+- Wait for ever
+> A run on empty input would "succeed" and publish wrong numbers.
+Q: Why does the upstream system write `_SUCCESS` last?
++ It tells you that all files of the day are there
+- It holds the order data
+- It deletes the files that were sent on the day before
+- It is the largest file
+> Without it you might start reading while files are still being copied.
+Q: The Databricks run fails, but the Airflow task is still "running" for one more minute. Why?
++ Airflow checks the run's state at intervals
+- Airflow has fixed the error and started a new run
+- The task is idempotent
+- The scheduler is off
+> The operator polls, sees the failure and then fails too.
+Q: The quality check fails after Gold was built for the day. What is the right reaction?
++ Do not publish Gold, and look into Silver
+- Publish Gold today and look into it next week
+- Delete Bronze
+- Turn off the check
+> Users should keep seeing the last good numbers.
+Q: Airflow crashes while a Databricks job is running. What stops the job from running for ever?
++ The timeout set in Databricks
+- The timeout set in Airflow
+- The `_SUCCESS` file
+- The XCom value
+> Each system needs its own timeout.

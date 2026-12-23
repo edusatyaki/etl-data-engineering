@@ -188,7 +188,7 @@ ans: A | A stage ends when its slowest task ends. This is a skew symptom (Lectur
 - After 4 failures of the same task, the whole job fails and the error is in the task log
 > Failures you see in the UI as retried tasks are normal. Jobs that fail after retries are bugs or resource limits.
 
-== handson 12 Trace two queries
+== handson 10 Trace two queries
 where: `starter/etl-s04/execution_trace.ipynb`, Spark UI at port 4040 · start in class, finish at home
 1. Run Query A: delivered revenue per city. Note the job id.
 2. In the UI, open the job. Write the number of stages and the tasks in each.

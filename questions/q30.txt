@@ -1,0 +1,92 @@
+## class
+Q: Final round: which join is best for a huge table and a tiny one?
++ Broadcast join
+- Sort-merge join
+- Cross join
+- Self join
+> The huge table does not have to be shuffled.
+Q: Final round: which command undoes a bad Delta load?
++ RESTORE
+- VACUUM
+- OPTIMIZE
+- INSERT
+> It takes the table back to an earlier version.
+Q: Final round: a retry added every row twice. What was the write mode?
++ Append
+- MERGE
+- Overwrite partition
+- Overwrite table
+> Append is not idempotent.
+Q: Final round: which check catches a pipeline that never started?
++ Freshness
+- Uniqueness
+- Validity
+- Retry count
+> The newest date in Gold falls behind.
+Q: Final round: a viva asks "why this partition column?" What is the best answer?
++ Our queries filter on it, and here is the plan
+- The template had it
+- It is the primary key
+- It is the column that has the most different values
+> Answer with a reason and with evidence from your own pipeline.
+## post
+Q: A file arrives two days late. What does a well-built pipeline do?
++ MERGEs it into Silver and rebuilds Gold for its dates
+- Ignores it
+- Counts it in the revenue of the day on which it arrived
+- Rebuilds all three years
+> The business date decides where the rows belong.
+Q: The data grows ten times. Which design choice helps most?
++ Incremental loads
+- Full reload every night
+- `collect()` on the driver
+- One output file per year
+> The work then follows the daily change, not the total size.
+Q: A query for one day reads three years of files. What is missing?
++ A filter on the partition column
+- A driver with much more memory
+- A retry policy
+- A new dashboard
+> With the filter, Spark opens only one folder.
+Q: The plan shows `BroadcastHashJoin`. What do you know?
++ One side was small enough to copy to all executors
+- Both tables were shuffled and sorted before the join
+- The join failed
+- The data is skewed
+> Only the small side was moved.
+Q: Which list puts the layers in the right order?
++ Landing, Bronze, Silver, Gold
+- Bronze, landing, Gold, Silver
+- Silver, Bronze, Gold, landing
+- Gold, Silver, Bronze, landing
+> From files as sent to tables ready for the business.
+Q: Which tool has which job in the project?
++ Airflow orders the steps, Spark processes the data
+- Spark orders the steps, Airflow processes the data
+- S3 runs the joins, Airflow stores the files
+- Delta sends the alerts, Spark holds the passwords
+> Keep orchestration and processing apart.
+Q: The app team renames a column on Friday. What would have caught it on Friday night?
++ A contract check on the schema
+- A bigger cluster
+- A weekly report
+- A longer retention for VACUUM
+> The run fails at once, not three days later in a meeting.
+Q: When is pandas on one machine the right answer, even after this course?
++ When the data is small and the deadline is easy
+- When there are 3 years of clickstream to process
+- When many jobs must share a cluster
+- Never
+> Distribution has a cost. Use it only when size or time demands it.
+Q: Gold for yesterday is empty at 6 AM. The Airflow grid shows `check_silver` failed. What next?
++ Read which rule failed, and for which rows
+- Turn off the gate and rerun
+- Delete Silver
+- Copy the numbers of the day before into Gold
+> The gate did its job. Find the cause, fix it and rerun that date.
+Q: Which sentence is the best close for a demo?
++ What the pipeline cannot do yet, and what you would build next
+- That the pipeline has no limits and needs no further work at all
+- That the cluster was expensive
+- That there was not enough time
+> Knowing the limits of your design shows that you understand it.

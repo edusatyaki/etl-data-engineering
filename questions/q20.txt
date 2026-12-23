@@ -1,0 +1,92 @@
+## class
+Q: In a Hadoop cluster, what did you need to do to store more data?
++ Buy more machines, compute included
+- Pay only for the extra bytes you store
+- Turn off the cluster
+- Use a new file format
+> Storage and compute sat on the same machines.
+Q: What is a "folder" in object storage?
++ The first part of an object's key
+- A real directory on one of the disks
+- A hidden bucket
+- A type of file
+> There are only keys. A prefix is used like a folder.
+Q: How do you change one line in a 1 GB object on S3?
++ Write the whole object again
+- Edit just that line in place
+- Append the new line
+- Rename the object
+> Objects cannot be edited in part.
+Q: Data is in Mumbai. Where should the compute run?
++ In the Mumbai region
+- In the cheapest region in the world
+- In two regions at once
+- On a laptop at home
+> Transfer between regions costs money and adds delay.
+Q: What should never appear in a notebook?
++ An access key
+- A table name
+- A comment
+- A SQL cell
+> Use a role, so that no secret sits in the code.
+## post
+Q: What is the main cost of separating storage from compute?
++ Every read crosses the network
+- Data must be stored twice
+- Only one engine can read the data
+- Compute must stay on all day
+> In return, each side can grow or stop on its own.
+Q: How do you pay for storage and compute in the cloud?
++ Storage by GB per month, compute by running time
+- Storage by running time, compute by GB per month
+- Both once a year at a fixed price
+- Both by number of users
+> That is why stopping idle compute saves money while the data stays.
+Q: Why is "write to a temp folder, then rename" unsafe on object storage?
++ A rename copies many objects and is not atomic
+- Object storage refuses to keep any temporary files
+- A rename deletes the bucket
+- Names are limited to 8 letters
+> Readers could see a half-finished rename.
+Q: How does a Delta commit stay atomic on object storage?
++ It writes one new log file
+- It renames all the data files
+- It locks the bucket
+- It edits the last log file
+> One object appears completely or not at all.
+Q: How long should files stay in the landing zone, in our design?
++ About 7 days
+- For ever
+- One minute
+- 10 years
+> Bronze holds the long-term copy.
+Q: Which zone do dashboards read from?
++ Curated (Gold)
+- Landing
+- Raw (Bronze)
+- Any zone, it makes no difference
+> Curated tables have agreed definitions.
+Q: In Unity Catalog, what does an external location combine?
++ A storage path and a credential
+- A cluster and the notebook it runs
+- Two tables and a view
+- A user and a password
+> Permissions are then granted on the location.
+Q: What does "11 nines" of durability mean for S3?
++ Losing a stored object is extremely unlikely
+- The service is never offline
+- A file can be read 11 times
+- Each file is encrypted 11 times before it is stored
+> Durability is about not losing data. Availability is about being able to reach it.
+Q: The nightly job needs 8 workers for 2 hours. The analysts need SQL in office hours. What is the best setup?
++ Separate compute for each, on the same tables
+- One 8-worker cluster for all, which is always on
+- Two copies of all the data
+- Analysts wait until the job is over
+> Many engines can share one copy of the data.
+Q: Which URI points to object storage on Azure?
++ `abfss://...`
+- `s3://...`
+- `gs://...`
+- `hdfs://...`
+> s3 is AWS and gs is Google Cloud.

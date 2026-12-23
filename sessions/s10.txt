@@ -108,7 +108,7 @@ opt: Sorts the join keys
 opt: Removes null keys
 ans: A | The hot key is split; the other side is replicated once per salt value.
 
-== handson 15 Fix the slow seller join
+== handson 12 Fix the slow seller join
 where: `starter/etl-s07/joins_skew.ipynb` · start in class, finish at home
 1. Run the baseline: skewed items joined to sellers (not broadcast), revenue per seller. Record the time and the max task duration.
 2. Read the plan: which join strategy did Spark use?

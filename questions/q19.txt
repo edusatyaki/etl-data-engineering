@@ -1,0 +1,92 @@
+## class
+Q: `build_silver` fails. What happens to `build_gold`, which depends on it?
++ It is not run
+- It runs on old data
+- It runs first next time
+- It is deleted from the job
+> Downstream tasks do not run when the task they depend on fails.
+Q: Why give each stage its own task?
++ A failure shows exactly which stage broke
+- Databricks allows only one line per task
+- It makes the notebook longer
+- Every task gets a new table
+> You can also repair only the failed task and what follows it.
+Q: To whom should you grant privileges?
++ Groups
+- Individual people
+- Notebooks
+- Clusters
+> People change teams. Groups stay.
+Q: You grant SELECT on a schema. Which tables does it cover?
++ All tables in that schema
+- Only the first table
+- Only new tables
+- Tables in every catalog
+> Privileges are inherited downward.
+Q: A Gold number is wrong. What does the lineage graph help you do?
++ Walk upstream to the step that broke
+- Correct the number without a new run
+- Restart the cluster
+- Hide the dashboard
+> It shows which tables and jobs produced the number.
+## post
+Q: What is a Databricks job?
++ One or more tasks with dependencies, run on a schedule or trigger
+- A cluster that never stops
+- A saved SQL query that a user has to start by hand every morning
+- A folder of notebooks
+> Each run has its own logs and history.
+Q: Why pass `run_date` as a parameter?
++ The same job can process any date
+- The job then needs no schedule
+- It makes the table smaller
+- It removes the need for retries
+> A rerun for an old date only needs a different value.
+Q: A task hangs because of a lost connection. Which setting ends it?
++ Timeout
+- Retries
+- Schedule
+- Max concurrent runs
+> Without a timeout it could hang all day.
+Q: Why must tasks be idempotent before you turn on retries?
++ A retry runs the same work again
+- Retries run on a different cluster
+- Retries skip the write step
+- Retries change the run date
+> A task that is not idempotent would load the rows twice.
+Q: What is a repair run?
++ Rerunning only the failed task and those after it
+- Rerunning every task of the job from the very start
+- Buying a new cluster
+- Correcting rows by hand
+> Tasks that succeeded are not run again.
+Q: An analyst needs to read `gold.daily_city_revenue`. Which set of privileges is enough?
++ USE CATALOG, USE SCHEMA, SELECT
+- SELECT only
+- MODIFY only
+- CREATE TABLE, MODIFY, READ VOLUME
+> The first two let them reach the table, and SELECT lets them read it.
+Q: Which privilege lets the pipeline run a MERGE on a table?
++ MODIFY
+- USE SCHEMA
+- READ VOLUME
+- USE CATALOG
+> MODIFY covers insert, update, delete and merge. The job also needs SELECT to read.
+Q: What does least privilege mean?
++ Give only the access that is needed
+- Give everyone read access
+- Give access to one person only
+- Remove all access every night
+> Start with nothing and add what each group needs.
+Q: You plan to rename a column in Silver. What should you check first?
++ The downstream tables in lineage
+- The colour of the dashboard
+- The number of workers
+- The notebook's language
+> Every table and job that reads the column will be affected.
+Q: Which control hides phone numbers but still lets analysts query customers?
++ A view without the phone column
+- A copy of the table with a new name
+- SELECT on the full table
+- A comment asking them not to look
+> Unity Catalog column masks can also do this.

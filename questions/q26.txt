@@ -1,0 +1,92 @@
+## class
+Q: Which question does monitoring alone not answer?
++ Why is the data wrong?
+- Did the job succeed?
+- How long did it take?
+- How much memory was used?
+> Observability adds signals about the data itself.
+Q: What does a freshness check measure?
++ How recent the newest data is
+- How fast the query runs
+- How many columns there are
+- How clean the city names are
+> For Gold: how many days behind is the latest order_date?
+Q: Which log line is easiest to search?
++ `stage=silver run_date=2026-03-04 rows_out=7102`
+- `done!!`
+- `everything loaded for today, looks ok to me!!`
+- `error again`
+> It gives the stage, the date and the numbers in a fixed form.
+Q: What is a runbook?
++ Written steps to recover from a known failure
+- A list of all the employees who are on call
+- A log of every query
+- The code of the DAG
+> It is written on a calm day for use at 2 AM.
+Q: An alert fires every night and nobody acts on it. What should you do?
++ Fix its cause or remove it
+- Send it to more people
+- Make the text longer
+- Leave it as it is
+> Alerts that need no action teach people to ignore all alerts.
+## post
+Q: Normal days have about 7,000 rows. On 4 March the job is green with 2,310 rows and the last order is at 11:02. What happened?
++ Part of the day's data is missing
+- The job failed
+- The data is skewed
+- The day's data is there two times
+> Success only means that the code finished.
+Q: Which of the five signals asks "do the values look normal?"
++ Distribution
+- Freshness
+- Lineage
+- Schema
+> For example, the share of null cities or the average order amount.
+Q: Why should the freshness check run in a separate schedule?
++ It must still run when the pipeline does not start
+- It needs a bigger cluster
+- It must finish before the pipeline is allowed to start
+- It writes to the same table
+> A check inside the pipeline is silent if the pipeline never runs.
+Q: Row counts are normal, but the run took 7 times longer. One task ran for 41 minutes. What is the cause?
++ Data skew
+- A missing file
+- A renamed column
+- A late source
+> The volume is fine, but one partition is far bigger.
+Q: Which part of an alert helps the on-call engineer most?
++ What failed, for which date, and a link to the log
+- The word URGENT in capital letters in the subject line
+- The names of all the team members
+- A picture of the dashboard
+> They should know where to start without searching.
+Q: What is the first thing to do after an alert arrives?
++ Find the stage, date and error, and what is affected
+- Rerun every DAG
+- Write the incident report and send it to everyone
+- Delete the bad table
+> This is triage. The fix comes after you know what broke.
+Q: Someone corrects a wrong Gold number by hand with UPDATE. Why is this a bad idea?
++ The next rebuild brings the wrong number back
+- Gold tables cannot be updated once they are built
+- It makes Gold too fresh
+- It changes the schema
+> Fix the cause and rerun, so that every layer agrees.
+Q: What belongs under "root cause" in an incident report?
++ The source file landed after the job had started
+- Gold was wrong
+- The alert came at 06:00
+- An engineer pressed the wrong button that night
+> Give the condition that allowed the failure, not the symptom or a person.
+Q: How do you see what a Delta table looked like before last night's bad run?
++ Time travel to the earlier version
+- Look at the Airflow graph
+- Open the Spark UI Environment tab
+- Ask for a new cluster
+> `DESCRIBE HISTORY` shows the versions you can choose from.
+Q: Why write one metrics row for each table and run?
++ The history shows what a normal day looks like
+- It replaces the logs
+- It makes the next run of the pipeline much faster
+- Airflow needs it to start
+> A number has meaning only next to the last 30 days.

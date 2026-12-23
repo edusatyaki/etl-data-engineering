@@ -186,7 +186,7 @@ ans: C | Executors hold cached partitions; the driver only knows where they are.
 | SQL / DataFrame | the query plan as a diagram |
 ~ Local: http://localhost:4040. On Databricks: the Spark UI link on the cluster page.
 
-== handson 12 Find the driver and executors
+== handson 10 Find the driver and executors
 where: `starter/etl-s03/first_app.py`, then the Spark UI · start in class, finish at home
 1. Run `spark-submit --master "local[4]" first_app.py`. It reads `orders.csv` and counts orders per city.
 2. While it runs (the script sleeps 60 seconds at the end), open http://localhost:4040.

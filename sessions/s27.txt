@@ -202,7 +202,7 @@ orders = events.select(F.from_json(F.col("value").cast("string"), order_schema).
 ```
 ~ Spark Structured Streaming stores Kafka offsets in the checkpoint and writes Delta atomically, so restarts neither lose nor duplicate data.
 
-== handson 12 Watch partitions and offsets
+== handson 10 Watch partitions and offsets
 where: Lab 10 Kafka demonstration, three terminals · start in class, finish at home
 1. Create `orders.events` with 3 partitions. Run the producer: it sends 300 order events keyed by `order_id`.
 2. Start one consumer in group `live-counter`. Run `kafka-consumer-groups.sh --describe` and write the offsets and lag per partition.
@@ -261,27 +261,11 @@ kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group li
 | Low-stock alert | a few minutes | streaming or micro-batch |
 > The question is still "how long can the decision wait?". Streaming earns its cost only when the answer is seconds or minutes.
 
-== mcq x1
-What is the biggest running cost of streaming against batch?
-opt: It needs more columns
-opt: It needs CSV files
-opt: Compute is on all day and night
-opt: It cannot use Python
-ans: C | A nightly batch job stops after an hour or two. A stream never does.
-
 == key
 Choose streaming when the value of the data decays in seconds or minutes. Otherwise a batch or micro-batch every few minutes is simpler, cheaper and easier to fix.
 
 == watch
 "Real time" in a requirement often means "updated more than once a day". Ask how fresh it must be in minutes before designing a streaming system. An hourly batch may be the real answer.
-
-== mcq x2
-What happens to an event in Kafka after a consumer reads it?
-opt: It stays until the retention period ends, and other consumers can read it too
-opt: It is sent back to the producer
-opt: It moves to another topic
-opt: It is deleted
-ans: A | Kafka is a log; reading does not remove events.
 
 == predict Which partition?
 ```text
@@ -292,14 +276,6 @@ Key = order_id
 = Both 88121 events in the same partition, in order. 90004 possibly elsewhere
 Partition = hash(key) mod 6. Same key, same partition, so PLACED is always read before SHIPPED for one order.
 
-== mcq x3
-In Kafka, order of events is guaranteed...
-opt: Inside one partition
-opt: Never
-opt: Across the whole topic
-opt: Only on weekends
-ans: A | That is why all events of one order share one key, and so one partition.
-
 == story delivery | The counter jumped by 200
 where: Diwali sale, 8:40 PM · the live counter restarts
 Arjun: We just crossed 10,000 orders! No, wait. 10,200? It jumped.
@@ -307,22 +283,6 @@ Kabir: The consumer crashed and started again.
 Dev: And counted the last 200 orders twice?
 Meera: It did its work, but did not write down where it stopped.
 > Where did you stop reading? Kafka calls it an offset.
-
-== mcq x4
-A topic has 4 partitions. A consumer group has 6 consumers. How many are idle?
-opt: 0
-opt: 2
-opt: 4
-opt: 6
-ans: B | Each partition goes to one consumer in a group; 2 consumers get nothing.
-
-== mcq x5
-At-least-once delivery may give duplicates. How do you make them harmless?
-opt: Add more partitions
-opt: MERGE on order_id
-opt: Ignore them
-opt: Turn off the consumer
-ans: B | Idempotent processing: writing the same order twice changes nothing.
 
 == checkpoint Checkpoint 1
 ? Think | The consumer crashed after updating the city count but before committing the offset. What happens on restart, and how do you make it harmless?

@@ -1,0 +1,92 @@
+## class
+Q: What must be unique across all of S3?
++ The bucket name
+- The object size
+- The prefix
+- The storage class
+> Bucket names are shared by all AWS accounts.
+Q: Which setting should always be on for the lake bucket?
++ Block Public Access
+- Public read
+- Static website hosting
+- Anonymous uploads
+> Company data should never be open to the internet.
+Q: What does a lifecycle rule do?
++ Deletes or moves old objects by itself
+- Counts the rows in each file every day
+- Restarts a failed job
+- Gives access to a user
+> For example, delete landing files after 7 days.
+Q: By which date is Silver partitioned?
++ The business date, such as order_date
+- The date the file arrived
+- The date the bucket was first created
+- The date of the last query
+> Queries filter on the business date.
+Q: No policy mentions an action at all. Is it allowed?
++ No, access is denied by default
+- Yes, until someone denies it
+- Yes, but only for reading
+- It depends on the region
+> A statement has to allow it.
+## post
+Q: In `s3://bk-lake/silver/orders/part-0.parquet`, what is the bucket?
++ `bk-lake`
+- `silver`
+- `orders`
+- `part-0.parquet`
+> Everything after the bucket name is the key.
+Q: Which path style lets Spark find partitions by itself?
++ `order_date=2026-03-03/`
+- `03-March-2026/`
+- `orders-03-march-final/`
+- `part1/part2/`
+> Spark reads the `key=value` part as a column.
+Q: Someone overwrites a good file in the lake bucket. What lets you get it back?
++ Versioning
+- Encryption
+- A lifecycle rule
+- A new region
+> The older version of the object is still kept.
+Q: What is an IAM role?
++ An identity that is assumed for temporary credentials
+- A password that the whole team shares for the account
+- A folder for policies
+- A type of bucket
+> The credentials expire by themselves, so no long-lived key is needed.
+Q: One policy allows `s3:GetObject` and another denies it for the same object. What is the result?
++ Denied
+- Allowed
+- The newer policy wins
+- An error is shown to the admin
+> An explicit deny always wins.
+Q: Which resource does `s3:ListBucket` need in a policy?
++ `arn:aws:s3:::bk-lake`
+- `arn:aws:s3:::bk-lake/*`
+- `arn:aws:s3:::*/gold`
+- `s3://bk-lake/gold/`
+> Listing works on the bucket. Object actions work on `bucket/*`.
+Q: Which policy is best for an analyst role?
++ GetObject on `gold/*`, and ListBucket limited to gold
+- `s3:*` on every bucket
+- PutObject on `gold/*`
+- GetObject, PutObject and DeleteObject on `landing/*`
+> Analysts read Gold and nothing else.
+Q: Why does the source uploader get only PutObject on landing?
++ It only needs to drop files there
+- PutObject also lets it read the lake
+- It has to delete old files
+- It must list all the buckets
+> If its key is stolen, the lake is still safe.
+Q: Delta VACUUM fails with AccessDenied on the lake bucket. Which action is missing?
++ `s3:DeleteObject`
+- `s3:GetObject`
+- `s3:ListBucket`
+- `s3:CreateBucket`
+> VACUUM removes old data files.
+Q: Raw files older than one year are almost never read. What is a cheap choice?
++ Move them to Glacier with a lifecycle rule
+- Copy them to every region
+- Keep them in Standard storage
+- Load them into the memory of the driver at night
+> Archive classes cost much less to store, but reading takes longer.

@@ -201,7 +201,7 @@ The master walks around and watches = Instructor and TAs at your desk
 | Limits | what you would do with another week |
 ~ T1 Ch. 3: good data architecture is documented so that it can be changed.
 
-== handson 12 Build your pipeline
+== handson 10 Build your pipeline
 where: Your capstone repository. Instructor and TAs check slices at your desk · start in class, finish at home
 1. Slice 1: ingest one date into Bronze; run it twice; row count unchanged.
 2. Slice 2: MERGE into Silver; rerun for the same date; Silver unchanged.
@@ -247,22 +247,6 @@ next: Lecture 29: Capstone: evidence and rehearsal.
 | Gold, Bengaluru, 2026-03-01 | matches the Silver sum for the same filter |
 | run_metrics | 3 rows, all checks passed |
 
-== mcq x1
-Which order of work scores best with three days left?
-opt: Perfect Bronze, then Silver, then maybe Gold
-opt: Build the dashboard first
-opt: Write the README last only
-opt: A thin pipeline to Gold, then checks, metrics, backfill
-ans: D | A complete thin pipeline shows every rubric part.
-
-== mcq x2
-A database password appears in `dags/capstone.py`. What should replace it?
-opt: A comment saying "change me"
-opt: An Airflow connection or secret scope, read at runtime
-opt: A config file committed to Git
-opt: An environment variable typed in the DAG
-ans: B | Secrets stay out of code and out of the repository.
-
 == story codelaptop | Works once. On my machine.
 where: Studio day · every seat taken
 Kabir: It runs! It runs! Nobody touch anything.
@@ -273,14 +257,6 @@ Meera: If you are afraid of the second run, that is today's work.
 
 == watch
 Do not hard-code dates, paths or credentials. Dates come from `{{ ds }}`; paths from a config file; credentials from Airflow connections or a secret scope. A hard-coded secret in the repository loses marks and is a real security incident.
-
-== mcq x3
-Where should a database password live?
-opt: On a sticky note
-opt: In an Airflow connection or secret store
-opt: In the README
-opt: In the DAG file
-ans: B | Secrets are read at run time. They never go into the repository.
 
 == real crashtest | We crash the car so people do not
 A new car hits a wall on purpose = Your partner breaks your pipeline
@@ -293,25 +269,9 @@ Fix the design, test again = Add the check, rerun
 Swap laptops with your partner. Try to break their pipeline in one way: rerun a task, drop a file, add a duplicate order, change a column type. Note what happened and whether it was caught.
 ~ Every break you find today is one you will not meet in the viva.
 
-== mcq x4
-Which evidence best shows the pipeline is rerunnable?
-opt: The DAG code
-opt: A screenshot of one green run
-opt: Row counts before and after rerunning the same date, unchanged
-opt: The Spark UI
-ans: C | Idempotency is proven by rerunning and comparing.
-
 == checkpoint Checkpoint 1
 ? Think | Your partner reran the Silver task for 2026-03-02. Silver row count went up by 3,104. What is wrong and how do you fix it?
 ! Silver is not idempotent: the task inserts instead of MERGE, or the batch has duplicates and the MERGE key is wrong. Switch to MERGE on `order_id`, deduplicate the batch first, then restore with time travel and rerun.
-
-== mcq x5
-Silver grows by 3,104 rows after a rerun of the same date. This means...
-opt: Silver is not idempotent
-opt: Spark is broken
-opt: Bronze is empty
-opt: Great, more data
-ans: A | A rerun must change nothing. Use MERGE on order_id with a deduplicated batch.
 
 == explore
 + Fundamentals of Data Engineering Ch. 3 | Designing good data architecture: principles, reversible decisions, trade-offs.

@@ -1,0 +1,92 @@
+## class
+Q: What are the three levels in `bazaarkart.silver.orders_clean`?
++ Catalog, schema, table
+- Schema, table, column
+- Cluster, notebook, table
+- Workspace, folder, file
+> Unity Catalog addresses every table as catalog.schema.table.
+Q: You drop a managed table. What happens to its data?
++ The data is deleted with the table
+- The files stay at their path
+- Only the last version is deleted
+- The data moves to a volume
+> Databricks owns both the data and the metadata of a managed table.
+Q: Which setting protects you from paying for an idle cluster?
++ Auto-termination
+- Runtime version
+- Worker type
+- Access mode
+> It stops the cluster after a set number of idle minutes.
+Q: Which line do you delete when you move a laptop script into a Databricks notebook?
++ The one that creates the SparkSession
+- The one that reads the data
+- The one that filters rows
+- The one that defines the schema of the file
+> `spark` already exists in the notebook.
+Q: What does `%sql` do at the top of a cell?
++ Runs that one cell as SQL
+- Changes every cell to SQL
+- Connects to a MySQL server
+- Exports the cell as a file
+> Other cells keep the notebook's default language.
+## post
+Q: Which compute should you use to explore data with your team during the day?
++ An all-purpose cluster
+- A job cluster
+- The driver of a colleague's laptop
+- No compute, only storage
+> All-purpose compute is interactive and shared.
+Q: Why does a production job use a job cluster?
++ It is isolated, cheaper and ends with the job
+- It stays on for the whole month
+- It lets many people edit the job at once
+- It needs no Spark runtime
+> It is created for the run and removed after it.
+Q: A cluster finishes work at 11 AM on Friday and has no auto-termination. What happens by Monday?
++ It runs and costs money all weekend
+- It stops by itself after one hour
+- It deletes the tables it created
+- It becomes a job cluster
+> An idle cluster is still billed.
+Q: Which statement about an external table is true?
++ Its files live at a path that you manage
+- Its files are removed when it is dropped
+- It cannot be queried with SQL
+- It exists only in the notebook
+> Dropping it removes only the definition.
+Q: Which call saves a DataFrame as a table in the silver schema?
++ `df.write.saveAsTable("bazaarkart.silver.orders")`
+- `df.show("bazaarkart.silver.orders")`
+- `df.createOrReplaceTempView("silver.orders")`
+- `df.write.parquet("orders")`
+> A temp view is not saved, and a Parquet path is not a catalog table.
+Q: Your notebook works only when cell 7 is run before cell 3. What will happen when it runs as a job?
++ It fails, because cells run from top to bottom
+- It works, because jobs remember your order
+- It skips cell 3
+- It asks you which cell to run
+> Test with Run all on a fresh cluster before you commit.
+Q: How do you read the value of a widget named `run_date`?
++ `dbutils.widgets.get("run_date")`
+- `spark.read.table("run_date")`
+- `dbutils.fs.ls("run_date")`
+- `display("run_date")`
+> `dbutils.widgets.text` creates it and `get` reads it.
+Q: Where should CSV files that are not yet tables be placed?
++ In a volume
+- In a notebook cell
+- In a view
+- In the SQL editor
+> Volumes hold files of any format under catalog permissions.
+Q: Where do you find the Spark UI for your Databricks job?
++ On the cluster page
+- At localhost:4040 on your laptop
+- In the Git folder
+- In Catalog Explorer
+> On a laptop it is localhost:4040. In Databricks it is linked from the cluster.
+Q: Which pair belongs together?
++ `display(df)` and a sortable table with charts
+- `dbutils.fs.rm` and listing files
+- `%md` and running Python
+- `saveAsTable` and a result that disappears at the end
+> `dbutils.fs.rm` deletes files and `%md` writes formatted text.

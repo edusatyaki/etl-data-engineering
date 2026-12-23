@@ -1,0 +1,92 @@
+## class
+Q: What does the A in DAG stand for?
++ Acyclic
+- Automatic
+- Airflow
+- Atomic
+> There are no loops: a task can never depend on itself through other tasks.
+Q: What does `a >> b` mean?
++ b runs after a succeeds
+- a runs after b succeeds
+- a and b run together
+- a is greater than b
+> The arrow points in the direction of the flow.
+Q: What is XCom meant for?
++ Small values, such as a row count or a path
+- Large DataFrames that several tasks have to read
+- Passwords
+- Log files
+> Data stays in storage. Only a reference is passed.
+Q: Where does Airflow keep the state of every run?
++ In the metadata database
+- In the DAG file
+- In S3
+- In the worker's memory
+> The scheduler and the UI both read it from there.
+Q: A `@task` loads 40 GB with pandas on an Airflow worker. What will probably happen?
++ The worker runs out of memory
+- The task runs faster than Spark
+- Airflow moves the task to Databricks
+- The DAG becomes idempotent
+> Airflow should start heavy work elsewhere, not do it.
+## post
+Q: Three cron lines start at 1:00, 1:30 and 3:00. What is the main weakness?
++ A step starts even if the one before has not finished
+- Cron cannot run at night
+- Cron can run only one script
+- The three scripts must all be written in one language
+> Cron knows the time but not the dependencies.
+Q: What is an operator in Airflow?
++ A template for one kind of work
+- A person who watches the DAG
+- One run of the whole DAG
+- A database table
+> When you use an operator in a DAG, it becomes a task.
+Q: What is a task instance?
++ One run of one task for one DAG run
+- A copy of the DAG file
+- All the runs of a task over one whole month
+- A machine that runs tasks
+> It has its own state, tries and logs.
+Q: What fills in `{{ ds }}`?
++ Airflow, with the logical date at run time
+- The developer, by hand, before each DAG run
+- The database server's clock
+- The first task in the DAG
+> For the run of 3 March it becomes 2026-03-03.
+Q: A run for 3 March is cleared and rerun on 10 March. The task uses `{{ ds }}`. Which day is processed?
++ 3 March
+- 10 March
+- Both days
+- Neither day
+> With the clock time it would wrongly process 10 March.
+Q: Which state means that a task failed but will try again?
++ up_for_retry
+- upstream_failed
+- skipped
+- queued
+> It waits for the retry delay and then runs again.
+Q: Which component runs the code of the task?
++ The worker
+- The scheduler
+- The API server
+- The metadata database
+> The scheduler decides, the worker does.
+Q: Which task name is the most useful?
++ `build_silver_orders`
+- `task_3`
+- `task_3_final_new_v2`
+- `run`
+> When it fails at 2 AM, the name tells you what broke.
+Q: Which of these graphs is a valid DAG?
++ a to b, a to c, b to d, c to d
+- a to b, b to c, c to d, d to a
+- a to a
+- a to b, b to a
+> The other three contain a cycle.
+Q: Why keep processing out of Airflow and in Spark or Databricks?
++ You can change one without rewriting the other
+- Airflow cannot run Python
+- Spark can then decide by itself which date to run
+- Databricks has no logs
+> It also keeps the small Airflow workers healthy.

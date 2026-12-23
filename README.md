@@ -1,21 +1,23 @@
 # ETL and Data Engineering
 
-Lecture slides and worksheets for the ETL and Data Engineering course (B.Tech CS & DS): 30 lectures of 60 minutes, one class a week, each with a slide deck, a printable worksheet and a worksheet PDF. Every lecture uses the same running case, BazaarKart, an online retail store, and the same cast of (fictional) people who work there.
+Lecture slides and worksheets for the ETL and Data Engineering course (B.Tech CS & DS): 30 classes of 50 minutes, each with a slide deck, 10 timed questions in class, a 10-question post-class quiz and a printable worksheet (also as PDF). Every lecture uses the same running case, BazaarKart, an online retail store, and the same cast of (fictional) people who work there.
 
-Open `index.html` to browse all lectures. Each lecture has a Slides tab (35 slides at most), a Worksheet tab and an Extra tab with check values, reference tables and practice.
+Open `index.html` to browse all lectures. The **Course outline and projects** button shows the 30 classes and the two projects (`outline.html`, also as PDF). Each lecture has a Slides tab (35 slides at most), a Worksheet tab, a Post-class quiz tab and an Extra tab with check values, reference tables and practice.
 
 ## Slide controls
 
 - Right arrow, Space or a click: next step or slide. Left arrow: back.
 - `O`: overview of all slides. `F`: full screen.
 - Answers on recap and prediction slides show on the next click.
-- Five timed questions per lecture: the slide counts down 10 seconds, then moves to the answer. Pick with a click, `A` to `D` or `1` to `4`. `P` pauses, and there are buttons for +10 seconds and for showing the answer early.
+- Ten timed questions per lecture: the slide counts down 10 seconds, then moves to the answer. A question and its answer share one page number. Pick with a click, `A` to `D` or `1` to `4`. `P` pauses, and there are buttons for +10 seconds and for showing the answer early.
 
 ## Folder layout (source)
 
 ```
 sessions/sNN.txt   content of lecture NN: slides, then the worksheet after "=== worksheet"
-engine/            deck.css, deck.js, worksheet.css, hub.html, fonts
+questions/qNN.txt  "## class": in-class questions 6 to 10, "## post": the 10 post-class questions
+outline.py         course outline, projects and quiz pages
+engine/            deck.css, deck.js, worksheet.css, pages.css, hub.html, fonts
 engine/photos/     real-life photos and credits.json (author, licence, source)
 people.py          the cast and their drawn avatars
 build.py           turns the session files into the site in dist/
@@ -32,7 +34,9 @@ Each build clears `dist/` and builds it again, so run with `--pdf` before publis
 
 Slides after `== appendix` go to `extra.html`, the Extra tab. The build stops if a main deck passes `MAX_SLIDES`.
 
-Class length, classes per week, seconds per question and the mid-sem position are constants at the top of `build.py`.
+In a question file, `Q:` is the question, `+` the right option, `-` a wrong one and `>` the reason. The build shuffles the options.
+
+Class length, classes per week, questions per class, seconds per question and the mid-sem position are constants at the top of `build.py`.
 
 ## Slide types for scenarios and questions
 

@@ -1,0 +1,92 @@
+## class
+Q: What does each Delta commit add?
++ One JSON file in the log
+- One new column
+- One copy of the table
+- One executor
+> The JSON file lists the data files added and removed.
+Q: What happens to old Parquet files when a row is updated?
++ They stay, and a new file is written
+- They are edited in place
+- They are deleted at once
+- They are converted to JSON log entries
+> Data files never change. The log says which ones are current.
+Q: New data has an extra column that is not in the table. What does Delta do by default?
++ Rejects the write
+- Drops the table
+- Adds the column silently
+- Writes the rows without a key
+> Schema enforcement blocks it unless you ask for evolution.
+Q: Which letter of ACID means "all or nothing"?
++ A, atomicity
+- C, consistency
+- I, isolation
+- D, durability
+> A commit appears completely or not at all.
+Q: After you add `coupon_code` with mergeSchema, what do old rows show in it?
++ null
+- 0
+- The word "none"
+- An error
+> The old files do not have the column, so readers fill in null.
+## post
+Q: How does a reader know which files make up the current table?
++ It replays the transaction log
+- It reads every file in the folder
+- It asks the last writer
+- It takes the newest file only
+> A file counts only if a committed entry added it and none removed it.
+Q: Version 4 has files f1 to f8. A job writes f9 and f10 and crashes before the commit. What does the table contain?
++ f1 to f8
+- f1 to f10
+- f9 and f10
+- Nothing
+> Files without a committed log entry are invisible.
+Q: Two jobs change the same table at the same time. How does Delta deal with it?
++ Optimistic concurrency, with a check at commit time
+- The first job locks the table until the day is over
+- Both jobs always fail
+- The slower job is silently ignored
+> If the changes conflict, one of the writers gets an error and can retry.
+Q: What is snapshot isolation for a reader?
++ It sees one version of the table for the whole query
+- It sees every change from other jobs as soon as it happens
+- It has its own copy of the files
+- It blocks all the writers
+> A write that commits during the query does not change its result.
+Q: Which format do Delta data files use?
++ Parquet
+- JSON
+- CSV
+- Avro
+> Only the log entries are JSON.
+Q: Why does Delta write a checkpoint of the log?
++ So readers need not replay thousands of JSON files
+- So the table can still be read when storage is offline
+- So old data is deleted faster
+- So the schema can be changed
+> The checkpoint holds the combined state up to that commit.
+Q: Which write will schema enforcement reject?
++ `amount` sent as text into a double column
+- A batch with one optional column missing
+- A batch with no rows
+- A batch with more rows than yesterday
+> A missing column is filled with null, but a type that does not match is rejected.
+Q: A job has mergeSchema on. A file arrives with `ammount` in place of `amount`. What happens?
++ A new column is added and `amount` becomes null
+- The write fails with an error that names the column
+- Delta corrects the spelling
+- The file is moved to quarantine
+> This is why evolution should be used only where a change is expected.
+Q: Which file would you open to see who wrote version 2 of a table and how?
++ `_delta_log/00000000000000000002.json`
+- `part-00002-1f2a.snappy.parquet`
+- `README.md`
+- `_SUCCESS`
+> The commitInfo entry has the operation and its parameters.
+Q: Why can updates work on object storage, where files cannot be edited?
++ Delta writes new files and changes the log
+- Delta edits only the changed bytes in each file
+- Delta keeps the table in memory
+- Delta sends updates to the source
+> New files are added, and old ones are marked as removed.

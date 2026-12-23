@@ -125,7 +125,7 @@ On 6 March, 120 delivered updates arrive for orders dated 3 March.
 = 3 March stays wrong forever
 Silver is correct after the MERGE, but Gold for 3 March is never rebuilt. Rebuild the affected dates, or a rolling window such as the last 7 days.
 
-== handson 15 Make the load incremental
+== handson 12 Make the load incremental
 where: Lab 6 notebook `03_incremental` · start in class, finish at home
 1. Read the three new batches from the landing volume into Bronze (append, with `_ingested_at` and `_source_file`).
 2. Select changes since the watermark in `ops.load_state`.

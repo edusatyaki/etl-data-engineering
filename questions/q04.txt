@@ -1,0 +1,92 @@
+## class
+Q: What happens when you run `orders.filter(...)` with no action?
++ Spark only adds a step to the plan
+- Spark reads all the files at once
+- Spark starts one job
+- Spark writes the result to disk
+> Transformations are lazy. An action starts the work.
+Q: Which of these is an action?
++ `count()`
+- `select()`
+- `withColumn()`
+- `groupBy()`
+> `count()` asks for a result, so Spark has to run the plan.
+Q: A query has one groupBy and no join. How many stages will it usually have?
++ 2
+- 1
+- 200
+- 0
+> One shuffle splits the job into two stages.
+Q: Which operation is wide?
++ `distinct`
+- `filter`
+- `select`
+- `union`
+> Finding duplicates needs rows from many partitions together.
+Q: You call `show()`, `count()` and `write` on the same DataFrame, with no cache. How many times is the input read?
++ 3 times
+- 1 time
+- 0 times
+- 200 times
+> Each action runs the chain from the source again.
+## post
+Q: Why is lazy evaluation useful?
++ Spark sees the whole chain and can optimise it
+- It hides errors until someone asks for the result
+- It stores every step on disk
+- It makes every query a single task
+> Spark can drop unused columns and push filters down before it reads anything.
+Q: What creates a new stage?
++ A shuffle
+- A new column
+- A filter
+- An import statement
+> Stage boundaries appear at wide transformations.
+Q: What is the default value of `spark.sql.shuffle.partitions`?
++ 200
+- 1
+- 128
+- 1,000
+> This is why the stage after a shuffle often shows 200 tasks.
+Q: A file read gives partitions of about what size by default?
++ 128 MB
+- 1 KB
+- 10 GB
+- 1 MB
+> The setting is `spark.sql.files.maxPartitionBytes`.
+Q: What is one task?
++ The work of one stage on one partition
+- The work of one job on all partitions
+- One line of your Python code
+- One machine in the cluster
+> A stage with 64 partitions has 64 tasks.
+Q: A stage reads 20 GB of Parquet with default settings. About how many tasks will it have?
++ 160
+- 20
+- 200
+- 2,000
+> 20 GB divided by 128 MB is about 160 partitions.
+Q: By default, how many times can one task fail before the job fails?
++ 4
+- 1
+- 200
+- There is no limit
+> The setting is `spark.task.maxFailures`, and 4 is its default.
+Q: An executor dies in the middle of a stage. What does Spark do?
++ Reruns its tasks on other executors
+- Ignores the lost partitions
+- Restarts the whole application
+- Asks you for the missing rows
+> Lost partitions are rebuilt from lineage.
+Q: Which code starts exactly one job on a cluster?
++ A filter, a groupBy, then `write`
+- A filter, a groupBy, then nothing
+- `show()` followed by `count()`
+- Five calls to `count()`
+> Only actions start jobs, and `write` is the only action there.
+Q: What does AQE do with many small shuffle partitions?
++ Merges them into fewer, larger ones
+- Deletes them from the result
+- Sends them to the driver
+- Splits each of them into even smaller ones
+> Adaptive Query Execution uses the real sizes it sees while running.

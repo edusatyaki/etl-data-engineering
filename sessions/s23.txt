@@ -200,7 +200,7 @@ def notify(context):
     send_slack(f"FAILED {ti.dag_id}.{ti.task_id} for {context['ds']}: {ti.log_url}")
 ```
 
-== handson 12 Retries, a backfill and a recovered failure
+== handson 10 Retries, a backfill and a recovered failure
 where: `starter/etl-s18/dags/bazaarkart_daily.py` · start in class, finish at home
 1. Add retries (3, exponential, 2 minutes) and a 10-minute execution timeout to `default_args`.
 2. Make `load_bronze` idempotent: write to `ingest_date={{ ds }}` and overwrite, never append.
@@ -259,22 +259,6 @@ flow: download_orders, download_items > validate_orders, validate_items > build_
 == watch
 `depends_on_past=True` makes each run wait for the same task in the previous run to succeed. Useful for strictly cumulative steps; dangerous during a backfill, where one failed day blocks every later day.
 
-== mcq x1
-A task fails because of a bug that raises a KeyError. retries=3. What happens?
-opt: Downstream tasks run anyway
-opt: It fails four times and then is marked failed
-opt: The retries fix it
-opt: Airflow skips the bug
-ans: B | Retries help with transient errors, not deterministic bugs.
-
-== mcq x2
-You create a DAG with start_date one year ago and catchup=True, then unpause it. What happens?
-opt: About 365 runs are created for the past year
-opt: An error
-opt: Nothing until you trigger it
-opt: One run for today
-ans: A | Catchup schedules every missed interval.
-
 == story callcentre | Finance got the same email four times
 where: 2:20 AM, then 2:25, 2:35 and 2:55
 Farah: Your robot wrote to me four times. Each time with double the orders.
@@ -283,24 +267,8 @@ Dev: And every retry added the rows again AND sent the mail again.
 Meera: Retries are on. Now let us make the task deserve them.
 > A retry must be boring.
 
-== mcq x3
-Which file name is safe for a daily task that may be retried?
-opt: orders_copy(2).parquet
-opt: orders_{current time}.parquet
-opt: orders/ingest_date={{ ds }}/
-opt: orders_final_new.parquet
-ans: C | The path comes from the logical date, so a retry writes to the same place.
-
 == key
 Retries, clears and backfills all rerun tasks. Atomic and idempotent tasks turn every one of those into a safe, boring operation instead of a data incident.
-
-== mcq x4
-A task gets bad input. What should it do?
-opt: Catch the error and continue
-opt: Write zeros
-opt: Sleep for an hour
-opt: Raise an error and fail
-ans: D | Fail loudly. A silent success with bad data is much harder to find.
 
 == predict Is this task safe to retry?
 ```python
@@ -312,14 +280,6 @@ def load(ds=None):
 ```
 = No, for two reasons
 A retry after the insert appends the rows again, and every retry emails finance. Write with delete-then-insert or MERGE for `ds`, and send the email in a separate task that runs once.
-
-== mcq x5
-Where should the "send email to finance" step live?
-opt: At the top of the DAG file
-opt: Inside the load task
-opt: In its own task after the load
-opt: In the retry settings
-ans: C | Then a retry of the load never sends the email again.
 
 == checkpoint Checkpoint 1
 ? Think | During the backfill, 2026-02-17 failed and every later day went ahead. With `depends_on_past=True`, what would have happened?

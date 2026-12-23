@@ -72,7 +72,7 @@ ans: B | Same input, same result, however many times it runs.
 Ask your partner three questions from the list, one from each of three different topics. Note one answer that needed evidence they did not have ready.
 ~ Add that evidence to your README before your turn.
 
-== handson 35 Demonstrations
+== handson 25 Demonstrations
 where: In the order of the sheet; 5 minutes each, 3 minutes of questions
 1. Present the five-minute demonstration.
 2. Answer viva questions with evidence from your pipeline.
@@ -81,7 +81,7 @@ where: In the order of the sheet; 5 minutes each, 3 minutes of questions
 answers: Extra slides A1
 
 == checkpoint Checkpoint 1
-? Think | Looking back over 36 lectures: which single habit most changes whether a pipeline can be trusted?
+? Think | Looking back over 30 classes: which single habit most changes whether a pipeline can be trusted?
 ! Idempotent tasks with checks at the gate. If any step can be rerun safely and bad data cannot pass the gate, most failures become a rerun instead of an incident.
 
 == mcq q4
@@ -110,6 +110,8 @@ Exams, labs, late nights = Bronze and Silver
 Today = Gold
 What you do next = Your own use case
 > You can design it, build it, run it and defend it. Congratulations.
+
+== quiz
 
 == takeaways
 Show a failure and its recovery; green runs alone prove the least.

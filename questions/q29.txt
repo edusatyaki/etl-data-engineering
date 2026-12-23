@@ -1,0 +1,92 @@
+## class
+Q: What does a green DAG run prove?
++ The tasks finished without an error
+- The numbers in Gold are all correct
+- No data is missing
+- The pipeline is fast
+> You need reconciliation to show that the numbers are right.
+Q: Bronze has 1,652 ids, 11 were rejected. How many rows should Silver have?
++ 1,641
+- 1,663
+- 1,652
+- 11
+> 1,652 - 11 = 1,641, and each rejected row is logged.
+Q: You run the same date twice and compare the counts. Which kind of test is this?
++ A rerun test
+- A unit test
+- A load test
+- A schema test
+> It shows that the pipeline is idempotent.
+Q: Which demo habit saves the most time?
++ Having every query saved beforehand
+- Typing long SQL live
+- Explaining each line of code
+- Starting the cluster while you talk
+> You have five minutes, so rehearse with a timer.
+Q: What makes a performance claim believable?
++ A before and after time with the reason
+- The word "optimised"
+- A large cluster
+- Many settings changed at once in one run
+> One clear finding from the Spark UI is enough.
+## post
+Q: What are the four kinds of evidence for the capstone?
++ Correctness, quality, reliability, performance
+- Speed, colour, size, price
+- Bronze tables, Silver tables, Gold tables, dashboards
+- Code, slides, video, photo
+> Each one answers a different question about the pipeline.
+Q: You plant a null amount, and Gold is not built. Which evidence is this?
++ Quality: bad data is stopped
+- Performance: the job is fast
+- Correctness: the totals match
+- Reliability: a killed task is retried
+> It proves that the gate works.
+Q: Why does a unit test use a DataFrame with only three rows?
++ You know exactly what the output should be
+- Spark cannot test more than three rows
+- Real data is not allowed in Python
+- It makes the test random
+> Small, clear cases show at once which rule is broken.
+Q: Silver has 20 more orders than Bronze for the same ingest date. What does it suggest?
++ Duplicates or a wrong date filter
+- Rows that the checks have rejected
+- A normal result
+- A slow cluster
+> Cleaning can remove rows but should not create them.
+Q: Which difference between two layers is acceptable?
++ One that a rule explains, with the rows logged
+- Any difference under 1,000 rows
+- Any difference that is found after the demo is over
+- None, counts must always be equal
+> Rejected, deduplicated and late rows are normal if you can show them.
+Q: A test calls `clean_orders` with amounts 499, -10 and null. What should come out?
++ Only the row with 499
+- All three rows
+- Only the row with null
+- No rows
+> A negative or missing amount breaks the rule.
+Q: The MERGE went from 4 min 10 s to 1 min 05 s. About how many times faster is it?
++ 4 times
+- 2 times
+- 3 minutes
+- 10 times
+> 250 s / 65 s is about 3.8.
+Q: In the failure demo, you add an order with amount -50. Which task should fail?
++ `check_silver`
+- `ingest`
+- `gold`
+- `record_metrics`
+> Bronze keeps everything, and the gate after Silver stops the bad row before Gold.
+Q: Why show a failure in the demo at all?
++ It proves that the pipeline can detect and recover
+- It fills the five minutes
+- It shows the teacher that the code still has some bugs
+- It avoids questions
+> Green runs alone prove the least.
+Q: Which test belongs at the gate on real tables, not in `pytest`?
++ order_id is unique in today's batch
+- `clean_orders` drops a negative amount
+- A function returns the right date
+- A helper joins two small DataFrames
+> Data tests check real data in every run. Unit tests check the code.

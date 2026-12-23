@@ -21,11 +21,7 @@ Kabir: They hold the data. If we switch them off, the data goes too.
 Meera: That was true in 2010. In the cloud, the data stays and the machines come and go.
 > Split storage from compute, and the budget looks different.
 
-== statement
-In the cloud, the data *stays put* and the compute comes and goes.
-
 == section Separating storage from compute
-
 
 == real warehouse | Own the godown, hire the trucks
 Godown keeps goods day and night = Object storage
@@ -68,11 +64,7 @@ Separation means many engines can read one copy of the data, compute can be size
 | Diwali live view | small streaming cluster | sale week only |
 > All four read the same tables in S3. None of them needs the others to be running.
 
-== watch
-Separate storage makes egress and request costs matter. Reading S3 from compute in another region, or another cloud, adds transfer fees and latency. Keep compute in the same region as the bucket.
-
 == section Object storage in a data lake
-
 
 == real lockers | A locker room, not a bookshelf
 You hand over the bag, you get a number = Put an object, get a key
@@ -139,7 +131,6 @@ ans: B | Sources drop files in landing; only the pipeline writes the lake zones.
 
 == section Connecting storage to Spark and Databricks
 
-
 == slide Spark reads S3 through a connector
 ```python
 # open-source Spark with the hadoop-aws (s3a) connector
@@ -190,11 +181,7 @@ where: `starter/etl-s15/architecture.md` (or paper), in pairs · start in class,
 4. Mark where credentials live: which role reads which bucket.
 5. List the S3 prefixes for each zone with the partition columns.
 @ One diagram with every box labelled, arrows with frequencies, and a prefix list. This becomes the Lab 7 deliverable.
-answers: Appendix A2
-
-== checkpoint Checkpoint 1
-? Think | A teammate suggests one bucket for everything "to keep it simple". What would you split, and why?
-! Landing from the lake: different writers (external sources) and different retention (7 days). Separate buckets make it easy to give sources write-only access to landing and nothing else.
+answers: Extra slides A2
 
 == takeaways
 Cloud platforms keep data in object storage and spin compute up and down per workload.
@@ -202,21 +189,12 @@ Object storage is cheap and durable but has no real folders, no partial edits an
 Table formats like Delta commit through a log because object storage cannot rename atomically.
 Connect compute to storage with roles, never keys, and keep both in the same region.
 
-== statement
-Next lecture: S3 in detail. *Buckets, prefixes, layout and least-privilege access*.
-
-== explore
-+ Fundamentals of Data Engineering Ch. 4 | Choosing technologies: cost, separation of storage and compute, serverless.
-+ Fundamentals of Data Engineering Ch. 6 | Object storage, its consistency and why it underpins the lake.
-+ Databricks external locations | How Unity Catalog connects to S3 with storage credentials. | https://docs.databricks.com/aws/en/connect/unity-catalog/cloud-storage/
-
 == thanks
 - Finish the architecture diagram with prefixes and credentials (20 min)
 - Read T1 Ch. 4, the section on cost and separation (20 min)
 next: Lecture 23: AWS S3, data layout and access.
 
 == appendix
-
 
 == slide A1. Object storage services
 | Cloud | Service | URI scheme |
@@ -239,6 +217,18 @@ s3://bazaarkart-lake/raw/orders/            (Delta, Bronze)
 s3://bazaarkart-lake/silver/orders_clean/   (Delta, partitioned by order_date)
 s3://bazaarkart-lake/gold/daily_city_revenue/
 ```
+
+== watch
+Separate storage makes egress and request costs matter. Reading S3 from compute in another region, or another cloud, adds transfer fees and latency. Keep compute in the same region as the bucket.
+
+== checkpoint Checkpoint 1
+? Think | A teammate suggests one bucket for everything "to keep it simple". What would you split, and why?
+! Landing from the lake: different writers (external sources) and different retention (7 days). Separate buckets make it easy to give sources write-only access to landing and nothing else.
+
+== explore
++ Fundamentals of Data Engineering Ch. 4 | Choosing technologies: cost, separation of storage and compute, serverless.
++ Fundamentals of Data Engineering Ch. 6 | Object storage, its consistency and why it underpins the lake.
++ Databricks external locations | How Unity Catalog connects to S3 with storage credentials. | https://docs.databricks.com/aws/en/connect/unity-catalog/cloud-storage/
 
 === worksheet
 sub: The BazaarKart cloud architecture

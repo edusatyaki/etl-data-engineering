@@ -24,11 +24,7 @@ Nandini: You two have argued about this since Diwali.
 Meera: Ask Spark. It will show you its plan for both. Then we stop guessing.
 > One command, explain(), ends the argument.
 
-== statement
-The code you write is a *request*. The plan Spark runs is its answer.
-
 == section DataFrames and schemas
-
 
 == real forms | A schema is a printed form
 Boxes with labels = Column names
@@ -123,7 +119,6 @@ DataFrame code and Spark SQL are two front doors to one engine. Neither is faste
 
 == section Reading plans with explain()
 
-
 == real navigation | The map plans the route before you drive
 You type the destination = Your query says what you want
 The app compares routes = Catalyst optimises the plan
@@ -145,16 +140,7 @@ q.explain(extended=True)
 
 == slide A physical plan, annotated
 ```text sm
-
-== mcq q3
-In a physical plan, what does `Exchange hashpartitioning(customer_id, 200)` mean?
-opt: A broadcast of the customer table
-opt: A shuffle that sends rows with the same customer_id to the same partition, into 200 partitions
-opt: The data is written to Parquet
-opt: A filter on customer_id
-ans: B | Exchange is a shuffle; hashpartitioning names the key and the partition count.
-
-== Physical Plan ==
+ == Physical Plan ==
 AdaptiveSparkPlan
 +- Sort [revenue DESC]
    +- Exchange rangepartitioning(revenue DESC, 200)     <- shuffle 2
@@ -167,6 +153,14 @@ AdaptiveSparkPlan
                         PushedFilters: [EqualTo(status,DELIVERED)]
 ```
 ~ `Exchange` is a shuffle. `partial_sum` is the map-side combine from Lecture 3.
+
+== mcq q3
+In a physical plan, what does `Exchange hashpartitioning(customer_id, 200)` mean?
+opt: A broadcast of the customer table
+opt: A shuffle that sends rows with the same customer_id to the same partition, into 200 partitions
+opt: The data is written to Parquet
+opt: A filter on customer_id
+ans: B | Exchange is a shuffle; hashpartitioning names the key and the partition count.
 
 == slide Operators you will meet
 | Operator | Meaning |
@@ -210,17 +204,12 @@ where: today's worksheet, on paper, in pairs
 A DataFrame is a typed, partitioned table; DataFrame code and SQL compile to the same plan.
 explain() shows the plan; read it bottom up and look for Exchange (shuffle) and FileScan details.
 
-== explore
-+ Learning Spark Ch. 3 | Structured APIs and the four phases of Catalyst, with diagrams.
-+ Spark SQL guide | Reference for every built-in function. Bookmark it for Lecture 8. | https://spark.apache.org/docs/latest/api/sql/index.html
-
 == thanks
 - Run `explain()` on two queries from the last lab and mark every `Exchange` (20 min)
 - Read T2 Ch. 3, the Catalyst section (20 min)
 next: Lecture 7: Predicate pushdown and column pruning.
 
 == appendix
-
 
 == slide A1. Reading DataFrames
 ```python
@@ -237,6 +226,10 @@ spark.table("bronze.orders")                    # a registered table
 | `explain(True)` | parsed, analysed, optimised and physical |
 | `explain(mode="formatted")` | numbered physical plan with a detail section |
 | `explain(mode="cost")` | optimised plan with size statistics |
+
+== explore
++ Learning Spark Ch. 3 | Structured APIs and the four phases of Catalyst, with diagrams.
++ Spark SQL guide | Reference for every built-in function. Bookmark it for Lecture 8. | https://spark.apache.org/docs/latest/api/sql/index.html
 
 === worksheet
 sub: Reading the plan

@@ -25,7 +25,6 @@ Meera: If you are afraid of the second run, that is today's work.
 
 == section Build in slices, continued
 
-
 == real carpenter | Workshop day
 Tools on the wall, each in its place = Repository with clear folders
 Measure twice, cut once = Test one date before the backfill
@@ -94,7 +93,6 @@ ans: B | Secrets are read at run time. They never go into the repository.
 
 == section Studio
 
-
 == handson 25 Build your pipeline
 where: Your capstone repository. Instructor and TAs check slices at your desk
 1. Slice 1: ingest one date into Bronze; run it twice; row count unchanged.
@@ -107,7 +105,7 @@ where: Your capstone repository. Instructor and TAs check slices at your desk
 airflow backfill create --dag-id capstone_daily --from-date 2026-03-01 --to-date 2026-03-03
 ```
 @ Three successful runs in Airflow and three rows in `capstone.ops.run_metrics`.
-answers: Appendix A1
+answers: Extra slides A1
 
 == real crashtest | We crash the car so people do not
 A new car hits a wall on purpose = Your partner breaks your pipeline
@@ -169,7 +167,6 @@ Next lecture: *prove it works*. Tests, a failure and recovery, evidence and the 
 next: Lecture 35: Capstone: evidence and rehearsal.
 
 == appendix
-
 
 == slide A1. Check values for the studio
 | Step | Expected with BazaarKart data |

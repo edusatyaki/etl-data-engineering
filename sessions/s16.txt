@@ -26,7 +26,6 @@ Meera: Breathe. Delta remembers every version. We can go back to last night in o
 
 == section MERGE and time travel
 
-
 == real trainboard | How a reservation list gets updated
 Waiting list becomes confirmed = WHEN MATCHED: UPDATE
 New passenger books = WHEN NOT MATCHED: INSERT
@@ -132,7 +131,7 @@ where: notebook `delta_basics`, then Lab 5 notebook `02_medallion` · start in c
 4. MERGE `updates_0304.csv` (status changes and new orders) into Silver. Record rows updated and inserted from `DESCRIBE HISTORY`.
 5. Query Silver `VERSION AS OF` the version before the MERGE. Compare delivered counts.
 @ Three Delta tables, the enforcement error, a MERGE with counts and a time-travel query.
-answers: Appendix A2
+answers: Extra slides A2
 
 == checkpoint Checkpoint 1
 ? Think | The MERGE ran twice by mistake with the same updates file. What happened to the table?
@@ -155,7 +154,6 @@ Next lecture: organising Delta tables into layers. *Bronze, Silver, Gold*.
 next: Lecture 17: Medallion architecture: Bronze, Silver and Gold.
 
 == appendix
-
 
 == slide A1. Delta commands from today
 | Command | Purpose |

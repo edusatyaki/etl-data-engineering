@@ -1,0 +1,11 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>L15 · Delta Lake: the transaction log and schemas · ETL & Data Engineering</title><link rel="stylesheet" href="../assets/deck.css?v=1798008908"></head><body>
+<div id="stage"><div id="deck">
+<section class="slide section"><div class="mark"><span>ETL &amp; Data<br>Engineering</span><i></i></div><div class="c"><h2>Extra slides</h2><p class="sub">Lecture 15: check values, reference tables and practice for after class</p></div><div class="pg">01</div></section>
+<section class="slide "><div class="mark"><span>ETL &amp; Data<br>Engineering</span><i></i></div><div class="body"><h2>A1. Reading the log yourself</h2><pre class="code "><span class="lang">python</span>log = spark.read.<span class="hf">json</span>(<span class="hs">f&quot;{table_location}/_delta_log/*.json&quot;</span>)
+log.<span class="hf">select</span>(<span class="hs">&quot;commitInfo.operation&quot;</span>, <span class="hs">&quot;add.path&quot;</span>, <span class="hs">&quot;remove.path&quot;</span>).<span class="hf">show</span>(truncate=<span class="hk">False</span>)</pre>
+<p class="cap">Use <code>DESCRIBE DETAIL</code> to get <code>table_location</code>.</p></div><div class="pg">02</div></section>
+<section class="slide "><div class="mark"><span>ETL &amp; Data<br>Engineering</span><i></i></div><div class="body"><div class="kicker">Explore</div><h2>Explore after class</h2><div class="cards" style="--n:2"><div class="card"><h3>Learning Spark Ch. 9</h3><p>Building reliable data lakes: the problems Delta solves, with examples.</p></div><div class="card"><h3>Delta Lake: The Definitive Guide Ch. 3</h3><p>Essential operations: create, merge, delete, history, optimize.</p></div></div></div><div class="pg">03</div></section>
+</div></div><div id="prog"></div><div id="ov"></div>
+<div id="bar"><button id="bf" title="Full screen (F)">⤢</button><button id="bp" title="Previous">←</button><button id="bn" title="Next">→</button><button id="bo" title="Overview (O)">▦</button><span class="cnt"><b id="n">1</b> / <span id="tot"></span></span><span class="ttl">ETL &amp; Data Engineering · Lecture 15 · Extra slides</span></div>
+<script src="../assets/deck.js?v=1798008908"></script></body></html>

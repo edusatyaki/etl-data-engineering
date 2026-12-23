@@ -26,9 +26,6 @@ Kabir: ...all of them?
 Farah: In finance, if I say "some expense went down", I lose my job.
 > No measurement, no claim. Today we tune with evidence.
 
-== statement
-Never tune what you have not *measured*. Never claim what you cannot *show*.
-
 == slide Graded assignment 1
 kicker: Due before Lecture 13
 Take the BazaarKart daily pipeline (clean orders, join items, products and sellers, revenue by category and seller) and make it faster.
@@ -39,7 +36,6 @@ Take the BazaarKart daily pipeline (clean orders, join items, products and selle
 > Marks come from the evidence, not the speed-up. A 2x gain with clear proof beats a 10x claim with none.
 
 == section Caching and persistence
-
 
 == real spices | Why the masala dabba sits next to the stove
 Spices you use in every dish = DataFrame used by many actions
@@ -93,15 +89,6 @@ opt: Immediately when cache() is called
 opt: When the next action computes the DataFrame
 ans: D | cache is lazy; the first action materialises it.
 
-== predict Does caching help here?
-```python
-lines = items.join(orders, "order_id").join(products, "product_id")
-lines.cache()
-lines.write.parquet("out/order_lines/")
-```
-= No
-`lines` is used by one action only. Caching costs memory and time to store, and nothing reads it again. Remove the cache.
-
 == mcq q2
 A DataFrame is computed once and immediately written to Parquet. Should it be cached?
 opt: No, it is used by only one action
@@ -110,11 +97,7 @@ opt: Yes, caching always speeds Spark up
 opt: Yes, so the write is faster
 ans: A | Caching pays off only when the result is reused.
 
-== watch
-Caching hides the source from the plan. After `cache()`, the plan shows `InMemoryTableScan`, and pushdown into the original files no longer happens for later filters. Cache after the filters, not before.
-
 == section Diagnosing bottlenecks
-
 
 == real bloodpressure | A doctor measures before prescribing
 Check pressure, pulse, temperature = Read the Spark UI
@@ -181,7 +164,6 @@ Most Spark jobs are slow for one of four reasons: they read too much, shuffle to
 
 == section Benchmarking a change
 
-
 == slide A fair comparison
 - Same input data, same cluster size and type, same Spark version
 - Run each version at least **3 times** and report the median
@@ -207,20 +189,6 @@ ans: C | Same conditions and repeated runs make the comparison meaningful.
 | Spill | stage Summary Metrics |
 | Max and 75th percentile task time | stage Summary Metrics |
 
-== slide A tiny benchmark harness
-```python sm
-import time, statistics
-def bench(label, build_df, runs=3):
-    times = []
-    for _ in range(runs):
-        spark.catalog.clearCache()
-        t0 = time.perf_counter()
-        build_df().write.mode("overwrite").format("noop").save()
-        times.append(time.perf_counter() - t0)
-    print(f"{label}: median {statistics.median(times):.1f}s  runs {[round(t,1) for t in times]}")
-```
-~ The `noop` format runs the whole query but writes nothing, so you time the work, not the disk.
-
 == slide How a result reads in the report
 | Change | Why expected | Median time | Shuffle write | Kept? |
 | Baseline | | 212 s | 9.8 GB | |
@@ -238,11 +206,7 @@ where: `starter/etl-s08/tuning.ipynb` · start in class, finish at home
 4. Make one change that targets that cause. Benchmark it three times.
 5. Fill the first two rows of your report table.
 @ Two rows of the report table, each with a median time and the UI metrics, and one sentence of cause.
-answers: Appendix A2
-
-== checkpoint Checkpoint 1
-? Think | A change cut median time from 212 s to 200 s. Your three runs were 180, 200 and 230 s. Is it an improvement?
-! Not clearly. The spread (50 s) is larger than the gain (12 s). Run more times, or show the change in a metric that moves with less noise, such as shuffle bytes.
+answers: Extra slides A2
 
 == takeaways
 Cache only DataFrames reused by several actions, and unpersist them after.
@@ -250,21 +214,12 @@ Tune with a method: measure, locate the slow stage, explain from the plan, chang
 Read, shuffle, spill and skew explain most slow jobs; the stage metrics tell you which.
 Benchmark fairly: same conditions, at least three runs, medians and metrics in a table.
 
-== statement
-Next lecture moves the pipeline to *Databricks*, and from files to a lakehouse.
-
-== explore
-+ Learning Spark Ch. 7 | Caching and persistence, and the Spark UI walk-through.
-+ Spark: The Definitive Guide Ch. 18 and 19 | Monitoring, debugging and a checklist for performance tuning.
-+ Spark tuning guide | Memory, serialisation and the settings that matter. | https://spark.apache.org/docs/latest/tuning.html
-
 == thanks
 - Graded assignment 1: performance report, baseline against optimised, with evidence for every decision. Due Sunday 11:59 PM (3 to 4 hours)
 - Read R2 Ch. 19 (30 min)
 next: Lecture 13: Working in Databricks.
 
 == appendix
-
 
 == slide A1. Assignment 1 rubric
 | Criterion | Marks |
@@ -288,6 +243,41 @@ next: Lecture 13: Working in Databricks.
 | `spark.executor.memory` | heap per executor |
 | `spark.memory.fraction` | share of heap for execution and storage, 0.6 |
 | `spark.sql.files.maxPartitionBytes` | input partition size, 128 MB |
+
+== predict Does caching help here?
+```python
+lines = items.join(orders, "order_id").join(products, "product_id")
+lines.cache()
+lines.write.parquet("out/order_lines/")
+```
+= No
+`lines` is used by one action only. Caching costs memory and time to store, and nothing reads it again. Remove the cache.
+
+== watch
+Caching hides the source from the plan. After `cache()`, the plan shows `InMemoryTableScan`, and pushdown into the original files no longer happens for later filters. Cache after the filters, not before.
+
+== slide A tiny benchmark harness
+```python sm
+import time, statistics
+def bench(label, build_df, runs=3):
+    times = []
+    for _ in range(runs):
+        spark.catalog.clearCache()
+        t0 = time.perf_counter()
+        build_df().write.mode("overwrite").format("noop").save()
+        times.append(time.perf_counter() - t0)
+    print(f"{label}: median {statistics.median(times):.1f}s  runs {[round(t,1) for t in times]}")
+```
+~ The `noop` format runs the whole query but writes nothing, so you time the work, not the disk.
+
+== checkpoint Checkpoint 1
+? Think | A change cut median time from 212 s to 200 s. Your three runs were 180, 200 and 230 s. Is it an improvement?
+! Not clearly. The spread (50 s) is larger than the gain (12 s). Run more times, or show the change in a metric that moves with less noise, such as shuffle bytes.
+
+== explore
++ Learning Spark Ch. 7 | Caching and persistence, and the Spark UI walk-through.
++ Spark: The Definitive Guide Ch. 18 and 19 | Monitoring, debugging and a checklist for performance tuning.
++ Spark tuning guide | Memory, serialisation and the settings that matter. | https://spark.apache.org/docs/latest/tuning.html
 
 === worksheet
 sub: Measure, change one thing, measure again

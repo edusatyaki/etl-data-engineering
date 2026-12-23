@@ -25,7 +25,6 @@ Meera: Then you need one row per city per week, and three numbers. Not everythin
 
 == section Designing Gold outputs
 
-
 == real scoreboard | A scoreboard answers one question
 Who is winning? = The question behind the Gold table
 One line per batter = The grain
@@ -102,7 +101,7 @@ where: Lab 5 notebook `02_medallion` · start in class, finish at home
 4. Build `silver.order_lines` (items joined to clean orders and products).
 5. Build `gold.daily_city_revenue` with a table comment that defines revenue.
 @ Counts that add up, a quarantine table with reasons, and one Gold table with a comment.
-answers: Appendix A2
+answers: Extra slides A2
 
 == checkpoint Checkpoint 1
 ? Think | Marketing wants revenue including cancelled orders "to see demand". Change the Gold table?
@@ -140,7 +139,6 @@ Mid-semester exam next: Lectures 1 to 18. After it, we make the pipeline *increm
 next: Mid-semester exam on Lectures 1 to 18, then Lecture 19: Incremental loads, CDC and MERGE.
 
 == appendix
-
 
 == slide A1. Assignment 2 rubric
 | Criterion | Marks |

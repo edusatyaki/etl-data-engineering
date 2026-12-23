@@ -26,7 +26,7 @@ iframe.sheet{background:#e5e7eb}
 @media(max-width:800px){body{grid-template-columns:1fr;grid-template-rows:42vh 1fr}}
 </style></head><body>
 <aside>
-<header><h1>{{COURSE}}</h1><p>B.Tech CS &amp; DS · {{N}} lectures · 1 class of 1 hour every week. Each class has slides with real-life photos, a story, 5 timed MCQs and a worksheet. One running case: BazaarKart, an online retail store, from raw orders to curated Gold tables.</p></header>
+<header><h1>{{COURSE}}</h1><p>B.Tech CS &amp; DS · {{N}} lectures · 1 class of 1 hour every week. Each class has slides with real-life photos, a story, 5 timed MCQs and a worksheet, in 35 slides or fewer. One running case: BazaarKart, an online retail store, from raw orders to curated Gold tables.</p></header>
 <input id="q" placeholder="Filter: L7, delta, airflow, CO4 ...">
 <nav id="list">
 {{ROWS}}
@@ -34,22 +34,22 @@ iframe.sheet{background:#e5e7eb}
 <div class="help">Click the slide, then <kbd>→</kbd> <kbd>←</kbd> or <kbd>Space</kbd> to move, <kbd>O</kbd> for the slide overview, <kbd>F</kbd> for full screen. MCQ slides count down 10 seconds and open the answer: <kbd>A</kbd>–<kbd>D</kbd> to choose, <kbd>P</kbd> to pause. <a href="credits.html" target="_blank">Photo credits</a></div>
 </aside>
 <main>
-<div class="bar"><button id="prev" title="Previous lecture">‹ Lecture</button><strong id="cur">Pick a lecture</strong><span class="tabs"><button id="tSlides">Slides</button><button id="tSheet">Worksheet</button></span><button id="next" title="Next lecture">Lecture ›</button><a id="open" href="#" target="_blank">Open in new tab</a></div>
+<div class="bar"><button id="prev" title="Previous lecture">‹ Lecture</button><strong id="cur">Pick a lecture</strong><span class="tabs"><button id="tSlides">Slides</button><button id="tSheet">Worksheet</button><button id="tExtra" title="Check values, reference tables and practice">Extra</button></span><button id="next" title="Next lecture">Lecture ›</button><a id="open" href="#" target="_blank">Open in new tab</a></div>
 <iframe id="view" title="Slide deck" allowfullscreen></iframe>
 </main>
 <script>
 const items=[...document.querySelectorAll('a.s')];
 let mode='deck';
-function show(a,m){if(!a)return;if(m)mode=m;const src=mode==='sheet'?a.dataset.sheet:a.dataset.deck;
+function show(a,m){if(!a)return;if(m)mode=m;if(mode==='extra'&&!a.dataset.extra)mode='deck';tExtra.hidden=!a.dataset.extra;const src=mode==='sheet'?a.dataset.sheet:mode==='extra'?a.dataset.extra:a.dataset.deck;
 items.forEach(x=>x.classList.toggle('on',x===a));if(view.getAttribute('src')!==src)view.src=src;view.className=mode==='sheet'?'sheet':'';open.href=src;
-tSlides.classList.toggle('on',mode==='deck');tSheet.classList.toggle('on',mode==='sheet');
-cur.textContent=a.querySelector('b').textContent+'  '+a.querySelector('span').textContent;history.replaceState(null,'','#'+a.dataset.id+(mode==='sheet'?'-sheet':''));a.scrollIntoView({block:'nearest'});view.focus()}
+tSlides.classList.toggle('on',mode==='deck');tSheet.classList.toggle('on',mode==='sheet');tExtra.classList.toggle('on',mode==='extra');
+cur.textContent=a.querySelector('b').textContent+'  '+a.querySelector('span').textContent;history.replaceState(null,'','#'+a.dataset.id+(mode==='sheet'?'-sheet':mode==='extra'?'-extra':''));a.scrollIntoView({block:'nearest'});view.focus()}
 const curItem=()=>items.find(x=>x.classList.contains('on'));
-tSlides.onclick=()=>show(curItem(),'deck');tSheet.onclick=()=>show(curItem(),'sheet');
+tSlides.onclick=()=>show(curItem(),'deck');tSheet.onclick=()=>show(curItem(),'sheet');tExtra.onclick=()=>show(curItem(),'extra');
 items.forEach(a=>a.onclick=e=>{if(e.metaKey||e.ctrlKey||e.shiftKey)return;e.preventDefault();show(a)});
 const step=d=>{const i=items.findIndex(x=>x.classList.contains('on'));show(items[Math.min(items.length-1,Math.max(0,i+d))])};
 prev.onclick=()=>step(-1);next.onclick=()=>step(1);
 q.oninput=()=>{const v=q.value.toLowerCase();document.querySelectorAll('[data-q]').forEach(r=>r.style.display=r.dataset.q.includes(v)?'':'none')};
-{const h=location.hash.slice(1).split('-');show(items.find(a=>a.dataset.id===h[0])||items[0],h[1]==='sheet'?'sheet':'deck')}
+{const h=location.hash.slice(1).split('-');show(items.find(a=>a.dataset.id===h[0])||items[0],h[1]==='sheet'||h[1]==='extra'?h[1]:'deck')}
 </script>
 </body></html>

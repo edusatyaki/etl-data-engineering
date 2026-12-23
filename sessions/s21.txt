@@ -21,11 +21,7 @@ Farah: So our revenue depends on your cousin?
 Meera: Not after today. The job will run itself, and the right people will have the right keys.
 > Scheduling and access: the boring parts that save weekends.
 
-== statement
-A pipeline that only runs when *you* press the button is a notebook, not a pipeline.
-
 == section Scheduling jobs and dependencies
-
 
 == real assembly | A factory line works by dependencies
 Paint only after the body is welded = Task depends on the previous task
@@ -58,15 +54,6 @@ opt: One after the other, in alphabetical order
 opt: Only if the first Gold task fails
 opt: In parallel, after build_silver succeeds
 ans: D | Tasks with satisfied dependencies run concurrently.
-
-== slide Task types
-| Type | Use |
-| Notebook | most of our pipeline steps |
-| Python script or wheel | code kept in a package with tests |
-| SQL | queries, refreshes, alerts on a SQL warehouse |
-| Pipeline | a Lakeflow declarative pipeline |
-| Run job | call another job as a task |
-| If/else, for each | branch or loop inside a job |
 
 == slide Parameters
 ```json sm
@@ -102,17 +89,7 @@ ans: B | One run at a time keeps writes to shared tables orderly.
 == key
 Put each stage in its own task. Then a failure tells you which stage broke, a repair run reruns only the failed task and what follows, and independent work runs in parallel.
 
-== watch
-Repair runs rerun failed tasks with the same parameters. If a task appends, the repair duplicates data. Make tasks idempotent before you rely on retries and repairs.
-
-== recap
-? Explain | Why should Gold tasks depend on the Silver task instead of just running at 03:00?
-! A time does not guarantee Silver finished or succeeded. A dependency runs Gold only after Silver succeeds, and skips it otherwise.
-? Apply | The job failed in `build_gold_category`. What does a repair run execute?
-! Only `build_gold_category` and the tasks that depend on it (`quality_report`). Successful tasks are not rerun.
-
 == section Unity Catalog basics
-
 
 == real keycard | A hotel key opens only your room
 Main gate = USE CATALOG
@@ -162,7 +139,6 @@ REVOKE SELECT ON SCHEMA bazaarkart.gold FROM `interns`;
 ~ Grant to groups, not to individuals. People change teams; groups stay.
 
 == section Access control and lineage
-
 
 == slide A permissions matrix
 | Group | bronze | silver | gold | quarantine |
@@ -222,11 +198,7 @@ where: Workflows, then Catalog Explorer · start in class, finish at home
 4. Grant `analysts` read on your Gold schema only. Grant `data_science` read on Silver and Gold.
 5. Open the Lineage tab for your Gold table. Screenshot the graph.
 @ A successful run, a rerun with the same counts, a grants table and a lineage screenshot.
-answers: Appendix A2
-
-== checkpoint Checkpoint 1
-? Think | An analyst asks for SELECT on all of Silver "to explore". What do you ask before granting?
-! Which question they need to answer, and whether a Gold table or a view would serve it. Silver may hold personal data and unstable columns. Grant the narrowest object that answers the question.
+answers: Extra slides A2
 
 == takeaways
 A Databricks job is a graph of tasks with dependencies, parameters, retries, timeouts and alerts.
@@ -234,21 +206,12 @@ Split stages into tasks so failures are located and repair runs redo only what f
 Unity Catalog grants privileges on catalog, schema, table and view levels, inherited downward; grant to groups.
 Lineage shows upstream and downstream tables for impact analysis and debugging.
 
-== statement
-Next lecture: where the files actually live. *Cloud storage and AWS S3*.
-
-== explore
-+ DE Associate Study Guide Ch. 6 and 8 | Production pipelines with jobs, and governance with Unity Catalog.
-+ Delta Lake: The Definitive Guide Ch. 13 | Metadata management, data flow and lineage.
-+ Unity Catalog privileges | The full privilege list and inheritance rules. | https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/
-
 == thanks
 - Lab 6 deliverables: rerun-safety test and a permissions matrix for the case-study tables (30 min)
 - Read T3 Ch. 13 (20 min)
 next: Lecture 22: Cloud data architecture.
 
 == appendix
-
 
 == slide A1. Job settings checklist
 | Setting | Value |
@@ -273,6 +236,33 @@ databricks jobs run-now --job-id 123456 --json '{"job_parameters": {"run_date": 
 databricks jobs get-run --run-id 7890
 ```
 ~ The Databricks CLI and REST API are how Airflow will trigger these jobs in Lecture 27.
+
+== slide Task types
+| Type | Use |
+| Notebook | most of our pipeline steps |
+| Python script or wheel | code kept in a package with tests |
+| SQL | queries, refreshes, alerts on a SQL warehouse |
+| Pipeline | a Lakeflow declarative pipeline |
+| Run job | call another job as a task |
+| If/else, for each | branch or loop inside a job |
+
+== watch
+Repair runs rerun failed tasks with the same parameters. If a task appends, the repair duplicates data. Make tasks idempotent before you rely on retries and repairs.
+
+== recap
+? Explain | Why should Gold tasks depend on the Silver task instead of just running at 03:00?
+! A time does not guarantee Silver finished or succeeded. A dependency runs Gold only after Silver succeeds, and skips it otherwise.
+? Apply | The job failed in `build_gold_category`. What does a repair run execute?
+! Only `build_gold_category` and the tasks that depend on it (`quality_report`). Successful tasks are not rerun.
+
+== checkpoint Checkpoint 1
+? Think | An analyst asks for SELECT on all of Silver "to explore". What do you ask before granting?
+! Which question they need to answer, and whether a Gold table or a view would serve it. Silver may hold personal data and unstable columns. Grant the narrowest object that answers the question.
+
+== explore
++ DE Associate Study Guide Ch. 6 and 8 | Production pipelines with jobs, and governance with Unity Catalog.
++ Delta Lake: The Definitive Guide Ch. 13 | Metadata management, data flow and lineage.
++ Unity Catalog privileges | The full privilege list and inheritance rules. | https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/
 
 === worksheet
 sub: Scheduling and governing the daily pipeline

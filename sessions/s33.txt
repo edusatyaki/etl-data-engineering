@@ -31,7 +31,6 @@ A pipeline is finished when someone else can *run it, trust it and fix it*. Not 
 
 == section The capstone brief
 
-
 == real blueprint | Draw before you dig
 Plan on paper = Architecture diagram
 Why is the kitchen here? = Decisions with reasons
@@ -48,7 +47,7 @@ The owner can read it = README
 | Quality and contracts | checks at the Silver gate; a failed check stops Gold | 15 |
 | Observability | run metrics table, freshness and volume alerts | 10 |
 | Demonstration and viva | live run, one failure and recovery, questions | 10 |
-~ Full rubric with levels: Appendix A1. Submission and viva in Lecture 36.
+~ Full rubric with levels: Extra slides A1. Submission and viva in Lecture 36.
 
 == slide Reference architecture
 flow: orders.csv · clickstream.jsonl::source files > Bronze::raw · by ingest_date > Silver::cleaned · MERGE on keys > Gold::daily_revenue · funnel > Dashboard::analyst query
@@ -84,7 +83,6 @@ ans: D | A complete thin pipeline shows every rubric part.
 > The viva in Lecture 36 asks "why?" for each row. Write the answer in your README as you decide.
 
 == section Build in slices
-
 
 == real bridge | A bridge is built span by span
 First pillar on the near bank = Slice 1: Bronze
@@ -176,7 +174,6 @@ Write decisions and reasons in the README as you go; the viva asks "why?".
 next: Lecture 34: Capstone studio: the DAG, checks and metrics.
 
 == appendix
-
 
 == slide A1. Capstone rubric
 | Part | Excellent | Adequate | Missing |

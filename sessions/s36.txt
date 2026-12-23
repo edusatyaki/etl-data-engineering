@@ -27,7 +27,6 @@ Meera: That is what a good pipeline feels like. Quiet.
 
 == section Viva
 
-
 == real interview | A viva is a conversation about your choices
 "Why did you do this?" = Give the reason and the trade-off
 "What if it grows ten times?" = Name the first thing that breaks
@@ -79,7 +78,7 @@ where: In the order of the sheet; 5 minutes each, 3 minutes of questions
 2. Answer viva questions with evidence from your pipeline.
 3. Audience: fill in the peer feedback table for two teams.
 @ Every team demonstrates once; peer feedback for two teams written.
-answers: Appendix A1
+answers: Extra slides A1
 
 == checkpoint Checkpoint 1
 ? Think | Looking back over 36 lectures: which single habit most changes whether a pipeline can be trusted?
@@ -130,7 +129,6 @@ You can now design, build, orchestrate and *defend* a data pipeline. That is the
 next: Thank you for a course full of building. Good luck with the end-semester exam.
 
 == appendix
-
 
 == slide A1. Demonstration checklist
 | Item | Shown |

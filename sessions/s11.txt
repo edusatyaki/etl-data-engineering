@@ -25,7 +25,6 @@ Meera: And that, Joseph, is called salting.
 
 == section Data skew
 
-
 == real crowded_train | One coach packed, the next one half empty
 Coaches = Partitions
 Everybody boards near the staircase = A hot key
@@ -121,7 +120,7 @@ spark.conf.set("spark.sql.adaptive.enabled", "false")   # step 3 only
 spark.conf.set("spark.sql.autoBroadcastJoinThreshold", "-1")  # force sort-merge
 ```
 @ A table with time, max task duration and join strategy for each of the four runs.
-answers: Appendix A1
+answers: Extra slides A1
 
 == checkpoint Checkpoint 1
 ? Think | Broadcasting sellers fixed the join. A week later the job is slow again in a groupBy on seller_id. Why did broadcast not help there?
@@ -152,7 +151,6 @@ Next lecture: proving a change made things faster. *Caching, the Spark UI and be
 next: Lecture 12: Spark performance tuning.
 
 == appendix
-
 
 == slide A1. Check values for the hands-on
 | Run | Join strategy | Typical time on a laptop |

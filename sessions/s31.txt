@@ -31,7 +31,6 @@ Batch asks "what happened yesterday?". Streaming asks "what is happening *now*?"
 
 == section When streaming is useful
 
-
 == real stadium | Live match or tomorrow's newspaper?
 Watching ball by ball = Streaming
 Scorecard in tomorrow's paper = Batch
@@ -80,7 +79,6 @@ Choose streaming when the value of the data decays in seconds or minutes. Otherw
 "Real time" in a requirement often means "updated more than once a day". Ask how fresh it must be in minutes before designing a streaming system. An hourly batch may be the real answer.
 
 == section Kafka basics
-
 
 == real sushi | A conveyor belt that forgets nobody
 Chef places plates on the belt = Producer
@@ -178,7 +176,6 @@ The key chooses the partition; order is guaranteed only within a partition.
 next: Lecture 32: Kafka consumer groups, offsets and delivery.
 
 == appendix
-
 
 == slide A1. Batch or streaming checklist
 | Question | Streaming if |

@@ -25,7 +25,6 @@ Meera: Stop it. Yesterday's correct number is better than today's wrong one.
 
 == section Where to apply the checks
 
-
 == real breaker | The switch that trips to save the house
 A short circuit in the kitchen = A bad batch
 The breaker trips = The quality gate fails
@@ -119,7 +118,7 @@ where: Lab 9 part 2, notebook `05_quality`, and your pipeline DAG · start in cl
 4. Add `silver_quality_gate` between Silver and Gold in the DAG. Trigger the bad date and confirm Gold does not run.
 5. Check the quarantine table holds the out-of-range rows with reasons.
 @ A contract file, a check report for a good and a bad batch, and a DAG run where the gate stopped Gold.
-answers: Appendix A1
+answers: Extra slides A1
 
 == checkpoint Checkpoint 1
 ? Think | The gate stopped Gold on 5 March. Finance asks why yesterday's numbers are still showing. What do you tell them, and what do you do next?
@@ -141,7 +140,6 @@ Next lecture: knowing the pipeline is healthy *without opening it*. Observabilit
 next: Lecture 30: Pipeline reliability and observability.
 
 == appendix
-
 
 == slide A1. Check values for the hands-on
 | Batch | Checks failed |

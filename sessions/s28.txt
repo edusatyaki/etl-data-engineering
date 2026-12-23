@@ -36,7 +36,6 @@ Quality is not a clean-up job after the dashboard is wrong. It is an *agreement*
 
 == section Expected schemas and data contracts
 
-
 == real contract | A rent agreement for data
 Rooms and fittings listed = Schema
 "Rent includes water, not electricity" = Semantics
@@ -99,7 +98,6 @@ ans: D | Renames break every consumer that reads the old name.
 A contract moves the conversation upstream. The producer learns they are about to break a consumer before they ship, not three days after. The checks are how the contract is enforced.
 
 == section Completeness, validity, uniqueness
-
 
 == real eggs | Checking a tray of eggs
 Are all 30 there? = Completeness
@@ -205,7 +203,6 @@ Check completeness, validity, uniqueness, consistency and timeliness with automa
 next: Lecture 29: Quality gates, quarantine and circuit breakers.
 
 == appendix
-
 
 == slide A1. Quality dimensions
 | Dimension | Typical checks |

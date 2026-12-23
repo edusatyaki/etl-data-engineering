@@ -24,9 +24,6 @@ Meera: Nothing failed because nothing ran. The scheduler was down all weekend.
 Joseph: In my warehouse, silence is the first alarm.
 > How do you notice something that did NOT happen?
 
-== statement
-If the first person to notice a broken pipeline is the *CEO*, you do not have observability.
-
 == slide Monitoring against observability
 | Monitoring | Observability |
 | Did the job succeed? | Is the data right, and if not, why? |
@@ -36,7 +33,6 @@ If the first person to notice a broken pipeline is the *CEO*, you do not have ob
 > R5 Ch. 4: data observability watches the data itself, not only the jobs that move it.
 
 == section Logs and metrics for health and freshness
-
 
 == real cardash | Your car tells you before it stops
 Fuel gauge = Freshness
@@ -112,7 +108,6 @@ A failed task alerts you. A pipeline that silently did not run, or ran on empty 
 
 == section Alerts, retries and recovery
 
-
 == real extinguisher | Practise before the fire
 Alarm rings with floor and room = Alert with stage, date and link
 Steps printed on the cylinder = Runbook
@@ -156,9 +151,6 @@ Recover: 1. Contact owner (contract). 2. Add mapping or wait for fix.
 Tell:    #bk-data, finance-analytics if Gold delayed past 06:00
 ```
 
-== watch
-Recovering by hand-editing tables ("I just ran an UPDATE in Gold") leaves no trace and is overwritten by the next run. Recover by rerunning the pipeline for the affected dates, so the fix is in the code and the history.
-
 == mcq q4
 How should a wrong Gold number for one date be fixed?
 opt: Wait for the next run
@@ -168,7 +160,6 @@ opt: Fix the cause and rerun the pipeline from the failed stage for that date
 ans: D | The fix lives in code and history, and reruns are idempotent.
 
 == section Diagnosing failures from history
-
 
 == slide Where the evidence lives
 | Evidence | Where |
@@ -185,14 +176,6 @@ ans: D | The fix lives in code and history, and reruns are idempotent.
 | 2026-03-03 | 7,143 | 03-03 23:59 | 0.008 | 405 |
 | 2026-03-04 | 2,310 | 03-04 11:02 | 0.007 | 160 |
 > 4 March succeeded, but with a third of the rows and nothing after 11 AM. A file arrived late. Success is not the same as correct.
-
-== predict What happened on this day?
-```text
-run_date 2026-03-06: rows 7,090 (normal), seconds 2,940 (7x normal)
-Spark UI: one task in the join stage ran 41 minutes; median 9 s
-```
-= Data skew, not a failure
-Volume is normal; one task dominates. A seller or city spiked (a sale). Lecture 11 fixes apply; meanwhile the freshness alert at 06:00 tells you whether it is urgent.
 
 == slide The incident report
 | Section | Content |
@@ -220,34 +203,13 @@ where: Lab 10, your pipeline DAG, `ops.pipeline_metrics` · start in class, fini
 4. Recover each by fixing and rerunning, never by editing tables.
 5. Pick one and write the incident report and runbook.
 @ Three detected and recovered failures, the metric or alert that caught each, and one incident report with a runbook.
-answers: Appendix A2
-
-== checkpoint Checkpoint 1
-? Think | `late_data` did not fail any task. How did you catch it, and what would have caught it sooner?
-! The volume metric showed a third of normal rows and max_ts stopped at 11 AM. A volume check with a threshold (stop below 70 percent of the 7-day average) at the Silver gate would have caught it at 2 AM.
-
-== section Kafka preview
-
-
-== slide A demonstration next lecture
-Some BazaarKart questions cannot wait for 2 AM: the Diwali live counter, fraud checks, low-stock alerts.
-- Lab 10 also includes a Kafka demonstration: a producer writing order events and a consumer group reading them
-- We watch partitions and offsets move
-> Next lecture explains what you will see, and when streaming is worth its cost.
+answers: Extra slides A2
 
 == takeaways
 Observe the data, not just the jobs: freshness, volume, schema, distribution, lineage.
 Emit a metrics row and structured logs from every run; history tells you what normal looks like.
 Alerts must say what broke, for which date, how bad, and where to start; freshness checks catch pipelines that never ran.
 Recover by rerunning from the failed stage, then write a blameless incident report and a runbook.
-
-== statement
-Next lecture: when batch is too slow. *Streaming concepts with Kafka*.
-
-== explore
-+ Data Quality Fundamentals Ch. 4 | Monitoring and anomaly detection for data pipelines: the five pillars.
-+ Data Pipelines with Apache Airflow Ch. 15 | Operating Airflow in production: logging, metrics, alerting.
-+ Google SRE book, postmortem culture | How blameless postmortems work. | https://sre.google/sre-book/postmortem-culture/
 
 == thanks
 - Incident report and runbook for one failure scenario (40 min)
@@ -256,7 +218,6 @@ Next lecture: when batch is too slow. *Streaming concepts with Kafka*.
 next: Lecture 31: Streaming and Kafka basics.
 
 == appendix
-
 
 == slide A1. Incident report template
 ```text
@@ -285,6 +246,32 @@ def bazaarkart_freshness():
         on_failure_callback=page_on_call)
 bazaarkart_freshness()
 ```
+
+== watch
+Recovering by hand-editing tables ("I just ran an UPDATE in Gold") leaves no trace and is overwritten by the next run. Recover by rerunning the pipeline for the affected dates, so the fix is in the code and the history.
+
+== predict What happened on this day?
+```text
+run_date 2026-03-06: rows 7,090 (normal), seconds 2,940 (7x normal)
+Spark UI: one task in the join stage ran 41 minutes; median 9 s
+```
+= Data skew, not a failure
+Volume is normal; one task dominates. A seller or city spiked (a sale). Lecture 11 fixes apply; meanwhile the freshness alert at 06:00 tells you whether it is urgent.
+
+== checkpoint Checkpoint 1
+? Think | `late_data` did not fail any task. How did you catch it, and what would have caught it sooner?
+! The volume metric showed a third of normal rows and max_ts stopped at 11 AM. A volume check with a threshold (stop below 70 percent of the 7-day average) at the Silver gate would have caught it at 2 AM.
+
+== slide A demonstration next lecture
+Some BazaarKart questions cannot wait for 2 AM: the Diwali live counter, fraud checks, low-stock alerts.
+- Lab 10 also includes a Kafka demonstration: a producer writing order events and a consumer group reading them
+- We watch partitions and offsets move
+> Next lecture explains what you will see, and when streaming is worth its cost.
+
+== explore
++ Data Quality Fundamentals Ch. 4 | Monitoring and anomaly detection for data pipelines: the five pillars.
++ Data Pipelines with Apache Airflow Ch. 15 | Operating Airflow in production: logging, metrics, alerting.
++ Google SRE book, postmortem culture | How blameless postmortems work. | https://sre.google/sre-book/postmortem-culture/
 
 === worksheet
 sub: Inject, detect, recover

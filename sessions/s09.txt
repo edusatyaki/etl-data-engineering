@@ -26,7 +26,6 @@ Meera: groupBy squashes the rows. You need a function that ranks them and keeps 
 
 == section Window functions
 
-
 == real marathon | A marathon result sheet is full of windows
 Rank among all runners = rank() over everyone
 Rank within your age group = partitionBy("age_group")
@@ -113,7 +112,6 @@ ans: C | rank leaves a gap after ties; dense_rank does not.
 
 == section UDFs against built-in functions
 
-
 == real interpreter | Every sentence through an interpreter
 Speaker and audience share a language = Built-in functions stay in the JVM
 Interpreter in the booth = Python UDF
@@ -157,8 +155,8 @@ where: `starter/etl-s06/transformations.ipynb` · start in class, finish at home
 3. Build `customer_orders`: for each order, `order_no` (1, 2, 3...) and `days_since_prev` using `lag`.
 4. Build `top_products`: the top 3 products by revenue in each category.
 5. Write the city tier first as a UDF, then with `when`. Time both on `order_lines`.
-@ Four tables with the row counts in the appendix, and two timings.
-answers: Appendix A2
+@ Four tables with the row counts in the extra slides, and two timings.
+answers: Extra slides A2
 
 == checkpoint Checkpoint 1
 ? Think | After `dropDuplicates(["order_id"])`, which of two duplicate rows does Spark keep?
@@ -182,7 +180,6 @@ Next lecture: what those joins cost. *Partitions, shuffles and join strategies*.
 next: Lecture 10: Partitions, shuffles and broadcast joins.
 
 == appendix
-
 
 == slide A1. Window frames
 | Frame | Meaning |

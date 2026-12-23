@@ -26,9 +26,6 @@ Kabir: Sixty million...
 Meera: You asked sixty million people to stand inside one auto-rickshaw. Let us meet the driver and the executors.
 > Who does the thinking, and who does the lifting?
 
-== statement
-Spark is not magic. It is one *driver* telling many *executors* what to do.
-
 == slide What Spark is
 - An engine for processing large data in parallel across many machines
 - One API for batch, SQL, streaming and machine learning
@@ -37,7 +34,6 @@ Spark is not magic. It is one *driver* telling many *executors* what to do.
 ~ T2 Ch. 1: a unified analytics engine. Started at UC Berkeley in 2009, an Apache project since 2013.
 
 == section The components
-
 
 == real construction | A Spark cluster is a construction site
 Site engineer with the plan = Driver
@@ -88,9 +84,6 @@ ans: C | 4 x 5 = 20 cores, one task per core. The 100 tasks run in 5 waves.
 == key
 The driver thinks; executors work. If the driver holds large data (for example after `collect()` on 50 million rows), the driver runs out of memory and the whole application dies.
 
-== watch
-`df.collect()` and `df.toPandas()` bring every row to the driver. Fine for a 100-row result. On the 3-year order history they crash the driver. Use `show()`, `limit()` or write the result to storage instead.
-
 == mcq q2
 A job calls `orders.toPandas()` on 60 million rows and the application dies. Why?
 opt: The cluster manager blocks pandas
@@ -99,14 +92,7 @@ opt: Executors cannot read Parquet
 opt: All rows are sent to the driver, which runs out of memory
 ans: D | `toPandas()` collects every row into driver memory.
 
-== recap
-? Explain | In local mode on your laptop, where are the driver and the executors?
-! In one JVM process on your laptop. The cores you set with `local[4]` act as four task slots.
-? Apply | A cluster has 5 executors with 4 cores each. How many tasks can run at the same time?
-! 20 tasks: one task per core.
-
 == section SparkSession and the application
-
 
 == def SparkSession
 The entry point to Spark in your program. It holds the connection to the cluster and the configuration, and creates DataFrames.
@@ -146,16 +132,7 @@ opt: `--deploy-mode`
 opt: `spark.sql.shuffle.partitions`
 ans: C | client runs the driver where you submit; cluster runs it on a cluster node.
 
-== predict How many task slots?
-```text
---num-executors 6 --executor-cores 3
-input: orders for one month, 240 partitions
-```
-= 18 slots, 240 tasks, about 14 waves
-240 / 18 = 13.3, so the stage runs in 14 rounds of tasks. More cores cut the rounds; more partitions than cores keeps every core busy.
-
 == section Responsibilities
-
 
 == real kitchen | Who does what in a busy kitchen
 Head chef reads the orders and plans = Driver plans the job
@@ -221,25 +198,13 @@ orders = spark.read.csv("data/orders.csv", header=True, inferSchema=True)
 orders.groupBy("city").count().orderBy("count", ascending=False).show(5)
 ```
 @ You can name the line behind each job and say what changed with fewer cores.
-answers: Appendix A2
-
-== checkpoint Checkpoint 1
-? Think | `inferSchema=True` made one extra job appear. Why?
-! To infer column types Spark must read the data once before the real query. That read is its own action. Giving an explicit schema removes that job.
+answers: Extra slides A2
 
 == takeaways
 A Spark application is one driver and many executors, provided by a cluster manager.
 The driver plans and schedules; executors read data, run tasks and hold cached data.
 SparkSession is the entry point; spark-submit and its resource flags define the application on a cluster.
 Never bring large data to the driver: collect and toPandas are for small results only.
-
-== statement
-Next lecture: how one line of PySpark becomes *jobs, stages and tasks*.
-
-== explore
-+ Learning Spark Ch. 1 | The history from MapReduce to Spark and why a unified engine mattered.
-+ Spark: The Definitive Guide Ch. 15 | How Spark runs on a cluster: the life of an application step by step.
-+ Cluster mode overview | The official one-page diagram of driver, executors and cluster manager. | https://spark.apache.org/docs/latest/cluster-overview.html
 
 == thanks
 - Finish the hands-on with both `local[4]` and `local[2]` runs (10 min)
@@ -248,7 +213,6 @@ Next lecture: how one line of PySpark becomes *jobs, stages and tasks*.
 next: Lecture 5: Spark application execution.
 
 == appendix
-
 
 == slide A1. Resource flags
 | Flag | Meaning | Example |
@@ -281,6 +245,32 @@ schema = StructType([
 ])
 orders = spark.read.csv("data/orders.csv", header=True, schema=schema)
 ```
+
+== watch
+`df.collect()` and `df.toPandas()` bring every row to the driver. Fine for a 100-row result. On the 3-year order history they crash the driver. Use `show()`, `limit()` or write the result to storage instead.
+
+== recap
+? Explain | In local mode on your laptop, where are the driver and the executors?
+! In one JVM process on your laptop. The cores you set with `local[4]` act as four task slots.
+? Apply | A cluster has 5 executors with 4 cores each. How many tasks can run at the same time?
+! 20 tasks: one task per core.
+
+== predict How many task slots?
+```text
+--num-executors 6 --executor-cores 3
+input: orders for one month, 240 partitions
+```
+= 18 slots, 240 tasks, about 14 waves
+240 / 18 = 13.3, so the stage runs in 14 rounds of tasks. More cores cut the rounds; more partitions than cores keeps every core busy.
+
+== checkpoint Checkpoint 1
+? Think | `inferSchema=True` made one extra job appear. Why?
+! To infer column types Spark must read the data once before the real query. That read is its own action. Giving an explicit schema removes that job.
+
+== explore
++ Learning Spark Ch. 1 | The history from MapReduce to Spark and why a unified engine mattered.
++ Spark: The Definitive Guide Ch. 15 | How Spark runs on a cluster: the life of an application step by step.
++ Cluster mode overview | The official one-page diagram of driver, executors and cluster manager. | https://spark.apache.org/docs/latest/cluster-overview.html
 
 === worksheet
 sub: Inside your first Spark application
@@ -317,7 +307,7 @@ ex 2 | 4.1 (3 min) A stage has 240 partitions. You have 6 executors with 3 cores
 ex 2 | 4.2 (2 min) Write the `spark-submit` line for 10 executors, 4 cores and 8 GB each, driver on the cluster.
 
 #### If you finish early
-ex 2 | 4.3 Replace `inferSchema=True` with the explicit schema from Appendix A3. How many jobs run now?
+ex 2 | 4.3 Replace `inferSchema=True` with the explicit schema from Extra slides A3. How many jobs run now?
 
 #### Final check
 exlist

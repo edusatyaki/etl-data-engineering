@@ -24,9 +24,6 @@ Dev: Which Spark version? Which Java? Which folder?
 Meera: Enough. We are moving to one shared workspace, where someone else looks after the machines.
 > Same Spark you know. Less plumbing.
 
-== statement
-Same Spark. Someone else *runs the cluster* for you.
-
 == slide What Databricks adds to Spark
 | You had to do it yourself | Databricks gives you |
 | Install Spark, Java and Python on machines | managed compute, started with a click or an API call |
@@ -45,7 +42,6 @@ Entry card decides your floor = Unity Catalog permissions
 > You still do your own work. Somebody else fixes the lights.
 
 == section Workspace, notebooks, data objects
-
 
 == slide The workspace
 - **Workspace browser**: folders of notebooks, files and Git folders
@@ -98,9 +94,6 @@ opt: A view
 opt: A volume
 ans: D | Volumes hold files under Unity Catalog governance.
 
-== watch
-Dropping a **managed** table deletes its data. Dropping an **external** table deletes only the metadata; the files stay at their path. Know which one you are dropping.
-
 == mcq q2
 You `DROP TABLE bronze.clicks`, an external table. What happens to the files on S3?
 opt: They are converted to Delta
@@ -109,14 +102,7 @@ opt: They stay; only the table definition is removed
 opt: They move to a trash folder in Databricks
 ans: C | External tables leave the data where it is.
 
-== recap
-? Explain | Why does Databricks use catalog.schema.table instead of just a table name?
-! Many teams share one workspace. The catalog and schema give each table a unique, governed address and let permissions be set at each level.
-? Apply | Write the full name of the clean orders table in the silver schema of the bazaarkart catalog.
-! `bazaarkart.silver.orders_clean`
-
 == section Compute
-
 
 == real autorickshaw | The meter keeps running
 Asking the auto to wait outside all day = All-purpose cluster left on
@@ -171,7 +157,6 @@ A 20-minute auto-termination would have cost 20 minutes of idle time instead.
 
 == section Running a Spark workload in Databricks
 
-
 == slide Porting the Lecture 9 notebook
 | On your laptop | In Databricks |
 | `SparkSession.builder...getOrCreate()` | delete it: `spark` exists |
@@ -217,9 +202,6 @@ opt: Because Databricks forbids hard-coded dates
 opt: So the same notebook can be scheduled for any date without editing code
 ans: D | Parameters make the notebook a reusable, schedulable step.
 
-== watch
-Notebooks make it easy to run cells out of order. A notebook that works only because cell 7 ran before cell 3 will fail as a job. Before you commit, use **Run all** on a fresh cluster.
-
 == handson 12 Port the pipeline to Databricks
 where: course workspace, your folder, notebook `01_port_pipeline` · start in class, finish at home
 1. Start (or attach to) the lab cluster. Check the runtime version and number of workers.
@@ -231,25 +213,13 @@ where: course workspace, your folder, notebook `01_port_pipeline` · start in cl
 lines.write.mode("overwrite").saveAsTable(f"bazaarkart.{user}.order_lines")
 ```
 @ Two tables visible in Catalog Explorer with the same row counts as your laptop run.
-answers: Appendix A2
-
-== checkpoint Checkpoint 1
-? Think | Your notebook works when you run it, but fails for a classmate with "table not found". Name two likely reasons.
-! The code uses your schema name or a path typed into a cell, or the classmate lacks permission on your schema. Use parameters for names and grant access (Lecture 21).
+answers: Extra slides A2
 
 == takeaways
 Databricks runs managed Spark with notebooks, catalogs, compute and schedules in one workspace.
 Tables are addressed as catalog.schema.table; managed tables own their data, external tables do not.
 Use all-purpose compute for development and job compute for production; always set auto-termination.
 Port code by removing session setup, reading tables or volumes, and writing with saveAsTable.
-
-== statement
-Next lecture: how the data should be *laid out on storage* for fast queries.
-
-== explore
-+ Databricks Certified DE Associate Study Guide Ch. 1 | Workspace, clusters, notebooks and Git folders, with exam-style questions.
-+ Databricks Academy: Get Started with Data Engineering | Free self-paced course on the same workspace. | https://www.databricks.com/learn/training
-+ Databricks Free Edition | Sign up to practise outside the course workspace. | https://www.databricks.com/learn/free-edition
 
 == thanks
 - Finish the port: two tables in your schema, row counts checked (20 min)
@@ -258,7 +228,6 @@ Next lecture: how the data should be *laid out on storage* for fast queries.
 next: Lecture 14: Lakehouse storage design.
 
 == appendix
-
 
 == slide A1. dbutils you will use
 ```python
@@ -284,6 +253,27 @@ dbutils.notebook.run("child_nb", 600, {"run_date": "2026-03-03"})
 | `spark-submit job.py` | a job task of type Python script |
 | local folder | volume or table |
 | `git commit` in a terminal | Git folder, Commit and push |
+
+== watch
+Dropping a **managed** table deletes its data. Dropping an **external** table deletes only the metadata; the files stay at their path. Know which one you are dropping.
+
+== recap
+? Explain | Why does Databricks use catalog.schema.table instead of just a table name?
+! Many teams share one workspace. The catalog and schema give each table a unique, governed address and let permissions be set at each level.
+? Apply | Write the full name of the clean orders table in the silver schema of the bazaarkart catalog.
+! `bazaarkart.silver.orders_clean`
+
+== watch
+Notebooks make it easy to run cells out of order. A notebook that works only because cell 7 ran before cell 3 will fail as a job. Before you commit, use **Run all** on a fresh cluster.
+
+== checkpoint Checkpoint 1
+? Think | Your notebook works when you run it, but fails for a classmate with "table not found". Name two likely reasons.
+! The code uses your schema name or a path typed into a cell, or the classmate lacks permission on your schema. Use parameters for names and grant access (Lecture 21).
+
+== explore
++ Databricks Certified DE Associate Study Guide Ch. 1 | Workspace, clusters, notebooks and Git folders, with exam-style questions.
++ Databricks Academy: Get Started with Data Engineering | Free self-paced course on the same workspace. | https://www.databricks.com/learn/training
++ Databricks Free Edition | Sign up to practise outside the course workspace. | https://www.databricks.com/learn/free-edition
 
 === worksheet
 sub: The pipeline on Databricks

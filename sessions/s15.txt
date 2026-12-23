@@ -20,9 +20,6 @@ Farah: So I reported a number that never existed?
 Meera: Yes. Files alone cannot tell you when a write is finished. We need a log.
 > Meet the file that tells every reader the truth.
 
-== statement
-A Delta table is Parquet files plus a *log* that tells every reader the truth.
-
 == slide The problem from Lecture 14, made concrete
 Two BazaarKart jobs write `silver/orders_clean` at the same time:
 - Job A is halfway through writing 40 new files when it crashes
@@ -31,7 +28,6 @@ Two BazaarKart jobs write `silver/orders_clean` at the same time:
 > With plain Parquet there is no way to tell which files belong to a finished write. Delta records it.
 
 == section The transaction log
-
 
 == real ledger | The shop's account book never lies
 Goods on the shelf = Parquet data files
@@ -99,7 +95,6 @@ f9 to f11 exist on storage but no committed log entry adds them, so they are inv
 
 == section Creating and writing Delta tables
 
-
 == slide Create, write, read
 ```python
 (orders_clean.write.format("delta")
@@ -116,7 +111,6 @@ DESCRIBE DETAIL bazaarkart.silver.orders_clean;
 ~ On Databricks, Delta is the default format: `saveAsTable` without `format` also creates Delta.
 
 == section Schema enforcement and evolution
-
 
 == real turnstile | The metro gate checks before you enter
 Valid card: the gate opens = Schema matches: write accepted
@@ -194,10 +188,6 @@ where: today's worksheet, on paper, in pairs
 Delta adds a transaction log to Parquet files, giving atomic commits and snapshot reads.
 Schema enforcement blocks bad writes; schema evolution adds columns only when you ask.
 
-== explore
-+ Learning Spark Ch. 9 | Building reliable data lakes: the problems Delta solves, with examples.
-+ Delta Lake: The Definitive Guide Ch. 3 | Essential operations: create, merge, delete, history, optimize.
-
 == thanks
 - Open `_delta_log` of one table and read two commit files (15 min)
 - Produce the schema enforcement error on purpose and save it (15 min)
@@ -206,13 +196,16 @@ next: Lecture 16: Delta Lake: MERGE, time travel and housekeeping.
 
 == appendix
 
-
 == slide A1. Reading the log yourself
 ```python
 log = spark.read.json(f"{table_location}/_delta_log/*.json")
 log.select("commitInfo.operation", "add.path", "remove.path").show(truncate=False)
 ```
 ~ Use `DESCRIBE DETAIL` to get `table_location`.
+
+== explore
++ Learning Spark Ch. 9 | Building reliable data lakes: the problems Delta solves, with examples.
++ Delta Lake: The Definitive Guide Ch. 3 | Essential operations: create, merge, delete, history, optimize.
 
 === worksheet
 sub: Delta tables for the retail case

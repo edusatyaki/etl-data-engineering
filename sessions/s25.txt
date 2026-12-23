@@ -30,7 +30,6 @@ A reliable pipeline is not one that never fails. It is one that is *boring to re
 
 == section Task order and schedules
 
-
 == real departures | A departure board is a schedule with rules
 06:10 every day = cron: 10 6 * * *
 Special train at Diwali = Manual trigger
@@ -91,7 +90,6 @@ ans: D | all_done waits for every upstream to finish in any state.
 `depends_on_past=True` makes each run wait for the same task in the previous run to succeed. Useful for strictly cumulative steps; dangerous during a backfill, where one failed day blocks every later day.
 
 == section Retries and backfills
-
 
 == real notes | Copying the notes you missed
 You were absent for a week = No runs for past dates

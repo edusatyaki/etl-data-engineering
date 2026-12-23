@@ -23,9 +23,6 @@ Kabir: So who tells whom to start?
 Meera: One DAG tells everyone. And it always passes the same thing: the date.
 > One date travels through every system.
 
-== statement
-One DAG, one date, *every system* in the pipeline doing its part in order.
-
 == slide The full BazaarKart pipeline
 flow: Landing in S3 > Bronze::Databricks job > Silver MERGE::Databricks job > Gold refresh::Databricks job > Quality checks > Notify
 - Airflow owns the order, the date and the reaction to failure
@@ -34,7 +31,6 @@ flow: Landing in S3 > Bronze::Databricks job > Silver MERGE::Databricks job > Go
 > Lab 9 builds this DAG, parameterised by run date.
 
 == section Triggering Spark and Databricks jobs
-
 
 == real port | A container port never opens the boxes
 Port control = Airflow
@@ -101,21 +97,7 @@ gold = DatabricksSubmitRunOperator(
 == key
 Prefer RunNow for production: the job, its compute and permissions live in Databricks and can be run by hand the same way. Airflow then only passes the date and watches.
 
-== slide SparkSubmitOperator for open-source Spark
-```python
-from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
-daily = SparkSubmitOperator(
-    task_id="daily_revenue",
-    conn_id="spark_yarn",
-    application="/opt/etl/jobs/daily_revenue.py",
-    application_args=["--date", "{{ ds }}"],
-    conf={"spark.sql.shuffle.partitions": "64"},
-    executor_cores=4, executor_memory="8g", num_executors=5)
-```
-~ The same resource flags as spark-submit in Lecture 4.
-
 == section Parameters and dependencies
-
 
 == def Templating
 Airflow renders Jinja templates in templated operator fields just before a task runs, using the run's context: dates, run id, parameters.
@@ -158,11 +140,7 @@ opt: The whole landing bucket
 opt: The run date (`{{ ds }}`)
 ans: D | The job derives everything from the logical date.
 
-== watch
-Do not split one Databricks job into Airflow tasks that each start a new cluster for 30 seconds of work. Cluster start-up takes minutes. Group small steps into one Databricks job with several tasks; let Airflow orchestrate the big stages.
-
 == section Status, failures and reruns
-
 
 == real signal | The train waits at the signal
 Red signal = Input has not landed yet
@@ -236,11 +214,7 @@ where: `starter/etl-s19/dags/bazaarkart_pipeline.py`, Lab 9 · start in class, f
 4. Trigger the DAG for 2026-03-04. Follow each task to its Databricks run page.
 5. Break the Silver job on purpose (`make break-silver`), watch the failure, fix it, clear and recover.
 @ A green run for 2026-03-04 across Airflow and Databricks, and a recovered failure with the cleared tasks noted.
-answers: Appendix A2
-
-== checkpoint Checkpoint 1
-? Think | The Gold job succeeded in Databricks, but the Airflow task shows failed after a timeout. What happened, and what is the state of Gold?
-! Airflow stopped waiting (timeout) before it saw the result, or lost the connection. Gold was built. Because the job is idempotent, clearing the Airflow task reruns it safely and the DAG goes green.
+answers: Extra slides A2
 
 == takeaways
 Airflow starts Databricks jobs with RunNow or SubmitRun, and Spark with SparkSubmit, passing the run date.
@@ -248,21 +222,12 @@ Templates give every task its date and run id; params allow controlled manual op
 Sensors wait for input; downstream tasks only run when upstream ones succeed.
 Recovery across systems is "fix, then clear from the failed task downstream", which works because each step is idempotent.
 
-== statement
-Next lecture: stopping bad data before it reaches Silver and Gold. *Data contracts and quality checks*.
-
-== explore
-+ Data Pipelines with Apache Airflow Ch. 5 | Templating tasks using the Airflow context.
-+ Data Pipelines with Apache Airflow Ch. 8 | Communicating with external systems such as cloud services and Spark.
-+ Databricks provider for Airflow | Operators, connections and deferrable mode. | https://airflow.apache.org/docs/apache-airflow-providers-databricks/stable/index.html
-
 == thanks
 - Lab 9 part 1: full pipeline DAG green for one date, with a recovered failure (30 min)
 - Read T4 Ch. 8 (25 min)
 next: Lecture 28: Data contracts and quality dimensions.
 
 == appendix
-
 
 == slide A1. The pipeline DAG
 ```python sm
@@ -287,6 +252,31 @@ wait >> bronze >> silver >> gold >> notify
 | `aws_default` | Amazon Web Services | a role to assume, no keys in DAG code |
 | `spark_yarn` | Spark | master URL and deploy mode |
 ~ Secrets live in the connection or a secrets backend, never in the DAG file.
+
+== slide SparkSubmitOperator for open-source Spark
+```python
+from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
+daily = SparkSubmitOperator(
+    task_id="daily_revenue",
+    conn_id="spark_yarn",
+    application="/opt/etl/jobs/daily_revenue.py",
+    application_args=["--date", "{{ ds }}"],
+    conf={"spark.sql.shuffle.partitions": "64"},
+    executor_cores=4, executor_memory="8g", num_executors=5)
+```
+~ The same resource flags as spark-submit in Lecture 4.
+
+== watch
+Do not split one Databricks job into Airflow tasks that each start a new cluster for 30 seconds of work. Cluster start-up takes minutes. Group small steps into one Databricks job with several tasks; let Airflow orchestrate the big stages.
+
+== checkpoint Checkpoint 1
+? Think | The Gold job succeeded in Databricks, but the Airflow task shows failed after a timeout. What happened, and what is the state of Gold?
+! Airflow stopped waiting (timeout) before it saw the result, or lost the connection. Gold was built. Because the job is idempotent, clearing the Airflow task reruns it safely and the DAG goes green.
+
+== explore
++ Data Pipelines with Apache Airflow Ch. 5 | Templating tasks using the Airflow context.
++ Data Pipelines with Apache Airflow Ch. 8 | Communicating with external systems such as cloud services and Spark.
++ Databricks provider for Airflow | Operators, connections and deferrable mode. | https://airflow.apache.org/docs/apache-airflow-providers-databricks/stable/index.html
 
 === worksheet
 sub: One DAG for the whole pipeline

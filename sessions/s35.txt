@@ -26,7 +26,6 @@ Meera: Farah signs the accounts. Bring something better than "trust me".
 
 == section Validating a pipeline
 
-
 == real microscope | A lab report, not an opinion
 Sample taken and labelled = One date, one city
 Test with a known sample = Unit test with three rows
@@ -113,7 +112,6 @@ ans: A | Reliability is surviving failure and rerun without changing results.
 
 == section The demonstration
 
-
 == real stagemic | Rehearse once with the clock running
 Know your first sentence = Use case and diagram
 Props ready on the table = Queries saved, tabs open
@@ -178,7 +176,6 @@ Show a failure and its recovery; green runs alone prove the least.
 next: Lecture 36: Capstone demo day and viva.
 
 == appendix
-
 
 == slide A1. Submission contents
 | Item | Location |

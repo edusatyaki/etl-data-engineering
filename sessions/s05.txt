@@ -25,11 +25,7 @@ Kabir: Sure, show()... why is it taking six minutes now?
 Meera: Because until show(), Spark did nothing at all. It only wrote down your order.
 > Lazy is not a bug. It is the reason Spark can plan well.
 
-== statement
-Writing a transformation does *nothing*. Spark waits until you ask for an answer.
-
 == section Transformations and actions
-
 
 == real waiter | The kitchen starts only when the order is sent
 You say: paneer, no onion, extra spicy = Transformations
@@ -98,11 +94,7 @@ r.count()
 = 2 jobs (plus possibly one small one for reading file metadata)
 `show()` and `count()` are two actions. Each runs the whole chain again unless the result is cached.
 
-== watch
-Every action recomputes from the source. Calling `count()` to "check" a DataFrame in five places means reading the input five times. On the order history, that is 5 x 180 GB.
-
 == section Jobs, stages and tasks
-
 
 == real relay | A relay race: nobody runs until the baton arrives
 Whole race = Job
@@ -156,18 +148,7 @@ ans: D | groupBy is a wide transformation: a shuffle boundary starts a new stage
 == key
 Read a query as a chain of narrow steps glued by shuffles. Every shuffle is a stage boundary, and stage boundaries are where you look first when a job is slow.
 
-== predict Count the stages
-```python
-items.join(products, "product_id") \
-     .groupBy("category").sum("line_amount") \
-     .orderBy("sum(line_amount)", ascending=False) \
-     .show()
-```
-= Up to 4 stages
-The join shuffles both sides (or broadcasts the small one), the groupBy shuffles by category, the orderBy shuffles to sort. With a broadcast join, one shuffle disappears. Lecture 10 covers that.
-
 == section Partitions, tasks and recovery
-
 
 == slide Where the partitions come from
 | Source | Number of partitions |
@@ -218,11 +199,7 @@ where: `starter/etl-s04/execution_trace.ipynb`, Spark UI at port 4040 · start i
 spark.conf.set("spark.sql.shuffle.partitions", "8")
 ```
 @ An annotated trace for both queries: jobs, stages, tasks and the shuffle sizes.
-answers: Appendix A2
-
-== checkpoint Checkpoint 1
-? Think | Query A ran stage 2 with 200 tasks, most of them finishing in a few milliseconds with no data. What does that tell you?
-! There are only 40 cities, so most of the 200 shuffle partitions are empty. The default is too high for this data; AQE or a lower setting fixes it.
+answers: Extra slides A2
 
 == takeaways
 Transformations are lazy and build a plan; actions run it.
@@ -230,21 +207,12 @@ Each action is a job; each shuffle splits a job into stages; each partition in a
 Narrow steps run together in one pass; wide steps need a shuffle and a new stage.
 Failed tasks are retried from lineage; a stage is as slow as its slowest task.
 
-== statement
-Next lecture: the DataFrame API, Spark SQL and how to *read a query plan*.
-
-== explore
-+ Learning Spark Ch. 2 | Spark application concepts and a tour of the Spark UI.
-+ Spark UI guide | Every tab of the UI explained with screenshots. | https://spark.apache.org/docs/latest/web-ui.html
-+ Adaptive Query Execution | How Spark changes the plan during the run. | https://spark.apache.org/docs/latest/sql-performance-tuning.html
-
 == thanks
 - Graded deliverable: annotated execution trace for Query A and Query B, with screenshots from the UI (40 min)
 - Read T2 Ch. 2, Spark application concepts (20 min)
 next: Lecture 6: DataFrames, Spark SQL and reading a query plan.
 
 == appendix
-
 
 == slide A1. Narrow and wide, full list
 | Narrow (no shuffle) | Wide (shuffle) |
@@ -271,6 +239,28 @@ spark.conf.get("spark.sql.adaptive.enabled")        # 'true'
 spark.conf.get("spark.sql.files.maxPartitionBytes") # '134217728b'
 spark.conf.get("spark.task.maxFailures")            # '4'
 ```
+
+== watch
+Every action recomputes from the source. Calling `count()` to "check" a DataFrame in five places means reading the input five times. On the order history, that is 5 x 180 GB.
+
+== predict Count the stages
+```python
+items.join(products, "product_id") \
+     .groupBy("category").sum("line_amount") \
+     .orderBy("sum(line_amount)", ascending=False) \
+     .show()
+```
+= Up to 4 stages
+The join shuffles both sides (or broadcasts the small one), the groupBy shuffles by category, the orderBy shuffles to sort. With a broadcast join, one shuffle disappears. Lecture 10 covers that.
+
+== checkpoint Checkpoint 1
+? Think | Query A ran stage 2 with 200 tasks, most of them finishing in a few milliseconds with no data. What does that tell you?
+! There are only 40 cities, so most of the 200 shuffle partitions are empty. The default is too high for this data; AQE or a lower setting fixes it.
+
+== explore
++ Learning Spark Ch. 2 | Spark application concepts and a tour of the Spark UI.
++ Spark UI guide | Every tab of the UI explained with screenshots. | https://spark.apache.org/docs/latest/web-ui.html
++ Adaptive Query Execution | How Spark changes the plan during the run. | https://spark.apache.org/docs/latest/sql-performance-tuning.html
 
 === worksheet
 sub: The annotated execution trace

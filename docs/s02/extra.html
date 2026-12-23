@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>L2 · ETL or ELT, and one machine or many · ETL & Data Engineering</title><link rel="stylesheet" href="../assets/deck.css?v=1798008908"></head><body>
+<div id="stage"><div id="deck">
+<section class="slide section"><div class="mark"><span>ETL &amp; Data<br>Engineering</span><i></i></div><div class="c"><h2>Extra slides</h2><p class="sub">Lecture 2: check values, reference tables and practice for after class</p></div><div class="pg">01</div></section>
+<section class="slide "><div class="mark"><span>ETL &amp; Data<br>Engineering</span><i></i></div><div class="body"><h2>A1. Model design notes</h2><table class="t"><tr><th>Field</th><th>Daily revenue report</th><th>Returns model</th></tr><tr><td class=c0>Pattern</td><td>batch, daily, ELT</td><td>batch, weekly, ELT</td></tr><tr><td class=c0>Size</td><td>about 120 MB a day</td><td>about 180 GB (3 years)</td></tr><tr><td class=c0>Decision</td><td>single node (pandas)</td><td>distributed (Spark)</td></tr><tr><td class=c0>Reason</td><td>fits in memory; seconds to run</td><td>does not fit one machine; already in cloud storage</td></tr></table></div><div class="pg">02</div></section>
+</div></div><div id="prog"></div><div id="ov"></div>
+<div id="bar"><button id="bf" title="Full screen (F)">⤢</button><button id="bp" title="Previous">←</button><button id="bn" title="Next">→</button><button id="bo" title="Overview (O)">▦</button><span class="cnt"><b id="n">1</b> / <span id="tot"></span></span><span class="ttl">ETL &amp; Data Engineering · Lecture 2 · Extra slides</span></div>
+<script src="../assets/deck.js?v=1798008908"></script></body></html>

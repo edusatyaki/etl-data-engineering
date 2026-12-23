@@ -25,7 +25,6 @@ Meera: Next time, let us send the list to the storekeeper.
 
 == section Predicate pushdown and column pruning
 
-
 == real kirana | Give the shopkeeper your list
 "Two soaps, one kilo sugar" at the counter = Filter pushed into the scan
 The shopkeeper skips every other shelf = Row groups never read
@@ -120,7 +119,7 @@ q2 = (orders.filter((col("status") == "DELIVERED") & (col("city") == "Pune"))
 q2.explain(mode="formatted")
 ```
 @ A short note quoting the PushedFilters and ReadSchema lines for Query 2 on Parquet and CSV.
-answers: Appendix A1
+answers: Extra slides A1
 
 == checkpoint Checkpoint 1
 ? Think | The Parquet plan shows PushedFilters for city, but the scan still read every file. Why can that happen?
@@ -151,7 +150,6 @@ Next lecture: joins, aggregations and *window functions* on the BazaarKart table
 next: Lecture 8: Joins, aggregations and cleaning.
 
 == appendix
-
 
 == slide A1. Check values for the hands-on
 | Item | Parquet | CSV |

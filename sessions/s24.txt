@@ -26,9 +26,6 @@ Kabir: Fifty minutes. Silver just processed half the orders. Happily.
 Meera: Cron knows the time. It does not know what happened. We need a conductor.
 > From alarm clocks to orchestration.
 
-== statement
-Spark *processes* the data. Airflow decides *when, in what order, and what happens if it fails*.
-
 == slide The cron problem
 BazaarKart's first pipeline was three cron lines on one server:
 ```bash
@@ -42,7 +39,6 @@ BazaarKart's first pipeline was three cron lines on one server:
 > Orchestration solves ordering, failure, visibility and reruns. That is Airflow's whole job.
 
 == section DAGs, tasks, operators
-
 
 == real conductor | The conductor plays no instrument
 Conductor with the score = Airflow with the DAG
@@ -104,17 +100,7 @@ flow: download_orders > count_rows > report
 - `download >> report(count_rows())` sets the order
 > XCom is for small values such as a row count or a file path, never for DataFrames.
 
-== watch
-Code at the top level of a DAG file runs every time the DAG processor parses the file, every 30 seconds or so. A database query or a big import there slows every DAG. Put work inside tasks.
-
-== recap
-? Explain | What is the difference between a task and a task instance?
-! A task is the definition in the DAG (download_orders). A task instance is one run of it for one DAG run, for example download_orders for 2026-03-03.
-? Apply | Make `build_silver` run after both `download_orders` and `download_items`.
-! `[download_orders, download_items] >> build_silver`
-
 == section The scheduler and workers
-
 
 == real atc | The control tower decides who takes off
 Flight plan = DAG file
@@ -194,7 +180,6 @@ ans: A | The logical date stays fixed for that run, whenever it executes.
 
 == section Orchestration against processing
 
-
 == slide Who does what
 | Airflow does | Airflow does not |
 | start the Spark or Databricks job for 3 March | hold or transform the data |
@@ -230,25 +215,13 @@ where: `starter/etl-s17/dags/bazaarkart_ingest.py`, Airflow UI · start in class
 4. Trigger it for 2026-03-03. Open each task's log.
 5. Add `download_items` that runs in parallel with `download_orders`, both before `count_rows`.
 @ A green DAG run in the graph view with four tasks and the row count in the report log.
-answers: Appendix A2
-
-== checkpoint Checkpoint 1
-? Think | Your `count_rows` task returned a pandas DataFrame through XCom and the run failed. Why?
-! XCom values are stored in the metadata database and must be small and serialisable. Pass a path or a number, and let the next task read the file itself.
+answers: Extra slides A2
 
 == takeaways
 Airflow runs DAGs: tasks with dependencies, on a schedule, with full run history.
 The DAG processor parses files, the scheduler queues ready tasks, workers run them, the database keeps state.
 Use the logical date (`ds`, data interval) in every task so reruns process the right day.
 Airflow orchestrates; Spark and Databricks process. Keep heavy work out of Airflow workers.
-
-== statement
-Next lecture: making DAGs *reliable*. Schedules, retries, backfills, idempotent tasks.
-
-== explore
-+ Data Pipelines with Apache Airflow Ch. 1 and 2 | Meet Airflow, and the anatomy of a DAG, revised for Airflow 3.
-+ Airflow core concepts | DAGs, tasks, operators, XComs and the architecture diagram. | https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/index.html
-+ Data Engineering Zoomcamp, orchestration module | Another walk-through of a daily ingestion pipeline. | https://github.com/DataTalksClub/data-engineering-zoomcamp
 
 == thanks
 - Finish the DAG with parallel downloads (20 min)
@@ -257,7 +230,6 @@ Next lecture: making DAGs *reliable*. Schedules, retries, backfills, idempotent 
 next: Lecture 25: Airflow schedules, trigger rules, retries and backfills.
 
 == appendix
-
 
 == slide A1. Template variables
 | Variable | Value for the run of 3 March |
@@ -280,6 +252,24 @@ airflow dags test bazaarkart_ingest 2026-03-03     # run once, no scheduler
 airflow tasks test bazaarkart_ingest count_rows 2026-03-03
 airflow dags trigger bazaarkart_ingest --logical-date 2026-03-03
 ```
+
+== watch
+Code at the top level of a DAG file runs every time the DAG processor parses the file, every 30 seconds or so. A database query or a big import there slows every DAG. Put work inside tasks.
+
+== recap
+? Explain | What is the difference between a task and a task instance?
+! A task is the definition in the DAG (download_orders). A task instance is one run of it for one DAG run, for example download_orders for 2026-03-03.
+? Apply | Make `build_silver` run after both `download_orders` and `download_items`.
+! `[download_orders, download_items] >> build_silver`
+
+== checkpoint Checkpoint 1
+? Think | Your `count_rows` task returned a pandas DataFrame through XCom and the run failed. Why?
+! XCom values are stored in the metadata database and must be small and serialisable. Pass a path or a number, and let the next task read the file itself.
+
+== explore
++ Data Pipelines with Apache Airflow Ch. 1 and 2 | Meet Airflow, and the anatomy of a DAG, revised for Airflow 3.
++ Airflow core concepts | DAGs, tasks, operators, XComs and the architecture diagram. | https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/index.html
++ Data Engineering Zoomcamp, orchestration module | Another walk-through of a daily ingestion pipeline. | https://github.com/DataTalksClub/data-engineering-zoomcamp
 
 === worksheet
 sub: The daily ingestion DAG

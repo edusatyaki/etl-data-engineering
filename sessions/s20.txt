@@ -26,7 +26,6 @@ Meera: Only if the job was not built for it.
 
 == section Idempotency, duplicates and late data
 
-
 == real elevator | Press the lift button five times
 One press: the lift comes = Run once
 Five presses: still one lift = Idempotent: same result
@@ -137,7 +136,7 @@ where: Lab 6 notebook `03_incremental` · start in class, finish at home
 checksum = spark.table(t).select(F.sum(F.hash(*cols))).first()[0]
 ```
 @ The second run leaves Silver with the same row count and checksum.
-answers: Appendix A1
+answers: Extra slides A1
 
 == checkpoint Checkpoint 1
 ? Think | Batch 2 was dropped into landing twice under different file names. Does your pipeline double count?
@@ -169,7 +168,6 @@ Next lecture: running this every night by itself. *Databricks Workflows and gove
 next: Lecture 21: Databricks Workflows and governance.
 
 == appendix
-
 
 == slide A1. Check values for Lab 6
 | Item | Value |

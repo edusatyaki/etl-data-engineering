@@ -25,9 +25,6 @@ Nandini: Can ten laptops do it?
 Meera: Ten can read it easily. The hard part is adding up the ten answers.
 > Watch for the moment when data has to move between machines.
 
-== statement
-Splitting work is easy. Putting the pieces *back together* is where the cost is.
-
 == slide The 3-year order history
 kicker: Today's question
 Data science wants revenue per customer over 3 years of BazaarKart orders: about 180 GB, in 1,560 files of roughly 115 MB each.
@@ -36,7 +33,6 @@ Data science wants revenue per customer over 3 years of BazaarKart orders: about
 > Then someone has to add up the ten partial answers. That step decides how fast the job really is.
 
 == section Parallelism and partitioning
-
 
 == real checkout | Ten billing counters are faster than one
 Customers waiting to pay = Rows in the dataset
@@ -81,17 +77,7 @@ The map side scales almost perfectly. The combine side needs the right rows to m
 == key
 A step that looks at one row at a time scales with the number of workers. A step that groups, joins or sorts needs data to move between workers first.
 
-== predict How many workers help?
-```text
-Job: filter 180 GB of orders to status = 'DELIVERED'
-Workers: 1, then 10, then 100
-Reading time on 1 worker: 360 seconds
-```
-= about 36 s on 10, about 4 s on 100
-Filtering is row by row, so time drops close to 1/N. At 100 workers the fixed costs (starting tasks, listing files) start to dominate, so it will not be exactly 3.6 s.
-
 == section Data movement and locality
-
 
 == real dabbawala | Mumbai's dabbawalas do a shuffle every day
 Tiffins collected from homes = Rows sitting on many workers
@@ -145,28 +131,7 @@ opt: Sum per customer on each worker before the shuffle
 opt: Convert the files to CSV
 ans: C | Partial aggregation sends one row per customer per worker instead of every order.
 
-== def Data locality
-Running the work on the machine that already holds the data, so the data does not cross the network. Moving code (kilobytes) is cheaper than moving data (gigabytes).
-```text
-HDFS block on node 4  -> run the task on node 4
-Cloud object storage  -> every read is a network read
-```
-= In the cloud, locality is mostly about the shuffle, not the first read.
-
-== watch
-In cloud setups (S3 with Spark or Databricks), storage and compute are separate machines. Every first read already crosses the network. That makes avoiding unnecessary shuffles even more important.
-
-== recap
-? Explain | Why is "revenue per customer" harder to parallelise than "filter cancelled orders"?
-! A filter needs only one row. Revenue per customer needs every order of that customer in one place, so rows must move between workers (a shuffle).
-? Apply | Ten workers each hold 18 GB of orders. How can you cut the data sent in the shuffle for revenue per customer?
-! Sum revenue per customer on each worker first, then shuffle the partial sums: one row per customer per worker instead of every order.
-
 == section Fault tolerance
-
-
-== statement
-With 100 machines running for an hour, one of them *will* fail. The question is what you lose.
 
 == slide What can fail
 - A machine dies: power, hardware, a spot instance taken back by the cloud
@@ -223,9 +188,6 @@ opt: `select("order_id", "amount")`
 opt: `withColumn("loaded_at", current_timestamp())`
 ans: D | Each rerun stamps a different time, so the recomputed partition differs from the original.
 
-== watch
-Long lineage chains make recovery slow: a lost partition at step 40 replays 40 steps. Spark lets you cut the chain by writing an intermediate result (checkpointing or saving a table). We use this in Lecture 12.
-
 == handson 12 Partition the orders by hand
 where: `starter/etl-s02/partitions.ipynb` · start in class, finish at home
 1. Load `orders.csv` with pandas and split it into 4 partitions with `np.array_split`.
@@ -238,25 +200,13 @@ partials = [p.groupby("city")["amount"].sum() for p in parts]
 total = pd.concat(partials).groupby(level=0).sum()
 ```
 @ Your total matches `orders.groupby("city")["amount"].sum()`, and you have both row counts.
-answers: Appendix A2
-
-== checkpoint Checkpoint 1
-? Think | Your partial-sum approach sends 160 rows instead of 50,000. When would the partial sum not help much?
-! When the key has almost as many values as there are rows, for example revenue per order_id. Each partial sum is still about one row per input row, so the shuffle is nearly as big.
+answers: Extra slides A2
 
 == takeaways
 Row-by-row steps scale with the number of workers; grouping, joining and sorting need a shuffle.
 A shuffle writes, sends and re-reads data, so it is usually the slowest part of a distributed job.
 Reduce the data before it moves: filter early, aggregate partially, select only needed columns.
 Spark recovers lost work by replaying lineage, which only works if each step is deterministic.
-
-== statement
-Next lecture: the engine that does all of this for you. *Apache Spark*, from the inside.
-
-== explore
-+ DDIA Ch. 11 Batch Processing | MapReduce, joins and why the shuffle dominates. The Unix pipes section is a gem.
-+ DDIA Ch. 7 Sharding | How keys are assigned to partitions and what skew does to one unlucky partition.
-+ Spark RDD paper (Zaharia et al.) | The original idea of lineage-based fault tolerance. Section 2 is readable. | https://www.usenix.org/conference/nsdi12/technical-sessions/presentation/zaharia
 
 == thanks
 - Finish the partitions notebook, including the network row counts (15 min)
@@ -265,7 +215,6 @@ Next lecture: the engine that does all of this for you. *Apache Spark*, from the
 next: Lecture 4: Apache Spark architecture.
 
 == appendix
-
 
 == slide A1. Words from this lecture
 | Term | Meaning |
@@ -291,6 +240,44 @@ n = 100           # machines
 1 - (1 - p) ** n  # 0.634
 ```
 ~ With 1,000 machines the same rate gives almost certain failure every hour. Fault tolerance is not optional at scale.
+
+== predict How many workers help?
+```text
+Job: filter 180 GB of orders to status = 'DELIVERED'
+Workers: 1, then 10, then 100
+Reading time on 1 worker: 360 seconds
+```
+= about 36 s on 10, about 4 s on 100
+Filtering is row by row, so time drops close to 1/N. At 100 workers the fixed costs (starting tasks, listing files) start to dominate, so it will not be exactly 3.6 s.
+
+== def Data locality
+Running the work on the machine that already holds the data, so the data does not cross the network. Moving code (kilobytes) is cheaper than moving data (gigabytes).
+```text
+HDFS block on node 4  -> run the task on node 4
+Cloud object storage  -> every read is a network read
+```
+= In the cloud, locality is mostly about the shuffle, not the first read.
+
+== watch
+In cloud setups (S3 with Spark or Databricks), storage and compute are separate machines. Every first read already crosses the network. That makes avoiding unnecessary shuffles even more important.
+
+== recap
+? Explain | Why is "revenue per customer" harder to parallelise than "filter cancelled orders"?
+! A filter needs only one row. Revenue per customer needs every order of that customer in one place, so rows must move between workers (a shuffle).
+? Apply | Ten workers each hold 18 GB of orders. How can you cut the data sent in the shuffle for revenue per customer?
+! Sum revenue per customer on each worker first, then shuffle the partial sums: one row per customer per worker instead of every order.
+
+== watch
+Long lineage chains make recovery slow: a lost partition at step 40 replays 40 steps. Spark lets you cut the chain by writing an intermediate result (checkpointing or saving a table). We use this in Lecture 12.
+
+== checkpoint Checkpoint 1
+? Think | Your partial-sum approach sends 160 rows instead of 50,000. When would the partial sum not help much?
+! When the key has almost as many values as there are rows, for example revenue per order_id. Each partial sum is still about one row per input row, so the shuffle is nearly as big.
+
+== explore
++ DDIA Ch. 11 Batch Processing | MapReduce, joins and why the shuffle dominates. The Unix pipes section is a gem.
++ DDIA Ch. 7 Sharding | How keys are assigned to partitions and what skew does to one unlucky partition.
++ Spark RDD paper (Zaharia et al.) | The original idea of lineage-based fault tolerance. Section 2 is readable. | https://www.usenix.org/conference/nsdi12/technical-sessions/presentation/zaharia
 
 === worksheet
 sub: Splitting the orders

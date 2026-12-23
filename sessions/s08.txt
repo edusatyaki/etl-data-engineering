@@ -38,7 +38,6 @@ flow: orders::50,000 rows > order_items::1,38,400 rows > products::2,400 rows
 
 == section Joins and aggregations
 
-
 == real checkin | A join happens at every airport counter
 Your ID and your ticket must match = Join on a key
 Matched: you get a boarding pass = Inner join
@@ -128,7 +127,6 @@ ans: C | One row per order, or one row per item? Fix this before every join.
 
 == section Cleaning with built-in functions
 
-
 == real sorting_tomato | Nobody cooks before sorting the vegetables
 Remove the rotten ones = Drop test orders and bad rows
 Same tomato counted twice = dropDuplicates
@@ -197,7 +195,6 @@ next: Lecture 9: Window functions and UDFs.
 
 == appendix
 
-
 == slide A1. Check values for the hands-on
 | Table | Rows on the sample |
 | `orders_clean` | 49,631 |
@@ -225,7 +222,7 @@ ex 2 | 1.1 (2 min) Joining orders to items and summing `orders.amount` gave 2.8 
 | Drop duplicate `order_id` | |
 | Remove test orders | |
 | Distinct city values before and after trim and initcap | |
-check | Your `orders_clean` count matches the appendix.
+check | Your `orders_clean` count matches the extra slides.
 
 #### Final check
 exlist

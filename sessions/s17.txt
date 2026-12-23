@@ -24,11 +24,7 @@ Nandini: I have 3.8, after returns.
 Meera: Everyone read a different table. We need layers, and one place that is allowed to answer.
 > Three layers, three levels of trust.
 
-== statement
-Not every table is for everyone. *Layers* say how much you can trust what is in them.
-
 == section Bronze, Silver and Gold
-
 
 == real cotton | From the cotton field to your shirt
 Raw cotton, seeds and all = Bronze: exactly as it arrived
@@ -113,7 +109,6 @@ ans: B | Gold tables have an agreed definition. That is why everyone gets the sa
 
 == section Moving and validating data between layers
 
-
 == real mailsort | What the post office does with a bad address
 Letter with a clear PIN code = Row that passes the rules
 Address cannot be read = Row that fails a rule
@@ -191,14 +186,17 @@ where: today's worksheet, on paper, in pairs
 Bronze keeps everything as it arrived; Silver holds clean, deduplicated records; Gold answers specific questions.
 Validate at the boundary into Silver with row rules and table rules, and quarantine failures instead of dropping them.
 
-== explore
-+ Delta Lake: The Definitive Guide Ch. 9 | Architecting your lakehouse: the medallion architecture in depth.
-+ Fundamentals of Data Engineering Ch. 8 | Queries, modelling and transformation: grain, facts, dimensions.
-
 == thanks
 - Write the row rules for Silver and what happens when each fails (20 min)
 - Check that good plus quarantined equals the candidates (15 min)
 next: Lecture 18: Designing Gold tables, and mid-semester review.
+
+
+== appendix
+
+== explore
++ Delta Lake: The Definitive Guide Ch. 9 | Architecting your lakehouse: the medallion architecture in depth.
++ Fundamentals of Data Engineering Ch. 8 | Queries, modelling and transformation: grain, facts, dimensions.
 
 === worksheet
 sub: The medallion for BazaarKart orders

@@ -2,7 +2,7 @@
 
 Lecture slides and worksheets for the ETL and Data Engineering course (B.Tech CS & DS): 36 lectures of 60 minutes, one class a week, each with a slide deck, a printable worksheet and a worksheet PDF. Every lecture uses the same running case, BazaarKart, an online retail store, and the same cast of (fictional) people who work there.
 
-Open `index.html` to browse all lectures. Each lecture has a Slides tab and a Worksheet tab.
+Open `index.html` to browse all lectures. Each lecture has a Slides tab (35 slides at most), a Worksheet tab and an Extra tab with check values, reference tables and practice.
 
 ## Slide controls
 
@@ -29,6 +29,8 @@ python3 build.py --pdf    # also worksheet.pdf for every lecture (needs Google C
 ```
 
 Each build clears `dist/` and builds it again, so run with `--pdf` before publishing or the PDFs will be missing.
+
+Slides after `== appendix` go to `extra.html`, the Extra tab. The build stops if a main deck passes `MAX_SLIDES`.
 
 Class length, classes per week, seconds per question and the mid-sem position are constants at the top of `build.py`.
 

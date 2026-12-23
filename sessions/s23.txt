@@ -24,11 +24,7 @@ Kabir: It would never do that...
 Meera: It will not, because we will not let it. Give exactly the keys it needs.
 > Least privilege is kindness to your future self.
 
-== statement
-Every person and job gets *exactly* the access it needs. Not one bucket more.
-
 == section Buckets, objects and prefixes
-
 
 == real pobox | A wall of post boxes
 The post office building = Bucket
@@ -71,11 +67,7 @@ opt: Faster reads
 opt: Automatic Delta time travel
 ans: B | S3 keeps previous versions of each object.
 
-== watch
-A public bucket is the most common cloud data leak. Block Public Access exists so that one wrong bucket policy cannot expose customer orders to the internet. Never turn it off for a data lake.
-
 == section Organising datasets
-
 
 == slide A layout that scales
 ```text
@@ -119,7 +111,6 @@ WHERE order_date BETWEEN '2026-03-01' AND '2026-03-07';
 The other 1,088 days are pruned. If Silver were partitioned by ingest date, a late order for 1 March could be in any later folder, and pruning would not work.
 
 == section IAM roles and least privilege
-
 
 == real keys | Do not hand over the whole bunch
 Driver gets the car key = Pipeline role: read landing, write lake
@@ -197,9 +188,6 @@ ans: D | Only the pipeline produces Gold; consumers read it.
 == watch
 `"Action": "s3:*", "Resource": "*"` makes a policy that "just works" and gives that role every bucket in the account, including billing exports and backups. Reviewers reject it on sight.
 
-== section Lab 7
-
-
 == handson 12 Build the zones and the role
 where: AWS console or CLI, then a Databricks notebook `04_s3_zones` · start in class, finish at home
 1. Create `bazaarkart-landing-<team>` and `bazaarkart-lake-<team>` in ap-south-1 with public access blocked and versioning on the lake.
@@ -212,25 +200,13 @@ raw = spark.read.json(f"s3://bazaarkart-landing-{team}/orders/")
 raw.write.format("delta").mode("append").save(f"s3://bazaarkart-lake-{team}/raw/orders/")
 ```
 @ Bronze written to the lake bucket, and an access-denied error when writing landing.
-answers: Appendix A2
-
-== checkpoint Checkpoint 1
-? Think | The access-denied error is good news. Why?
-! It proves the pipeline cannot overwrite source files in landing, even by mistake. A bug in the job cannot destroy the data it would need to replay.
+answers: Extra slides A2
 
 == takeaways
 S3 stores objects in buckets under keys; prefixes act as folders and partition paths.
 Lay out one prefix per dataset; partition landing by ingest date and Silver by business date.
 IAM policies allow specific actions on specific ARNs; everything else is denied.
 Least privilege: sources write landing, the pipeline writes the lake, people mostly read.
-
-== statement
-Next lecture: who runs all of this on time, in order, every day. *Apache Airflow*.
-
-== explore
-+ Fundamentals of Data Engineering Ch. 10 | Security and privacy, including least privilege and credential hygiene.
-+ Amazon S3 User Guide | Buckets, prefixes, storage classes and access control. | https://docs.aws.amazon.com/s3/
-+ IAM policy simulator | Test a policy against actions before you attach it. | https://policysim.aws.amazon.com/
 
 == thanks
 - Lab 7 deliverable: cloud architecture diagram, S3 layout and IAM policy for the case study (40 min)
@@ -239,7 +215,6 @@ Next lecture: who runs all of this on time, in order, every day. *Apache Airflow
 next: Lecture 24: Airflow fundamentals and DAG design.
 
 == appendix
-
 
 == slide A1. S3 actions you will use
 | Action | On | Needed for |
@@ -268,6 +243,18 @@ next: Lecture 24: Airflow fundamentals and DAG design.
 aws s3api put-bucket-lifecycle-configuration --bucket bazaarkart-landing-team07 \
   --lifecycle-configuration file://lifecycle.json
 ```
+
+== watch
+A public bucket is the most common cloud data leak. Block Public Access exists so that one wrong bucket policy cannot expose customer orders to the internet. Never turn it off for a data lake.
+
+== checkpoint Checkpoint 1
+? Think | The access-denied error is good news. Why?
+! It proves the pipeline cannot overwrite source files in landing, even by mistake. A bug in the job cannot destroy the data it would need to replay.
+
+== explore
++ Fundamentals of Data Engineering Ch. 10 | Security and privacy, including least privilege and credential hygiene.
++ Amazon S3 User Guide | Buckets, prefixes, storage classes and access control. | https://docs.aws.amazon.com/s3/
++ IAM policy simulator | Test a policy against actions before you attach it. | https://policysim.aws.amazon.com/
 
 === worksheet
 sub: S3 zones and the least-privilege role

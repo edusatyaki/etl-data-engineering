@@ -26,7 +26,6 @@ Meera: Retries are on. Now let us make the task deserve them.
 
 == section Idempotent tasks and failure handling
 
-
 == real upi | "Payment pending." Do you pay again?
 You scan and pay, the network drops = Task fails after doing its work
 You are scared to press Pay again = A non-idempotent task
@@ -143,7 +142,7 @@ where: `starter/etl-s18/dags/bazaarkart_daily.py` · start in class, finish at h
 4. One day has a corrupt file on purpose. Find the failed run, fix the file (`make fix-feb17`), clear the task with downstream, and confirm it goes green.
 5. Rerun 2026-02-10 and check the row count in Bronze did not change.
 @ 28 green runs, a log showing a retry, a cleared and recovered run, and an unchanged count after the rerun.
-answers: Appendix A2
+answers: Extra slides A2
 
 == checkpoint Checkpoint 1
 ? Think | During the backfill, 2026-02-17 failed and every later day went ahead. With `depends_on_past=True`, what would have happened?
@@ -165,7 +164,6 @@ Next lecture: Airflow triggering *Spark and Databricks* jobs for the whole pipel
 next: Lecture 27: Orchestrating Spark and Databricks pipelines.
 
 == appendix
-
 
 == slide A1. Assignment 3 rubric
 | Criterion | Marks |

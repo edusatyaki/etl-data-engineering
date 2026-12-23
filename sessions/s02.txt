@@ -26,7 +26,6 @@ Meera: Exactly. First we weigh the parcel. Then we choose the vehicle.
 
 == section ETL or ELT
 
-
 == real vegetables | Cut the vegetables now or later?
 Wash, peel and cut at the market, then store = ETL: transform, then load
 Store whole, cut when you decide the dish = ELT: load, then transform
@@ -75,7 +74,6 @@ opt: ETL, because Spark is a separate engine
 ans: A | The raw data lands first and the transformation runs on the platform afterwards. Hourly is still batch.
 
 == section Single node or distributed
-
 
 == real scooter | One scooter or a fleet of trucks?
 One parcel across the city = 120 MB file: one machine, pandas
@@ -144,7 +142,7 @@ where: `starter/etl-s01/design_note.md` · start in class, finish at home
 python profile_files.py --dir data/
 ```
 @ Two notes, each with a pattern, a size and a justified decision.
-answers: Appendix A1
+answers: Extra slides A1
 
 == checkpoint Checkpoint 1
 ? Think | A teammate wants Spark for a 300 MB file "so that it scales later". What do you ask?
@@ -175,7 +173,6 @@ Next lecture: what actually happens when work is split across *many machines*.
 next: Lecture 3: Distributed processing fundamentals.
 
 == appendix
-
 
 == slide A1. Model design notes
 | Field | Daily revenue report | Returns model |

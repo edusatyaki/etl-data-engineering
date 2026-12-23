@@ -10,7 +10,7 @@ Open Lab 6 in the workspace: `starter/etl-s13/03_incremental`. The first cell dr
 sub: After the mid-semester exam
 [] Graded assignment 2 submitted
 [] Mid-semester exam done
-> The exam question most of you missed was on shuffle stages. We revisit it in the appendix.
+> The exam question most of you missed was on shuffle stages. We revisit it in the extra slides.
 
 == story nightoffice | 13 crore rows for one new day
 where: 3:50 AM · the nightly job is still running
@@ -31,7 +31,6 @@ Reprocessing three years of orders to add *one day* is not a pipeline. It is a h
 > Each night only about 1.2 lakh orders are new or changed. A full rebuild reads all 13 crore to process them.
 
 == section Full and incremental loads
-
 
 == real shelfstock | Refill the shelf, do not rebuild the shop
 Empty every shelf and stock again = Full load
@@ -121,7 +120,6 @@ Update the watermark before the write commits and a crash loses data: the next r
 
 == section Applying changes with MERGE
 
-
 == slide Upsert the day's changes
 ```sql sm
 MERGE INTO bazaarkart.silver.orders_clean AS t
@@ -187,7 +185,6 @@ Reduce each batch to one row per key, then MERGE with a newer-wins condition.
 next: Lecture 20: Idempotency, duplicates and late data.
 
 == appendix
-
 
 == slide A1. Exam revisit: counting stages
 ```python

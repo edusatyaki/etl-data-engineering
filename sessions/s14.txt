@@ -21,11 +21,7 @@ Farah: Then why did it read three years?
 Meera: Because of how we laid out the files. That is our mistake, and we can fix it.
 > Layout decides cost before anyone writes a query.
 
-== statement
-How you *lay out* the files decides how much of them every query has to read.
-
 == section Lake, warehouse, lakehouse
-
 
 == real library | A library, a store room, and both together
 Every book catalogued before it enters = Data warehouse
@@ -73,7 +69,6 @@ Warehouse, lake and lakehouse are trade-offs, not generations. Many companies st
 
 == section Parquet and columnar storage
 
-
 == slide Row layout against column layout
 <<
 ### Row-oriented (CSV, most OLTP databases)
@@ -118,7 +113,6 @@ SELECT SUM(amount) FROM orders WHERE order_date = '2026-03-03';
 Parquet reads only `amount` and `order_date`. Partitioning by date (next section) cuts it to one day's files.
 
 == section File layout and partitioning
-
 
 == def Partitioned table (directory partitioning)
 A table whose files are stored in one folder per value of a partition column. A filter on that column lets the reader skip whole folders.
@@ -174,9 +168,6 @@ Twenty notes of Rs 500 = A few files of 128 MB to 1 GB
 Exchange coins at the bank = OPTIMIZE compacts small files
 > Same amount of money. Very different amount of work.
 
-== watch
-The small-files problem: too many partitions or too many writes give thousands of files of a few KB. Listing and opening each file costs more than reading it. Aim for files of 128 MB to 1 GB. Delta's OPTIMIZE compacts them (Lecture 16).
-
 == mcq q5
 A table partitioned by `customer_id` has 21,000 folders of about 40 KB each. What is the main problem?
 opt: Small files: opening and listing dominate, and most queries do not filter on customer_id
@@ -185,16 +176,7 @@ opt: It cannot be read by Spark
 opt: Customer data must not be partitioned
 ans: A | Too many tiny files and a partition column that queries rarely use.
 
-== slide Other layout tools
-| Tool | What it does | Where |
-| Partition pruning | skip folders | partitioned tables |
-| Data skipping | skip files using min/max stats | Delta, Parquet |
-| Z-ordering | co-locate rows with similar values of several columns, so stats skip better | Delta `OPTIMIZE ... ZORDER BY` |
-| Liquid clustering | Databricks layout that replaces partitioning and Z-order, changeable later | Delta on Databricks |
-~ For new Databricks tables, liquid clustering is the recommended default. We still teach partitioning because every engine understands it.
-
 == section Measuring the layouts
-
 
 == handson 12 CSV, Parquet and partitioned Parquet
 where: notebook `storage_layout`, cells under "Measure" · start in class, finish at home
@@ -209,7 +191,7 @@ for name, path in layouts.items():
     bench(name, lambda: df.filter("order_date = '2026-03-03'").agg(F.sum("amount")))
 ```
 @ A filled table of size, files, and time and files read for both queries, with a two-sentence decision.
-answers: Appendix A2
+answers: Extra slides A2
 
 == slide What you should see
 | Layout | Size | Query A (one day) | Query B (whole year) |
@@ -218,23 +200,11 @@ answers: Appendix A2
 | Partitioned Parquet | same as Parquet, more files | reads one folder | reads 2 columns of all files, a little slower from many files |
 > Partitioning helps queries that filter on the partition column, and costs a little for those that do not.
 
-== checkpoint Checkpoint 1
-? Think | Marketing mostly asks for "revenue per city for a date range". Would you add city as a second partition column?
-! Probably not: 365 days x 40 cities is 14,600 folders per year, many tiny. Keep date partitions and let file statistics or Z-ordering on city skip within a day.
-
 == takeaways
 Warehouses enforce structure, lakes store cheap open files, lakehouses add a table layer to open files.
 Parquet is columnar: pruning, compression and statistics make analytical scans read far less.
 Partition by a column most queries filter on, with few enough values for large files.
 Too many small files is a performance bug; aim for 128 MB to 1 GB per file.
-
-== statement
-Next lecture: the table layer itself. *Delta Lake* and its transaction log.
-
-== explore
-+ Fundamentals of Data Engineering Ch. 6 | Storage abstractions: warehouse, lake, lakehouse, and object storage underneath.
-+ Delta Lake: The Definitive Guide Ch. 1 | Why the lakehouse format was created, from the team that built it.
-+ Liquid clustering | Databricks' newer alternative to partitioning and Z-order. | https://docs.databricks.com/aws/en/delta/clustering
 
 == thanks
 - Storage-layout decision note backed by your scan measurements: one page (30 min)
@@ -242,7 +212,6 @@ Next lecture: the table layer itself. *Delta Lake* and its transaction log.
 next: Lecture 15: Delta Lake: the transaction log and schemas.
 
 == appendix
-
 
 == slide A1. Compression codecs
 | Codec | Speed | Ratio | Default in |
@@ -269,6 +238,26 @@ def folder_stats(path):
             files += 1; total += f.size
     return files, total
 ```
+
+== watch
+The small-files problem: too many partitions or too many writes give thousands of files of a few KB. Listing and opening each file costs more than reading it. Aim for files of 128 MB to 1 GB. Delta's OPTIMIZE compacts them (Lecture 16).
+
+== slide Other layout tools
+| Tool | What it does | Where |
+| Partition pruning | skip folders | partitioned tables |
+| Data skipping | skip files using min/max stats | Delta, Parquet |
+| Z-ordering | co-locate rows with similar values of several columns, so stats skip better | Delta `OPTIMIZE ... ZORDER BY` |
+| Liquid clustering | Databricks layout that replaces partitioning and Z-order, changeable later | Delta on Databricks |
+~ For new Databricks tables, liquid clustering is the recommended default. We still teach partitioning because every engine understands it.
+
+== checkpoint Checkpoint 1
+? Think | Marketing mostly asks for "revenue per city for a date range". Would you add city as a second partition column?
+! Probably not: 365 days x 40 cities is 14,600 folders per year, many tiny. Keep date partitions and let file statistics or Z-ordering on city skip within a day.
+
+== explore
++ Fundamentals of Data Engineering Ch. 6 | Storage abstractions: warehouse, lake, lakehouse, and object storage underneath.
++ Delta Lake: The Definitive Guide Ch. 1 | Why the lakehouse format was created, from the team that built it.
++ Liquid clustering | Databricks' newer alternative to partitioning and Z-order. | https://docs.databricks.com/aws/en/delta/clustering
 
 === worksheet
 sub: The storage-layout decision

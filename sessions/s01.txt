@@ -19,9 +19,6 @@ Kabir: So where did the money go?
 Meera: It did not go anywhere. Somewhere between the app and your dashboard, a step broke. Let us find it.
 > By the end of this class you will know which step to check first.
 
-== statement
-Every dashboard you have ever trusted sat on top of a *pipeline* that somebody built.
-
 == slide Meet BazaarKart
 kicker: The case we follow all course
 sub: An online retail store selling groceries, electronics and fashion across India.
@@ -46,7 +43,6 @@ Look at the five files. Draw, on paper, the path from a customer tapping *Place 
 @ Every box on your drawing has a name, and every arrow says what moves along it.
 
 == section The lifecycle
-
 
 == real milk | From the dairy farm to your morning tea
 Cow at the farm = Source system
@@ -128,7 +124,6 @@ ans: A | The source holds the data; the copy into the platform did not happen.
 
 == section Batch or streaming
 
-
 == real escalator | Lift or escalator?
 Lift: waits, fills up, moves everyone together = Batch
 Escalator: each person moves the moment they step on = Streaming
@@ -201,10 +196,6 @@ where: today's worksheet, on paper, in pairs
 The lifecycle (source, ingestion, processing, storage, analytics) is the map you use to find where a pipeline broke.
 Choose batch or streaming by asking how long the decision can wait, not by what sounds modern.
 
-== explore
-+ Fundamentals of Data Engineering, Ch. 2 | The full lifecycle with the undercurrents: security, DataOps and orchestration.
-+ Designing Data-Intensive Applications, Ch. 1 | Trade-offs: latency, throughput and why simple wins. Read the section on scalability.
-
 == thanks
 - Finish Lab 0: `pyspark --version` prints a version and `git log` shows your first commit (15 min)
 - Classify the five BazaarKart workloads as batch or streaming (15 min)
@@ -212,7 +203,6 @@ Choose batch or streaming by asking how long the decision can wait, not by what 
 next: Lecture 2: ETL or ELT, and one machine or many.
 
 == appendix
-
 
 == slide A1. Lifecycle words used in this course
 | Term | Meaning |
@@ -232,6 +222,10 @@ git config --global user.name "Your Name"
 git add . && git commit -m "lab 0: environment ready"
 ```
 ~ On Windows, use WSL2 or the course Databricks workspace if Java is a problem.
+
+== explore
++ Fundamentals of Data Engineering, Ch. 2 | The full lifecycle with the undercurrents: security, DataOps and orchestration.
++ Designing Data-Intensive Applications, Ch. 1 | Trade-offs: latency, throughput and why simple wins. Read the section on scalability.
 
 === worksheet
 sub: The BazaarKart pipeline map

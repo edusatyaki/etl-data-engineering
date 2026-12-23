@@ -16,6 +16,7 @@ SRC, ENG, OUT = ROOT / "sessions", ROOT / "engine", ROOT / "dist"
 COURSE = "ETL & Data Engineering"
 CLASS_MIN = 60          # length of one class
 PER_WEEK = 1            # classes per week; week labels follow from this
+MAX_SLIDES = 35         # a one-hour class; the build stops if a deck is longer
 MCQ_SEC = 10            # countdown on every MCQ slide, then the deck moves to the answer
 MIDSEM_AFTER = 18
 PHOTOS = json.loads((ENG / "photos" / "credits.json").read_text())
@@ -605,7 +606,7 @@ def render_slide(kind, arg, lines, meta, num):
         if nxt: b += f'<p class="take">{inline(nxt)}</p>'
         return "thanks", f'<div class="body"><h2>Thank you</h2>{b}</div>'
     if kind == "appendix":
-        return "section", '<div class="c"><h2>Appendix</h2></div>'
+        return "section", f'<div class="c"><h2>Extra slides</h2><p class="sub">Lecture {meta["lecture"]}: check values, reference tables and practice for after class</p></div>'
     # generic
     kick, lines = pull(lines, "kicker:")
     sub, lines = pull(lines, "sub:")
@@ -656,7 +657,7 @@ def agenda(slides):
 
 MARK = f'<div class="mark"><span>ETL &amp; Data<br>Engineering</span><i></i></div>'
 
-def build_deck(meta, slides):
+def build_deck(meta, slides, extra=False):
     out = []
     for n, (kind, arg, lines) in enumerate(slides, 1):
         cls, inner = render_slide(kind, arg, lines, meta, n)
@@ -668,7 +669,7 @@ def build_deck(meta, slides):
 <div id="stage"><div id="deck">
 {chr(10).join(out)}
 </div></div><div id="prog"></div><div id="ov"></div>
-<div id="bar"><button id="bf" title="Full screen (F)">⤢</button><button id="bp" title="Previous">←</button><button id="bn" title="Next">→</button><button id="bo" title="Overview (O)">▦</button><span class="cnt"><b id="n">1</b> / <span id="tot"></span></span><span class="ttl">{html.escape(COURSE)} · Lecture {meta["lecture"]}</span></div>
+<div id="bar"><button id="bf" title="Full screen (F)">⤢</button><button id="bp" title="Previous">←</button><button id="bn" title="Next">→</button><button id="bo" title="Overview (O)">▦</button><span class="cnt"><b id="n">1</b> / <span id="tot"></span></span><span class="ttl">{html.escape(COURSE)} · Lecture {meta["lecture"]}{" · Extra slides" if extra else ""}</span></div>
 <script src="../assets/deck.js?v={VER}"></script></body></html>'''
 
 # ---------------------------------------------------------------- worksheet
@@ -777,7 +778,7 @@ def build_hub(entries):
     rows = []
     for e in entries:
         q = html.escape(f'{e["id"]} l{e["lecture"]} {re.sub(r"[*`]", "", e["title"]).lower()} {e["co"].lower()}')
-        rows.append(f'<a class="s" href="{e["id"]}/index.html#/1" data-id="{e["id"]}" data-deck="{e["id"]}/index.html#/1" data-sheet="{e["id"]}/worksheet.html" data-q="{q}"><b>L{e["lecture"]}</b><span>{inline(e["title"])}</span><small>Week {week(e["lecture"])} · {CLASS_MIN} min · {e["co"]} · {e["n"]} slides</small></a>')
+        rows.append(f'<a class="s" href="{e["id"]}/index.html#/1" data-id="{e["id"]}" data-deck="{e["id"]}/index.html#/1" data-sheet="{e["id"]}/worksheet.html" data-extra="{e["id"] + "/extra.html" if e["x"] else ""}" data-q="{q}"><b>L{e["lecture"]}</b><span>{inline(e["title"])}</span><small>Week {week(e["lecture"])} · {CLASS_MIN} min · {e["co"]} · {e["n"]} slides</small></a>')
         if int(e["lecture"]) == MIDSEM_AFTER:
             rows.append(f'<div class="sep">Mid-semester examination · Lectures 1 to {MIDSEM_AFTER}</div>')
     tpl = (ENG / "hub.html").read_text()
@@ -805,10 +806,15 @@ def main():
         meta, slides, ws = parse_session(path)
         d = OUT / path.stem
         d.mkdir()
+        cut = next((i for i, x in enumerate(slides) if x[0] == "appendix"), len(slides))
+        slides, extra = slides[:cut], slides[cut:]
+        if len(slides) > MAX_SLIDES:
+            sys.exit(f"{path.stem} has {len(slides)} slides, the limit is {MAX_SLIDES}. Move some below '== appendix'.")
         (d / "index.html").write_text(build_deck(meta, slides))
+        if extra: (d / "extra.html").write_text(build_deck(meta, extra, True))
         (d / "worksheet.html").write_text(build_ws(meta, ws))
-        entries.append({"id": path.stem, "lecture": meta["lecture"], "co": meta.get("co", ""), "title": meta["title"], "n": len(slides)})
-        print(f"{path.stem}: {len(slides)} slides")
+        entries.append({"id": path.stem, "lecture": meta["lecture"], "co": meta.get("co", ""), "title": meta["title"], "n": len(slides), "x": bool(extra)})
+        print(f"{path.stem}: {len(slides)} slides + {len(extra)} extra")
     (OUT / "index.html").write_text(build_hub(entries))
     (OUT / ".nojekyll").write_text("")
     shutil.copy(ROOT / "README.md", OUT / "README.md") if (ROOT / "README.md").exists() else None

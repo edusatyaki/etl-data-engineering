@@ -38,7 +38,6 @@ BazaarKart's daily "revenue by category and seller" job took 4 minutes in Januar
 
 == section Repartition and coalesce
 
-
 == real toll | Lanes at the toll plaza
 Lanes = Partitions
 Open more lanes and re-queue every car = repartition: a full shuffle
@@ -102,7 +101,6 @@ opt: No, because products has no key
 ans: C | Broadcast only small tables; 3 GB per executor is too big.
 
 == section Shuffles and broadcast joins
-
 
 == real newspapers | Deliver the paper, do not move the city
 Print one small copy for each home = Broadcast the small table
@@ -185,7 +183,6 @@ Sort-merge joins shuffle both sides; broadcast joins shuffle neither when one si
 next: Lecture 11: Data skew and salting.
 
 == appendix
-
 
 == slide A1. Join hints
 ```python

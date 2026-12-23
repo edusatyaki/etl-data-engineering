@@ -25,7 +25,6 @@ Meera: It did its work, but did not write down where it stopped.
 
 == section Consumer groups and offsets
 
-
 == real parcels | Sorting parcels in a team
 Three belts, three people = 3 partitions, 3 consumers
 A fourth person stands idle = More consumers than partitions
@@ -149,7 +148,7 @@ where: Lab 10 Kafka demonstration, three terminals · start in class, finish at 
 kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group live-counter
 ```
 @ A table of partition, consumer, committed offset and lag for each step.
-answers: Appendix A2
+answers: Extra slides A2
 
 == checkpoint Checkpoint 1
 ? Think | The consumer crashed after updating the city count but before committing the offset. What happens on restart, and how do you make it harmless?
@@ -172,7 +171,6 @@ Next lecture: the capstone. You build, validate and defend *the whole pipeline*.
 next: Lecture 33: Capstone: the brief and the first three slices.
 
 == appendix
-
 
 == slide A1. Kafka CLI from the demo
 ```bash

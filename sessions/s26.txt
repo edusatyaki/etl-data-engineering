@@ -1,0 +1,229 @@
+title: Idempotent, atomic tasks and failure handling
+lecture: 26
+co: CO4
+reading: T4 Ch. 3; T4 Ch. 12
+
+== attendance 3
+Sit with the same partner as last class.
+1. Open the same starter folder as in the last lecture.
+2. Keep your Lecture 25 worksheet beside you.
+3. Compare one answer with your partner.
+
+== homework
+sub: Post-class items from Lecture 25
+[] Add retries, exponential backoff and a timeout to your DAG
+[] Start Graded assignment 3: DAG with a backfill and a recovered failure
+[] Read T4 Ch. 3
+> One thing that did not work? Say it now. Someone else had the same problem.
+
+== story callcentre | Finance got the same email four times
+where: 2:20 AM, then 2:25, 2:35 and 2:55
+Farah: Your robot wrote to me four times. Each time with double the orders.
+Kabir: The task retried three times...
+Dev: And every retry added the rows again AND sent the mail again.
+Meera: Retries are on. Now let us make the task deserve them.
+> A retry must be boring.
+
+== section Idempotent tasks and failure handling
+
+
+== real upi | "Payment pending." Do you pay again?
+You scan and pay, the network drops = Task fails after doing its work
+You are scared to press Pay again = A non-idempotent task
+Same transaction number, charged only once = MERGE on a key
+The shop hears one "payment received" = One result, however many tries
+> A good payment system lets you retry without fear. So does a good task.
+
+== def Idempotent task
+A task that leaves the target in the same state whether it runs once or several times for the same logical date.
+```text
+NOT idempotent: append rows for ds to orders
+NOT idempotent: write output/orders_{now}.parquet
+Idempotent:     overwrite partition order_date = ds
+Idempotent:     MERGE rows for ds on order_id
+```
+= T4 Ch. 3: atomicity and idempotency.
+
+== mcq q1
+Which write is idempotent for a daily task?
+opt: Overwrite the partition `order_date = ds`
+opt: Write `orders_<current timestamp>.parquet`
+opt: Insert rows and ignore errors
+opt: Append the day's rows to the table
+ans: A | Overwriting exactly that day's partition gives the same result on every rerun.
+
+== slide Making tasks idempotent
+| Pattern | Example |
+| Write to a path derived from `ds` | `s3://.../landing/orders/ingest_date={{ ds }}/` |
+| Overwrite the partition, not append | `replaceWhere "order_date = '{{ ds }}'"` |
+| MERGE on a business key | Lecture 19 |
+| Delete-then-insert in one transaction | `DELETE WHERE d = ds; INSERT ...` inside a transaction |
+| Make side effects conditional | send the report email only if not already sent for ds |
+
+== mcq q2
+Which file name is safe for a daily task that may be retried?
+opt: orders_copy(2).parquet
+opt: orders_{current time}.parquet
+opt: orders/ingest_date={{ ds }}/
+opt: orders_final_new.parquet
+ans: C | The path comes from the logical date, so a retry writes to the same place.
+
+== real atm | The ATM: all or nothing
+Cash comes out and the account is debited = The task finishes completely
+No cash, no debit = The task has no effect
+Debit without cash = Half-written output
+The slip prints only at the end = Rename or commit as the last step
+> Nobody accepts "half a withdrawal". Do not accept half a file.
+
+== def Atomic task
+A task whose effect either happens completely or not at all; a failure halfway leaves no partial output.
+```python
+tmp = f"/data/landing/orders/_tmp_{ds}.json"
+final = f"/data/landing/orders/{ds}.json"
+download(url, tmp)
+validate(tmp)
+os.replace(tmp, final)   # atomic rename on a local file system
+```
+= Readers never see half a file. On S3, write a new object key; Delta commits atomically.
+
+== mcq q3
+Why write to a temporary file and rename it at the end?
+opt: Airflow requires it
+opt: So readers never see a partially written file: the output appears atomically
+opt: It makes the task faster
+opt: Renames compress the file
+ans: B | The final name appears only when the file is complete.
+
+== key
+Retries, clears and backfills all rerun tasks. Atomic and idempotent tasks turn every one of those into a safe, boring operation instead of a data incident.
+
+== slide Basic failure handling
+- **Alert**: `on_failure_callback` or a `one_failed` task sends Slack or email with the DAG, task, date and log link
+- **Fail loudly**: raise an exception on bad input; never catch and continue silently
+- **Timeouts**: `execution_timeout` so a hung task fails instead of blocking the run
+- **SLAs and freshness**: alert when Gold for yesterday is not ready by 06:00 (Lecture 30)
+```python
+def notify(context):
+    ti = context["task_instance"]
+    send_slack(f"FAILED {ti.dag_id}.{ti.task_id} for {context['ds']}: {ti.log_url}")
+```
+
+== mcq q4
+A task gets bad input. What should it do?
+opt: Catch the error and continue
+opt: Write zeros
+opt: Sleep for an hour
+opt: Raise an error and fail
+ans: D | Fail loudly. A silent success with bad data is much harder to find.
+
+== predict Is this task safe to retry?
+```python
+@task
+def load(ds=None):
+    df = read_landing(ds)
+    df.to_sql("orders", engine, if_exists="append")
+    send_email("finance@bk.in", f"{len(df)} orders loaded for {ds}")
+```
+= No, for two reasons
+A retry after the insert appends the rows again, and every retry emails finance. Write with delete-then-insert or MERGE for `ds`, and send the email in a separate task that runs once.
+
+== mcq q5
+Where should the "send email to finance" step live?
+opt: At the top of the DAG file
+opt: Inside the load task
+opt: In its own task after the load
+opt: In the retry settings
+ans: C | Then a retry of the load never sends the email again.
+
+== handson 15 Retries, a backfill and a recovered failure
+where: `starter/etl-s18/dags/bazaarkart_daily.py` · start in class, finish at home
+1. Add retries (3, exponential, 2 minutes) and a 10-minute execution timeout to `default_args`.
+2. Make `load_bronze` idempotent: write to `ingest_date={{ ds }}` and overwrite, never append.
+3. Run a backfill for 2026-02-01 to 2026-02-28 with 4 active runs. The flaky server fails about 1 in 5 downloads: watch the retries in the logs.
+4. One day has a corrupt file on purpose. Find the failed run, fix the file (`make fix-feb17`), clear the task with downstream, and confirm it goes green.
+5. Rerun 2026-02-10 and check the row count in Bronze did not change.
+@ 28 green runs, a log showing a retry, a cleared and recovered run, and an unchanged count after the rerun.
+answers: Appendix A2
+
+== checkpoint Checkpoint 1
+? Think | During the backfill, 2026-02-17 failed and every later day went ahead. With `depends_on_past=True`, what would have happened?
+! Every run after 17 February would have waited for 17 February's `load_bronze` to succeed. The backfill stalls until you fix and clear it. Correct for cumulative steps, painful otherwise.
+
+== takeaways
+Every rerun is safe only if tasks are idempotent (same result on rerun) and atomic (all or nothing).
+Fail loudly, time out hung tasks, and alert with the date and log link.
+
+== statement
+Next lecture: Airflow triggering *Spark and Databricks* jobs for the whole pipeline.
+
+== explore
++ Airflow best practices | Official guidance on top-level code, idempotency and testing DAGs. | https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html
+
+== thanks
+- Graded assignment 3: DAG code with run logs showing a successful backfill and a recovered task failure. Due Sunday 11:59 PM (3 hours)
+- Read T4 Ch. 3 (25 min)
+next: Lecture 27: Orchestrating Spark and Databricks pipelines.
+
+== appendix
+
+
+== slide A1. Assignment 3 rubric
+| Criterion | Marks |
+| DAG structure: dependencies, parameters by `ds`, clear names | 2 |
+| Retries, timeouts and an alert on failure | 2 |
+| Backfill of February with logs showing retries | 2 |
+| Recovered failure: cause, fix, clear, green run | 2 |
+| Idempotency proof: rerun with unchanged counts | 2 |
+| Total | 10 |
+
+== slide A2. Check values for the hands-on
+| Item | Value |
+| DAG runs in the backfill | 28 |
+| Expected retried downloads | about 5 to 6 |
+| Failed day before the fix | 2026-02-17 |
+| Bronze rows for 2026-02-10 before and after rerun | 6,912 and 6,912 |
+
+== slide A3. Delete-then-insert in one transaction
+```python
+with engine.begin() as conn:          # commits on success, rolls back on error
+    conn.execute(text("DELETE FROM orders WHERE order_date = :d"), {"d": ds})
+    df.to_sql("orders", conn, if_exists="append", index=False)
+```
+
+=== worksheet
+sub: Backfill and recover
+starter: Starter files: `starter/etl-s18/`: `dags/bazaarkart_daily.py`, `Makefile` (with `fix-feb17`) and the flaky download server.
+
+## Part 1. Idempotent or not
+| Task | Idempotent? | Fix if not |
+| Append day's rows to `orders` | | |
+| Write `landing/orders/ingest_date={{ ds }}/` with overwrite | | |
+| Email finance after loading | | |
+| MERGE day's rows on `order_id` | | |
+
+## Part 2. Backfill
+| Item | Value |
+| Command you ran | |
+| Runs created | |
+| Runs that retried at least once | |
+| Run that failed | |
+ex 2 | 2.1 (2 min) Copy one log line that shows a retry:
+check | Your backfill shows 27 green runs and one failed run before the fix.
+
+## Part 3. Recover
+ex 3 | 3.1 (4 min) What failed on 17 February, how you found it, what you fixed and how you reran it:
+| | Bronze rows for 2026-02-10 |
+| Before rerun | |
+| After rerun | |
+
+#### If you finish early
+ex 2 | 3.2 Add an `on_failure_callback` that prints the DAG id, task id, date and log URL. Trigger a failure and paste the output.
+
+#### Final check
+exlist
+1. Two patterns that make a task idempotent:
+2. The steps to recover a failed day after you fix the bug:
+
+## Notes
+- Clear a task with downstream to rerun it and what follows.
+- Idempotent: overwrite the `ds` partition or MERGE. Atomic: write temp, then rename or commit.

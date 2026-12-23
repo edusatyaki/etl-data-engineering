@@ -1,0 +1,239 @@
+title: Data contracts and quality dimensions
+lecture: 28
+co: CO5
+reading: R6 Ch. 4 to 6; R5 Ch. 3
+
+== attendance 3
+Open Lab 9 part 2 in the workspace: `starter/etl-s20/05_quality`. Install the test library on your cluster from the first cell:
+```python
+%pip install great_expectations==1.* pyyaml
+```
+
+== homework
+sub: Post-class items from Lecture 27
+[] Lab 9 part 1: full pipeline green with a recovered failure
+[] T4 Ch. 8
+> What broke in Silver last time? A changed column from the app team. Today we write the rule that catches it before Silver.
+
+== story office | A small rename on Friday evening
+where: Friday, 6:45 PM · app release 5.2
+Dev: I renamed "amount" to "order_amount". Much clearer, no?
+Kabir: ...
+Farah: Is that why weekend revenue is zero?
+Dev: Nobody told me anybody was using it!
+Meera: Dev is right. We never wrote it down. Today we do.
+> The fix is not a person who remembers. It is an agreement.
+
+== statement
+Quality is not a clean-up job after the dashboard is wrong. It is an *agreement* and a *check* at every boundary.
+
+== slide The Monday morning incident
+- The app team renamed `amount` to `order_amount` in the order events on Friday
+- Bronze accepted it (Bronze keeps everything); Silver's cast made `amount` null
+- Gold showed revenue down 100 percent for Saturday and Sunday
+- Finance noticed on Monday; three days were rebuilt by hand
+> Nobody broke a rule, because there were no rules. A contract would have failed the run on Friday night.
+
+== section Expected schemas and data contracts
+
+
+== real contract | A rent agreement for data
+Rooms and fittings listed = Schema
+"Rent includes water, not electricity" = Semantics
+Pay by the 5th = Freshness SLA
+One month's notice before changes = Change policy
+Owner's name and phone = Dataset owner
+> Good friends also sign the agreement. That is how they stay friends.
+
+== def Data contract
+A written, versioned agreement between the producer of a dataset and its consumers about its schema, meaning, quality and service levels, enforced by automated checks.
+```yaml sm
+dataset: orders_events
+owner: app-platform-team
+version: 2.1.0
+schema:
+  - {name: order_id,   type: bigint,    required: true, unique: true}
+  - {name: amount,     type: decimal,   required: true, min: 1, max: 500000}
+  - {name: status,     type: string,    required: true, allowed: [PLACED, SHIPPED, DELIVERED, CANCELLED, RETURNED]}
+  - {name: order_ts,   type: timestamp, required: true}
+sla: {freshness: "landed by 01:30 IST", completeness: ">= 99.5% of app orders"}
+change_policy: breaking changes need a new major version and 14 days notice
+```
+= R6 Ch. 4 to 6: contracts have schema, semantics, quality rules, SLAs and ownership.
+
+== slide What a contract contains
+| Part | Example |
+| Schema | column names, types, required or optional |
+| Semantics | "amount is in INR including tax, excluding shipping" |
+| Quality rules | unique order_id, amount between 1 and 5 lakh |
+| Service levels | landed by 01:30; at least 99.5 percent complete |
+| Ownership | who to call, who approves changes |
+| Versioning | breaking changes get a new major version |
+
+== mcq q1
+"Files must land by 01:30 every night." Which part of the contract is this?
+opt: Service level (SLA)
+opt: Schema
+opt: Semantics
+opt: Ownership
+ans: A | Freshness and completeness promises are service levels.
+
+== slide Breaking and non-breaking changes
+| Change | Breaking? |
+| Add an optional column | no |
+| Rename a column | yes |
+| Change a type (string to int) | yes |
+| Make a column nullable | yes, for consumers that assumed it was not |
+| Add a value to an enum (new status) | often yes: downstream CASE statements miss it |
+| Tighten a range | no for consumers |
+
+== mcq q2
+The app team renames `amount` to `order_amount`. Under the contract, what kind of change is it?
+opt: A freshness SLA
+opt: A quality check
+opt: Non-breaking
+opt: Breaking: it needs a new major version and notice
+ans: D | Renames break every consumer that reads the old name.
+
+== key
+A contract moves the conversation upstream. The producer learns they are about to break a consumer before they ship, not three days after. The checks are how the contract is enforced.
+
+== section Completeness, validity, uniqueness
+
+
+== real eggs | Checking a tray of eggs
+Are all 30 there? = Completeness
+Any broken or strange ones? = Validity
+Is one egg counted twice? = Uniqueness
+Does the bill also say 30? = Consistency
+How old are they? = Timeliness
+> You do this in ten seconds at the shop. Your pipeline should do it every night.
+
+== slide The quality dimensions we check
+| Dimension | Question | BazaarKart check |
+| Completeness | is everything there? | row count within 30 percent of 7-day average; no nulls in required columns |
+| Validity | are values allowed? | amount between 1 and 5,00,000; status in the allowed set |
+| Uniqueness | are keys unique? | order_id unique per batch and in Silver |
+| Consistency | do tables agree? | every order_line has an order |
+| Timeliness | is it fresh? | max order_ts within the last 26 hours |
+
+== mcq q3
+Which check is about uniqueness?
+opt: Row count within 30 percent of average
+opt: No duplicate order_id values
+opt: amount between 1 and 5 lakh
+opt: max order_ts in the last 26 hours
+ans: B | Uniqueness checks the key.
+
+== slide Checks in plain PySpark
+```python sm
+def check_orders(df, expected_rows):
+    n = df.count()
+    results = {
+      "row_count_in_range": 0.7 * expected_rows <= n <= 1.3 * expected_rows,
+      "order_id_not_null":  df.filter(F.col("order_id").isNull()).count() == 0,
+      "order_id_unique":    df.select("order_id").distinct().count() == n,
+      "amount_valid":       df.filter(~F.col("amount").between(1, 500000)).count() == 0,
+      "status_valid":       df.filter(~F.col("status").isin(STATUSES)).count() == 0,
+    }
+    failed = [k for k, ok in results.items() if not ok]
+    if failed:
+        raise ValueError(f"Quality checks failed: {failed}")
+    return results
+```
+
+== mcq q4
+status = "DELIVRED" appears in the data. Which check catches it?
+opt: Freshness
+opt: Validity: allowed values
+opt: Uniqueness
+opt: Row count
+ans: B | The value is not in the allowed set, so a validity rule fails.
+
+== slide The same checks with a library
+```python sm
+import great_expectations as gx
+ctx = gx.get_context()
+batch = ctx.data_sources.add_spark("bk").add_dataframe_asset("orders") \
+          .add_batch_definition_whole_dataframe("b").get_batch({"dataframe": df})
+suite = gx.ExpectationSuite(name="orders_contract")
+suite.add_expectation(gx.expectations.ExpectColumnValuesToNotBeNull(column="order_id"))
+suite.add_expectation(gx.expectations.ExpectColumnValuesToBeUnique(column="order_id"))
+suite.add_expectation(gx.expectations.ExpectColumnValuesToBeBetween(column="amount", min_value=1, max_value=500000))
+suite.add_expectation(gx.expectations.ExpectColumnValuesToBeInSet(column="status", value_set=STATUSES))
+result = batch.validate(suite)
+```
+~ Libraries add reports, history and many ready checks. Plain PySpark is fine for a handful of rules.
+
+== slide Generating checks from the contract
+```python
+import yaml
+contract = yaml.safe_load(open("contracts/orders_events.yaml"))
+for col in contract["schema"]:
+    if col.get("required"):
+        suite.add_expectation(gx.expectations.ExpectColumnValuesToNotBeNull(column=col["name"]))
+    if "allowed" in col:
+        suite.add_expectation(gx.expectations.ExpectColumnValuesToBeInSet(column=col["name"], value_set=col["allowed"]))
+```
+> One source of truth: change the contract, and the checks change with it.
+
+== mcq q5
+Why generate checks from the contract file?
+opt: It is faster to run
+opt: Libraries require YAML
+opt: The contract stays the single source of truth; changing it updates the checks
+opt: To avoid writing any tests
+ans: C | One definition, enforced automatically.
+
+== handson 8 Worksheet sprint
+where: today's worksheet, on paper, in pairs
+1. Breaking or not
+2. Write the contract
+@ Every table filled, and one answer you can explain to the next pair.
+
+== takeaways
+A data contract states schema, meaning, quality rules, service levels and ownership for a dataset.
+Check completeness, validity, uniqueness, consistency and timeliness with automated rules.
+
+== explore
++ Data Contracts, Ch. 4 to 6 | What a contract is, its components, and how teams adopt them.
++ Data Quality Fundamentals Ch. 3 | Collecting, cleaning, transforming and testing data.
+
+== thanks
+- Finish the YAML contract for `orders_events` (25 min)
+- Read R6 Ch. 4 (25 min)
+next: Lecture 29: Quality gates, quarantine and circuit breakers.
+
+== appendix
+
+
+== slide A1. Quality dimensions
+| Dimension | Typical checks |
+| Completeness | row counts, not-null on required columns, expected partitions present |
+| Validity | ranges, allowed values, regex for formats (PIN codes, emails) |
+| Uniqueness | primary key unique, no duplicate events |
+| Consistency | foreign keys present, totals reconcile across layers |
+| Timeliness | max event time recent, partition for today exists |
+
+=== worksheet
+sub: The orders data contract
+starter: Starter: notebook `starter/etl-s20/05_quality`, `contracts/` folder, batches `good_0304` and `bad_batch_0305`.
+
+## Part 1. Breaking or not
+| Change by the app team | Breaking? | Why |
+| Add optional `coupon_code` | no | consumers ignore unknown columns |
+| Rename `amount` to `order_amount` | | |
+| Add status `PARTIALLY_SHIPPED` | | |
+| Change `order_id` from bigint to string | | |
+
+## Part 2. Write the contract
+ex 6 | 2.1 (8 min) Write the YAML contract for `orders_events`: owner, version, schema with types and required flags, allowed status values, amount range, uniqueness, freshness SLA and change policy.
+
+#### Final check
+exlist
+1. Five parts of a data contract:
+2. One check for each of completeness, validity and uniqueness on BazaarKart orders:
+
+## Notes
+- Contract: schema, semantics, quality rules, SLAs, owner, versioning.
+- Renames, type changes and new enum values are usually breaking.

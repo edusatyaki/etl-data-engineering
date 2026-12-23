@@ -1,310 +1,320 @@
-title: Pipeline reliability and observability
+title: Databricks Workflows and governance
 lecture: 21
-week: 11
-co: CO5
-reading: R5 Ch. 4; T4 Ch. 15
+co: CO3
+reading: R3 Ch. 6 and 8; T3 Ch. 13
 
-== attendance 10
-Pull Lab 10. It adds a failure injector to your pipeline:
-```bash
-cd etl-course && git pull && cd starter/etl-s21
-make list-failures      # bad_file, late_data, failed_task, slow_job
-```
+== attendance 3
+Open your Lab 6 folder. Make sure `03_incremental` runs end to end with **Run all** on a fresh cluster: today it becomes a scheduled job.
 
 == homework
 sub: Post-class items from Lecture 20
-[] Data contract with an automated check suite
-[] R6 Ch. 5
-> Whose gate stopped Gold on 5 March? That was the pipeline protecting finance. Today: how would you have known at 2 AM?
+[] Rerun-safety test with row count and checksum
+[] Late-data handling: Gold rebuilt for affected dates
+[] R3 Ch. 5
+> Whose append version doubled the rows? That is why we never schedule an append.
+
+== story nightoffice | Who pressed the button on Sunday?
+where: Monday, 9 AM · nobody has Sunday's numbers
+Farah: Where is Sunday?
+Kabir: I run the notebook every morning... but Sunday was my cousin's wedding.
+Farah: So our revenue depends on your cousin?
+Meera: Not after today. The job will run itself, and the right people will have the right keys.
+> Scheduling and access: the boring parts that save weekends.
 
 == statement
-If the first person to notice a broken pipeline is the *CEO*, you do not have observability.
+A pipeline that only runs when *you* press the button is a notebook, not a pipeline.
 
-== slide Monitoring against observability
-| Monitoring | Observability |
-| Did the job succeed? | Is the data right, and if not, why? |
-| Known failure checks | Signals that let you ask new questions |
-| Task states, CPU, memory | plus row counts, freshness, distributions, lineage |
-| Tells you something broke | Helps you find where and what |
-> R5 Ch. 4: data observability watches the data itself, not only the jobs that move it.
+== section Scheduling jobs and dependencies
 
-== section Logs and metrics for health and freshness
 
-== slide The five signals of data health
-| Signal | Question | BazaarKart metric |
-| Freshness | is it up to date? | hours since max `order_ts` in Gold |
-| Volume | is the amount normal? | rows loaded today vs 7-day average |
-| Schema | did the structure change? | columns and types vs the contract |
-| Distribution | do values look normal? | share of null city, mean order amount |
-| Lineage | what is affected? | downstream tables of a failed one |
+== real assembly | A factory line works by dependencies
+Paint only after the body is welded = Task depends on the previous task
+Doors and seats made side by side = Parallel tasks
+Welding stops, painting does not start = Downstream tasks are skipped
+Repair one station, continue from there = Repair run
+> A clock does not know if the welding is finished. A dependency does.
 
-== slide Emit metrics from every run
-```python sm
-def record_run_metrics(table, ds, df, started):
-    m = df.agg(F.count("*").alias("rows"),
-               F.max("order_ts").alias("max_ts"),
-               F.avg("amount").alias("avg_amount"),
-               F.avg(F.col("city").isNull().cast("int")).alias("null_city_share")).first()
-    (spark.createDataFrame([(table, ds, m.rows, m.max_ts, m.avg_amount,
-                             m.null_city_share, time.time() - started)],
-        "table string, run_date string, rows long, max_ts timestamp, avg_amount double, null_city_share double, seconds double")
-     .write.mode("append").saveAsTable("bazaarkart.ops.pipeline_metrics"))
-```
-~ One small row per table per run. A month of history answers "is today normal?".
-
-== slide Structured logs
-### Hard to search
+== def Databricks job
+A scheduled or triggered unit of work made of one or more tasks with dependencies. Each run gets its own compute, logs and run history.
 ```text
-done!!
-loaded stuff for today, looks ok
-ERROR something failed
+Job: bazaarkart_daily
+  task 1: ingest_bronze      (notebook)
+  task 2: build_silver       (notebook)   depends on 1
+  task 3: build_gold         (notebook)   depends on 2
+  task 4: quality_report     (SQL)        depends on 3
 ```
-### Easy to search
-```text xs
-02:14:09 INFO  stage=silver run_date=2026-03-04 rows_in=7143 rows_out=7102 quarantined=41
-02:14:10 ERROR stage=gold   run_date=2026-03-04 error=AnalysisException msg="amount not found"
-```
-> Every log line says which stage, which date and what numbers. Then "grep run_date=2026-03-04" tells the whole story of one day.
+= Schedule: every day 02:00 IST. Compute: job cluster.
 
-== def Freshness check
-A check that the newest data in a table is recent enough for its consumers, run on a schedule separate from the pipeline itself.
-```sql
-SELECT DATEDIFF(current_date(), MAX(order_date)) AS days_behind
-FROM bazaarkart.gold.daily_city_revenue;
--- alert if days_behind > 1 at 06:00
+== slide The daily job as a graph
+flow: ingest_bronze > build_silver > build_gold_city, build_gold_category > quality_report
+- A task starts only when all tasks it depends on succeed
+- Independent tasks (the two Gold tables) run in parallel
+- If `build_silver` fails, downstream tasks are skipped, not run on stale data
+
+== mcq q1
+Two Gold tasks both depend only on `build_silver`. How do they run?
+opt: Before build_silver
+opt: One after the other, in alphabetical order
+opt: Only if the first Gold task fails
+opt: In parallel, after build_silver succeeds
+ans: D | Tasks with satisfied dependencies run concurrently.
+
+== slide Task types
+| Type | Use |
+| Notebook | most of our pipeline steps |
+| Python script or wheel | code kept in a package with tests |
+| SQL | queries, refreshes, alerts on a SQL warehouse |
+| Pipeline | a Lakeflow declarative pipeline |
+| Run job | call another job as a task |
+| If/else, for each | branch or loop inside a job |
+
+== slide Parameters
+```json sm
+{
+  "name": "bazaarkart_daily",
+  "parameters": [{"name": "run_date", "default": "{{job.start_time.iso_date}}"}],
+  "tasks": [
+    {"task_key": "build_silver",
+     "notebook_task": {"notebook_path": "/Repos/etl/pipeline/02_silver",
+                       "base_parameters": {"run_date": "{{job.parameters.run_date}}"}},
+     "depends_on": [{"task_key": "ingest_bronze"}]}
+  ]
+}
 ```
-= It catches the failure the pipeline cannot report: the pipeline that never started.
+~ The notebook reads `run_date` with `dbutils.widgets.get`. One job definition runs any date.
+
+== slide Retries, timeouts and alerts
+| Setting | Our choice | Why |
+| Retries per task | 2, 5 minutes apart | ride out a brief storage or network error |
+| Timeout per task | 60 minutes | a hung task should fail, not run all day |
+| Max concurrent runs | 1 | two runs writing Silver at once is asking for trouble |
+| Email or Slack on failure | yes | someone must know before the 10 AM meeting |
+> Retries are only safe because every task is idempotent (Lecture 20).
+
+== mcq q2
+Why set max concurrent runs to 1 for the daily job?
+opt: It is cheaper
+opt: Two overlapping runs could write the same tables at once and interfere
+opt: Databricks requires it
+opt: To disable retries
+ans: B | One run at a time keeps writes to shared tables orderly.
 
 == key
-A failed task alerts you. A pipeline that silently did not run, or ran on empty input and "succeeded", does not. Freshness and volume checks catch those.
-
-== section Alerts, retries and recovery
-
-== slide Good alerts
-| Bad alert | Good alert |
-| "DAG failed" | "build_silver failed for 2026-03-04: AnalysisException amount not found. Log: link. Runbook: link" |
-| sent to a list of 40 people | sent to the on-call engineer and the team channel |
-| fires every night for a known warning | fires only on things someone must act on |
-| no severity | P1: finance Gold stale at 06:00; P3: quarantine above 1 percent |
-> Every alert should say what broke, for which date, how bad it is, and where to start.
-
-== slide From failure to recovery
-1. **Detect**: alert from a failed task, a freshness check or a volume check
-2. **Triage**: which stage, which date, what error, what is affected downstream (lineage)
-3. **Contain**: stop or pause downstream publishing if needed; tell consumers
-4. **Fix**: code, data, configuration or the source
-5. **Recover**: clear and rerun from the failed stage for the affected dates
-6. **Learn**: write the incident report; add a check that would have caught it sooner
-
-== def Runbook
-A short document for one known failure: how to recognise it, how to confirm it, the exact steps to recover, and who to tell. Written in calm daylight for use at 2 AM.
-```text
-Runbook: Silver fails with "column not found"
-Symptom: build_silver failed; error AnalysisException ... not found
-Confirm: compare Bronze columns for run_date with contracts/orders_events.yaml
-Recover: 1. Contact owner (contract). 2. Add mapping or wait for fix.
-         3. Clear build_silver with downstream for affected dates.
-Tell:    #bk-data, finance-analytics if Gold delayed past 06:00
-```
+Put each stage in its own task. Then a failure tells you which stage broke, a repair run reruns only the failed task and what follows, and independent work runs in parallel.
 
 == watch
-Recovering by hand-editing tables ("I just ran an UPDATE in Gold") leaves no trace and is overwritten by the next run. Recover by rerunning the pipeline for the affected dates, so the fix is in the code and the history.
+Repair runs rerun failed tasks with the same parameters. If a task appends, the repair duplicates data. Make tasks idempotent before you rely on retries and repairs.
 
-== quiz mid 5 2
+== recap
+? Explain | Why should Gold tasks depend on the Silver task instead of just running at 03:00?
+! A time does not guarantee Silver finished or succeeded. A dependency runs Gold only after Silver succeeds, and skips it otherwise.
+? Apply | The job failed in `build_gold_category`. What does a repair run execute?
+! Only `build_gold_category` and the tasks that depend on it (`quality_report`). Successful tasks are not rerun.
 
-== qa q1
-The DAG did not run at all last night because the scheduler was down. Which check catches it?
-opt: A task failure alert
-opt: A freshness check on Gold, scheduled separately
-opt: A Spark UI metric
-opt: A schema check
-ans: B | No task ran, so no task can fail. Freshness sees the missing day.
+== section Unity Catalog basics
 
-== qa q2
-Which alert is most useful?
-opt: "Pipeline failed"
-opt: "build_gold failed for 2026-03-04: KeyError city. Log and runbook links."
-opt: An email to everyone in the company
-opt: A daily "all good" message
-ans: B | It says what, when, the error and where to start.
 
-== section Diagnosing failures from history
+== real keycard | A hotel key opens only your room
+Main gate = USE CATALOG
+Your floor = USE SCHEMA
+Your room = SELECT on the table
+Housekeeping has a different key = Service group with MODIFY
+> The room key is useless if you cannot enter the building.
 
-== slide Where the evidence lives
-| Evidence | Where |
-| Which task failed, when, how many tries | Airflow grid view and task logs |
-| Spark errors, slow stages, skew | Databricks run page and Spark UI |
-| What the table looked like before | Delta `DESCRIBE HISTORY` and time travel |
-| What normal looks like | `ops.pipeline_metrics` over the last 30 days |
-| What is downstream | Unity Catalog lineage |
-
-== slide Reading run history
-| run_date | rows | max_ts | null_city_share | seconds |
-| 2026-03-01 | 7,021 | 03-01 23:59 | 0.008 | 412 |
-| 2026-03-02 | 6,988 | 03-02 23:58 | 0.009 | 398 |
-| 2026-03-03 | 7,143 | 03-03 23:59 | 0.008 | 405 |
-| 2026-03-04 | 2,310 | 03-04 11:02 | 0.007 | 160 |
-> 4 March succeeded, but with a third of the rows and nothing after 11 AM. A file arrived late. Success is not the same as correct.
-
-== predict What happened on this day?
+== def Unity Catalog
+Databricks' governance layer: one place to define catalogs, schemas and tables, who may use them, and how data flows between them, across all workspaces of an account.
 ```text
-run_date 2026-03-06: rows 7,090 (normal), seconds 2,940 (7x normal)
-Spark UI: one task in the join stage ran 41 minutes; median 9 s
+metastore (one per region)
+  catalog: bazaarkart
+    schema: bronze  -> tables, volumes
+    schema: silver  -> tables, views
+    schema: gold    -> tables, views
 ```
-= Data skew, not a failure
-Volume is normal; one task dominates. A seller or city spiked (a sale). Lecture 7 fixes apply; meanwhile the freshness alert at 06:00 tells you whether it is urgent.
+= Permissions granted at a level are inherited by everything inside it.
 
-== slide The incident report
-| Section | Content |
-| Summary | what happened, impact, duration, in three lines |
-| Timeline | detection, triage, fix, recovery, with times |
-| Root cause | the real cause, not the symptom |
-| Impact | which tables, dates and consumers |
-| What went well, what did not | including how long detection took |
-| Actions | checks, alerts or code changes, each with an owner |
-> Blameless: describe the system that allowed the failure, not the person who triggered it.
+== slide Privileges you will grant
+| Privilege | On | Lets you |
+| `USE CATALOG` | catalog | see inside the catalog (needed for anything) |
+| `USE SCHEMA` | schema | see inside the schema |
+| `SELECT` | table, view, schema | read |
+| `MODIFY` | table, schema | insert, update, delete, merge |
+| `CREATE TABLE` | schema | create tables in it |
+| `READ VOLUME`, `WRITE VOLUME` | volume | read or write files |
 
-== handson 26 Inject, detect, recover
-where: Lab 10, your pipeline DAG, `ops.pipeline_metrics`
-1. Add `record_run_metrics` at the end of Silver and Gold, and a separate freshness DAG that runs at 06:00.
-2. Run three normal days. Then inject `bad_file` for 2026-03-07, `late_data` for 2026-03-08 and `failed_task` for 2026-03-09.
-3. For each, write how you detected it (which alert or metric) and how long it took.
-4. Recover each by fixing and rerunning, never by editing tables.
-5. Pick one and write the incident report and runbook.
-@ Three detected and recovered failures, the metric or alert that caught each, and one incident report with a runbook.
+== mcq q3
+An analyst can see a table in Catalog Explorer but SELECT fails. They have SELECT on the table. What is missing?
+opt: MODIFY on the table
+opt: CREATE TABLE on the schema
+opt: A job cluster
+opt: USE CATALOG and USE SCHEMA on the containers
+ans: D | Reading requires USE on the catalog and schema as well as SELECT.
+
+== slide Granting access
+```sql
+GRANT USE CATALOG ON CATALOG bazaarkart TO `analysts`;
+GRANT USE SCHEMA ON SCHEMA bazaarkart.gold TO `analysts`;
+GRANT SELECT ON SCHEMA bazaarkart.gold TO `analysts`;
+
+GRANT USE SCHEMA, SELECT, MODIFY ON SCHEMA bazaarkart.silver TO `etl_service`;
+SHOW GRANTS ON SCHEMA bazaarkart.gold;
+REVOKE SELECT ON SCHEMA bazaarkart.gold FROM `interns`;
+```
+~ Grant to groups, not to individuals. People change teams; groups stay.
+
+== section Access control and lineage
+
+
+== slide A permissions matrix
+| Group | bronze | silver | gold | quarantine |
+| `etl_service` (the job) | read, write | read, write | read, write | write |
+| `data_engineers` | read | read | read | read |
+| `analysts` | | | read | |
+| `data_science` | | read | read | |
+| `finance_viewers` | | | read `daily_city_revenue` only | |
+> This matrix is part of the Lab 6 deliverable. Least privilege: start with nothing and grant what each group needs.
+
+== slide Protecting personal data
+- Customer phone and email live in Silver `customers`; analysts never need them
+- Publish a view without those columns, grant analysts the view, not the table
+```sql
+CREATE VIEW bazaarkart.gold.v_customers AS
+SELECT customer_id, city, tier, signup_date FROM bazaarkart.silver.customers;
+GRANT SELECT ON VIEW bazaarkart.gold.v_customers TO `analysts`;
+```
+~ Unity Catalog also supports row filters and column masks for finer control.
+
+== mcq q4
+How do you give analysts customer data without phone numbers?
+opt: Create a view without the personal columns and grant SELECT on the view
+opt: Email them a CSV
+opt: Grant SELECT on the customers table and ask them not to look
+opt: Delete the phone column from Silver
+ans: A | A view exposes only what is needed; the base table stays restricted.
+
+== def Data lineage
+A record of which tables and columns were read to produce which others, captured automatically from the queries that ran.
+```text
+bronze.orders -> silver.orders_clean -> gold.daily_city_revenue
+                                     -> gold.customer_features
+```
+= Catalog Explorer, Lineage tab: upstream and downstream tables, and the notebooks and jobs that wrote them.
+
+== slide What lineage is for
+- **Impact analysis**: before changing `silver.orders_clean`, see every table and dashboard downstream
+- **Root cause**: a Gold number is wrong; walk upstream to the step that broke
+- **Compliance**: show where customer data flows, and who reads it
+- **Cleanup**: find tables nobody reads any more
+> Lineage is captured only for work run through Unity Catalog tables. Files read by path outside volumes break the chain.
+
+== mcq q5
+What does lineage help you answer before changing a Silver column?
+opt: How fast the table is
+opt: How many files the table has
+opt: Which downstream tables, jobs and dashboards use it
+opt: Who created the cluster
+ans: C | Impact analysis is the main use of lineage.
+
+== handson 12 Schedule Lab 6 and lock it down
+where: Workflows, then Catalog Explorer · start in class, finish at home
+1. Split your Lab 6 notebook into three: `01_bronze`, `02_silver`, `03_gold`, each reading `run_date`.
+2. Create job `bazaarkart_daily_<you>` with three dependent tasks on a job cluster, 2 retries, 60-minute timeout.
+3. Run it now. Then run it again for `run_date = 2026-03-04` and check the rerun leaves Silver unchanged.
+4. Grant `analysts` read on your Gold schema only. Grant `data_science` read on Silver and Gold.
+5. Open the Lineage tab for your Gold table. Screenshot the graph.
+@ A successful run, a rerun with the same counts, a grants table and a lineage screenshot.
 answers: Appendix A2
 
 == checkpoint Checkpoint 1
-? Think | `late_data` did not fail any task. How did you catch it, and what would have caught it sooner?
-! The volume metric showed a third of normal rows and max_ts stopped at 11 AM. A volume check with a threshold (stop below 70 percent of the 7-day average) at the Silver gate would have caught it at 2 AM.
-
-== section Kafka preview
-
-== slide A demonstration next lecture
-Some BazaarKart questions cannot wait for 2 AM: the Diwali live counter, fraud checks, low-stock alerts.
-- Lab 10 also includes a Kafka demonstration: a producer writing order events and a consumer group reading them
-- We watch partitions and offsets move
-> Next lecture explains what you will see, and when streaming is worth its cost.
+? Think | An analyst asks for SELECT on all of Silver "to explore". What do you ask before granting?
+! Which question they need to answer, and whether a Gold table or a view would serve it. Silver may hold personal data and unstable columns. Grant the narrowest object that answers the question.
 
 == takeaways
-Observe the data, not just the jobs: freshness, volume, schema, distribution, lineage.
-Emit a metrics row and structured logs from every run; history tells you what normal looks like.
-Alerts must say what broke, for which date, how bad, and where to start; freshness checks catch pipelines that never ran.
-Recover by rerunning from the failed stage, then write a blameless incident report and a runbook.
+A Databricks job is a graph of tasks with dependencies, parameters, retries, timeouts and alerts.
+Split stages into tasks so failures are located and repair runs redo only what failed.
+Unity Catalog grants privileges on catalog, schema, table and view levels, inherited downward; grant to groups.
+Lineage shows upstream and downstream tables for impact analysis and debugging.
 
 == statement
-Next lecture: when batch is too slow. *Streaming concepts with Kafka*.
-
-== quiz end 8 3
-
-== qa q3
-A run succeeded with 30 percent of the normal row count. What is the right reading?
-opt: All good: the run succeeded
-opt: Likely missing or late input; investigate before trusting Gold
-opt: Spark dropped rows
-opt: The cluster was too small
-ans: B | Volume anomalies on a green run are a classic silent failure.
-
-== qa q4
-How should a wrong Gold number for one date be fixed?
-opt: UPDATE the Gold row by hand
-opt: Fix the cause and rerun the pipeline from the failed stage for that date
-opt: Delete Gold
-opt: Wait for the next run
-ans: B | The fix lives in code and history, and reruns are idempotent.
-
-== qa q5
-What makes an incident report blameless?
-opt: It has no timeline
-opt: It focuses on the system conditions that allowed the failure, not on who triggered it
-opt: It is never shared
-opt: It lists no actions
-ans: B | Blameless reports find system fixes and keep people honest.
+Next lecture: where the files actually live. *Cloud storage and AWS S3*.
 
 == explore
-+ Data Quality Fundamentals Ch. 4 | Monitoring and anomaly detection for data pipelines: the five pillars.
-+ Data Pipelines with Apache Airflow Ch. 15 | Operating Airflow in production: logging, metrics, alerting.
-+ Google SRE book, postmortem culture | How blameless postmortems work. | https://sre.google/sre-book/postmortem-culture/
++ DE Associate Study Guide Ch. 6 and 8 | Production pipelines with jobs, and governance with Unity Catalog.
++ Delta Lake: The Definitive Guide Ch. 13 | Metadata management, data flow and lineage.
++ Unity Catalog privileges | The full privilege list and inheritance rules. | https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/
 
 == thanks
-- Incident report and runbook for one failure scenario (40 min)
-- Capstone proposal: use case, data sources and architecture, one page, due before Lecture 23
-- Read R5 Ch. 4 (25 min)
-next: Lecture 22: streaming concepts with Kafka.
+- Lab 6 deliverables: rerun-safety test and a permissions matrix for the case-study tables (30 min)
+- Read T3 Ch. 13 (20 min)
+next: Lecture 22: Cloud data architecture.
 
 == appendix
 
-== slide A1. Incident report template
-```text
-Title:        Silver orders missing 70% of rows for 2026-03-08
-Severity:     P2 (finance Gold wrong for one day, fixed before 10 AM)
-Detected:     06:00 volume alert;  Resolved: 08:40
-Root cause:   source file for afternoon orders landed at 05:10, after the 02:00 run
-Impact:       gold.daily_city_revenue for 03-08 under-reported by 68%
-Actions:      [ ] volume gate at Silver (owner: A)   [ ] sensor waits for _SUCCESS (owner: B)
-```
 
-== slide A2. Check values for Lab 10
-| Failure | Expected detection |
-| bad_file (2026-03-07) | Bronze schema check fails, task alert |
-| late_data (2026-03-08) | volume metric at 33 percent; freshness at 06:00 shows max_ts 11:02 |
-| failed_task (2026-03-09) | task failure alert after retries |
+== slide A1. Job settings checklist
+| Setting | Value |
+| Compute | job cluster, latest LTS runtime |
+| Schedule | cron `0 0 2 * * ?`, timezone Asia/Kolkata |
+| Retries | 2, with 5-minute interval |
+| Timeout | 60 minutes per task |
+| Concurrency | max 1 run |
+| Notifications | on failure to the team email or Slack |
 
-== slide A3. Freshness DAG
-```python sm
-@dag(schedule="0 6 * * *", start_date=pendulum.datetime(2026, 3, 1, tz="Asia/Kolkata"), catchup=False)
-def bazaarkart_freshness():
-    DatabricksSqlOperator(
-        task_id="gold_is_fresh",
-        sql="SELECT assert_true(MAX(order_date) >= date_sub(current_date(), 1)) "
-            "FROM bazaarkart.gold.daily_city_revenue",
-        on_failure_callback=page_on_call)
-bazaarkart_freshness()
+== slide A2. Check values for the hands-on
+| Item | Value |
+| Tasks in the job | 3 |
+| Silver rows after run for 2026-03-04 | 51,445 |
+| Silver rows after rerun | 51,445 |
+| Grants on gold for analysts | USE SCHEMA, SELECT |
+
+== slide A3. Jobs from the command line
+```bash
+databricks jobs list
+databricks jobs run-now --job-id 123456 --json '{"job_parameters": {"run_date": "2026-03-04"}}'
+databricks jobs get-run --run-id 7890
 ```
+~ The Databricks CLI and REST API are how Airflow will trigger these jobs in Lecture 27.
 
 === worksheet
-sub: Inject, detect, recover
-starter: Starter files: `starter/etl-s21/`: `Makefile` with the failure injector, `freshness_dag.py`, notebook `06_metrics`.
+sub: Scheduling and governing the daily pipeline
+starter: Starter: your Lab 6 notebooks, Workflows and Catalog Explorer in the course workspace.
 
-## Part 1. Signals
-| Signal | Metric you emit | Threshold for an alert |
-| Freshness | | |
-| Volume | | |
-| Schema | | |
-| Distribution | | |
+## Part 1. Design the job
+Draw the task graph for the daily job, with the dependencies.
+ex 3 | 1.1 (3 min) Your task graph: boxes for tasks, arrows for dependencies. Mark which tasks run in parallel.
+| Setting | Your value | Why |
+| Retries | | |
+| Timeout | | |
+| Max concurrent runs | | |
 
-## Part 2. Run history
-Fill from `ops.pipeline_metrics` after three normal days and three injected failures.
-| run_date | rows | max_ts | null_city_share | seconds | Normal? |
-| | | | | | |
-| | | | | | |
-| | | | | | |
-| | | | | | |
-| | | | | | |
-| | | | | | |
+## Part 2. Run it
+| Run | run_date | Status | Silver rows after |
+| 1 | | | |
+| 2 (rerun) | | | |
+check | The rerun leaves Silver with the same row count.
+ex 2 | 2.1 (2 min) Kill the Silver task halfway (cancel it) and use Repair run. Which tasks ran?
 
-## Part 3. Detect and recover
-| Failure | How you detected it | Time to detect | How you recovered |
-| bad_file | | | |
-| late_data | | | |
-| failed_task | | | |
-check | All three recovered by rerunning, with no manual table edits.
+## Part 3. Permissions matrix
+| Group | bronze | silver | gold | quarantine |
+| `etl_service` | | | | |
+| `data_engineers` | | | | |
+| `analysts` | | | | |
+| `data_science` | | | | |
+ex 2 | 3.1 (2 min) The GRANT statements for `analysts`:
 
-## Part 4. Incident report and runbook
-ex 6 | 4.1 (8 min) Incident report for one failure: summary, timeline, root cause, impact, actions with owners.
-ex 4 | 4.2 (5 min) Runbook for the same failure: symptom, how to confirm, recovery steps, who to tell.
+## Part 4. Lineage
+ex 2 | 4.1 (2 min) List every table upstream and downstream of `silver.orders_clean` from the Lineage tab.
 
 #### If you finish early
-ex 2 | 4.3 Add a volume gate at Silver that stops below 70 percent of the 7-day average. Rerun `late_data`. When is it caught now?
+ex 2 | 4.2 Create a view of customers without phone and email, and grant it to analysts. Show that SELECT on the base table fails for them.
 
 #### Final check
 exlist
-1. The five signals of data health, with one BazaarKart metric each:
-2. What makes an alert actionable:
-3. The six steps from detection to learning:
+1. Why each stage is a separate task in the job:
+2. The privileges a group needs to read one Gold table:
+3. One question lineage answers that would be hard without it:
 
 ## Notes
-- Freshness, volume, schema, distribution, lineage.
-- One metrics row per table per run; structured logs with stage and run_date.
-- Freshness checks run separately from the pipeline, so they catch runs that never happened.
-- Recover by rerunning; write blameless incident reports and runbooks.
+- Jobs: tasks with `depends_on`, parameters, retries, timeouts, notifications. Production uses job compute.
+- Repair runs rerun failed tasks and their dependents only.
+- Unity Catalog: `USE CATALOG`, `USE SCHEMA`, then `SELECT` or `MODIFY`. Grant to groups.
+- Lineage tab: upstream and downstream tables, notebooks and jobs.

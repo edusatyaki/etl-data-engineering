@@ -1,6 +1,6 @@
 # ETL and Data Engineering
 
-Lecture slides and worksheets for the 12-week ETL and Data Engineering course (B.Tech CS & DS): 24 lectures, each with a slide deck, a printable worksheet and a worksheet PDF. Every lecture uses the same running case, BazaarKart, an online retail store.
+Lecture slides and worksheets for the ETL and Data Engineering course (B.Tech CS & DS): 36 lectures of 60 minutes, one class a week, each with a slide deck, a printable worksheet and a worksheet PDF. Every lecture uses the same running case, BazaarKart, an online retail store, and the same cast of (fictional) people who work there.
 
 Open `index.html` to browse all lectures. Each lecture has a Slides tab and a Worksheet tab.
 
@@ -8,13 +8,16 @@ Open `index.html` to browse all lectures. Each lecture has a Slides tab and a Wo
 
 - Right arrow, Space or a click: next step or slide. Left arrow: back.
 - `O`: overview of all slides. `F`: full screen.
-- Answers on recap, quiz and prediction slides show on the next click.
+- Answers on recap and prediction slides show on the next click.
+- Five timed questions per lecture: the slide counts down 10 seconds, then moves to the answer. Pick with a click, `A` to `D` or `1` to `4`. `P` pauses, and there are buttons for +10 seconds and for showing the answer early.
 
 ## Folder layout (source)
 
 ```
 sessions/sNN.txt   content of lecture NN: slides, then the worksheet after "=== worksheet"
 engine/            deck.css, deck.js, worksheet.css, hub.html, fonts
+engine/photos/     real-life photos and credits.json (author, licence, source)
+people.py          the cast and their drawn avatars
 build.py           turns the session files into the site in dist/
 ```
 
@@ -26,6 +29,18 @@ python3 build.py --pdf    # also worksheet.pdf for every lecture (needs Google C
 ```
 
 Each build clears `dist/` and builds it again, so run with `--pdf` before publishing or the PDFs will be missing.
+
+Class length, classes per week, seconds per question and the mid-sem position are constants at the top of `build.py`.
+
+## Slide types for scenarios and questions
+
+```
+== story PHOTO | Title        scene with a photo and a dialogue between the cast
+== real PHOTO | Title         photo with a real life to data engineering mapping
+== mcq ...                    timed question; the answer slide is added automatically
+```
+
+Photos come from Wikimedia Commons under open licences. The credit is on each slide and on `credits.html`.
 
 ## Publish on GitHub Pages
 

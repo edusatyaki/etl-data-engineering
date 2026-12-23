@@ -1,265 +1,242 @@
-title: Cloud data architecture
+title: Delta Lake: the transaction log and schemas
 lecture: 15
-week: 8
-co: CO4
-reading: T1 Ch. 4; T1 Ch. 6
+co: CO3
+reading: T2 Ch. 9; T3 Ch. 3
 
-== attendance 10
-Sign in to the AWS console with the course account (or your own free-tier account). Open S3 and check you can see the bucket list. Do not create anything yet.
+== attendance 3
+Open `starter/etl-s11/delta_basics` in the workspace and attach it to the lab cluster. Run the first cell: it creates your schema for Lab 5.
 
 == homework
 sub: Post-class items from Lecture 14
-[] Lab 6: scheduled job, rerun-safety test
-[] Permissions matrix for the case-study tables
-[] T3 Ch. 13
-> Who granted SELECT on all of Silver to analysts? We talk about why that is risky today.
+[] Storage-layout decision note with measurements
+[] T3 Ch. 1
+> Which layout did you choose, and which number convinced you?
+
+== story meeting | A total that never existed
+where: Tuesday, 6 AM · two jobs, one table
+Farah: At 6:00 revenue was 41 lakh. At 6:05 it was 58 lakh. At 6:10, 41 again.
+Kabir: Another job was writing the same folder. You read it halfway.
+Farah: So I reported a number that never existed?
+Meera: Yes. Files alone cannot tell you when a write is finished. We need a log.
+> Meet the file that tells every reader the truth.
 
 == statement
-In the cloud, the data *stays put* and the compute comes and goes.
+A Delta table is Parquet files plus a *log* that tells every reader the truth.
 
-== section Separating storage from compute
+== slide The problem from Lecture 14, made concrete
+Two BazaarKart jobs write `silver/orders_clean` at the same time:
+- Job A is halfway through writing 40 new files when it crashes
+- Job B starts reading: it sees 17 of Job A's files and the old ones
+- An analyst runs `SUM(amount)` and gets a number that never existed
+> With plain Parquet there is no way to tell which files belong to a finished write. Delta records it.
 
-== slide The old way: storage and compute together
-- Hadoop clusters stored data (HDFS) on the same machines that processed it
-- To store more, you bought more machines, even if CPUs sat idle
-- To process faster, you bought more machines, and had to rebalance the data
-- Turning the cluster off meant losing access to the data
-> BazaarKart's data grows 60 GB a month; its heavy processing happens 2 hours a night. Paying for both all day is wasteful.
+== section The transaction log
 
-== slide The cloud way: separate them
-flow: Spark job cluster, Databricks SQL warehouse, Airflow worker > Network > Object storage::S3 · ADLS · GCS
-| | Storage | Compute |
-| Lifetime | permanent | minutes to hours |
-| Scales by | bytes stored | cores and memory while running |
-| Pay for | GB per month | per second or hour of running |
-| Shared by | every engine and team | one job or one team |
+
+== real ledger | The shop's account book never lies
+Goods on the shelf = Parquet data files
+Every entry written in order = Commits in _delta_log
+Not in the book means it did not happen = Uncommitted files are invisible
+Never tear a page, add a correction = Files are never edited, only added or removed
+> To know the truth, read the book, not the shelf.
+
+== def Delta transaction log
+A folder named `_delta_log` next to the data files. Each commit adds one JSON file listing the data files added and removed. The current table is the result of replaying the log.
+```text
+orders_clean/
+  _delta_log/
+    00000000000000000000.json   <- create table, add 8 files
+    00000000000000000001.json   <- append, add 2 files
+    00000000000000000002.json   <- update, remove 1 file, add 1 file
+  part-0000....parquet ...
+```
+= A reader sees a file only if a committed log entry added it and none removed it.
+
+== slide What a commit looks like
+```json sm
+{"commitInfo": {"operation": "WRITE", "operationParameters": {"mode": "Append"}}}
+{"add": {"path": "part-00008-1f2a.snappy.parquet", "size": 10485760,
+         "stats": "{\"numRecords\":52000,\"minValues\":{\"order_date\":\"2026-03-03\"}}",
+         "dataChange": true}}
+{"add": {"path": "part-00009-9c4b.snappy.parquet", "size": 9961472, "dataChange": true}}
+```
+~ Every 10 commits Delta writes a Parquet checkpoint of the log so readers do not replay thousands of JSON files.
+
+== mcq q1
+Where does Delta record which Parquet files belong to the current table?
+opt: In the `_delta_log` folder
+opt: In the Spark driver memory
+opt: In the file names
+opt: In each Parquet footer
+ans: A | The transaction log is the source of truth.
+
+== slide ACID on files
+| Property | How Delta provides it |
+| Atomicity | a commit file appears completely or not at all; a crashed write leaves files nobody references |
+| Consistency | schema and constraints are checked before the commit |
+| Isolation | readers use a snapshot (one log version); writers use optimistic concurrency |
+| Durability | data and log are on durable object storage |
+
+== mcq q2
+A write crashes halfway. What do readers of the Delta table see?
+opt: An empty table
+opt: The table as it was before the write
+opt: Half of the new data
+opt: An error for every query
+ans: B | No commit, no change. The half-written files are never referenced.
 
 == key
-Separation means many engines can read one copy of the data, compute can be sized per job and shut down after, and storage grows without buying servers. The cost is that every read crosses the network.
+Writers never change existing Parquet files. They write new files and commit a log entry that adds the new ones and removes the old ones. That is why updates, deletes and time travel are possible on immutable files.
 
-== slide What the separation buys BazaarKart
-| Workload | Compute | Runs |
-| Nightly Silver and Gold | job cluster, 8 workers | 2 hours a night |
-| Analyst SQL | SQL warehouse, auto-stop 10 min | office hours |
-| Returns model training | GPU cluster | weekly, 3 hours |
-| Diwali live view | small streaming cluster | sale week only |
-> All four read the same tables in S3. None of them needs the others to be running.
-
-== watch
-Separate storage makes egress and request costs matter. Reading S3 from compute in another region, or another cloud, adds transfer fees and latency. Keep compute in the same region as the bucket.
-
-== section Object storage in a data lake
-
-== def Object storage
-A storage service that keeps data as objects (bytes plus metadata) in buckets, addressed by a key. It is cheap, very durable and scales without limits, but you cannot edit part of an object or rename a folder cheaply.
+== predict What does the reader see?
 ```text
-s3://bazaarkart-lake/raw/orders/order_date=2026-03-03/part-0001.json
-     bucket          key ------------------------------------------>
+Version 4: table has files f1..f8
+Job A writes f9, f10, f11 and crashes before committing version 5
+A reader queries the table now
 ```
-= S3 is designed for 99.999999999 percent (11 nines) durability.
+= Files f1 to f8, version 4
+f9 to f11 exist on storage but no committed log entry adds them, so they are invisible. VACUUM cleans them up later.
 
-== slide Object storage against a file system
-| | Local or network file system | Object storage |
-| Folders | real directories | only a prefix in the key |
-| Rename a folder | instant | copy every object, then delete |
-| Edit part of a file | yes | no: write the whole object again |
-| Listing a million files | fast | slow, paginated |
-| Capacity | fixed by disks | practically unlimited |
-| Cost per TB-month | high | low |
+== section Creating and writing Delta tables
 
-== slide Why table formats matter here
-- No atomic rename on object storage means "write to temp, rename" commits are unsafe
-- Delta's log commits by writing one new log file, which object stores do atomically
-- Listing thousands of files is slow; Delta reads the file list from the log instead
-- Immutable objects suit Delta's "never edit, add new files" design
-> The lakehouse table formats were designed around object storage limits.
 
-== slide Zones in the lake
-stack: Curated::Gold tables · consumers read here | Processed::Silver tables · clean Delta | Raw::Bronze · exact copies of source data | Landing::files as sources drop them
-| Zone | Prefix | Format | Retention |
-| Landing | `s3://bazaarkart-landing/` | CSV, JSON as sent | 7 days |
-| Raw | `s3://bazaarkart-lake/raw/` | Delta (Bronze) | years |
-| Processed | `s3://bazaarkart-lake/silver/` | Delta | years |
-| Curated | `s3://bazaarkart-lake/gold/` | Delta | as consumers need |
-
-== quiz mid 5 2
-
-== qa q1
-Why is renaming a "folder" slow on S3?
-opt: S3 encrypts folders
-opt: Folders are only key prefixes, so every object must be copied to a new key and deleted
-opt: S3 has a limit of 10 folders
-opt: Renames need a Spark cluster
-ans: B | There are no real directories in object storage.
-
-== qa q2
-Which is a benefit of separating storage from compute?
-opt: Reads never cross the network
-opt: Many engines can share one copy of the data, and compute can be shut down when idle
-opt: Storage becomes more expensive but faster
-opt: Data is deleted when the cluster stops
-ans: B | Independent scaling and shared storage are the point.
-
-== section Connecting storage to Spark and Databricks
-
-== slide Spark reads S3 through a connector
+== slide Create, write, read
 ```python
-# open-source Spark with the hadoop-aws (s3a) connector
-spark = (SparkSession.builder
-  .config("spark.hadoop.fs.s3a.aws.credentials.provider",
-          "com.amazonaws.auth.InstanceProfileCredentialsProvider")
-  .getOrCreate())
-orders = spark.read.json("s3a://bazaarkart-landing/orders/2026-03-03/")
+(orders_clean.write.format("delta")
+   .mode("overwrite")
+   .saveAsTable("bazaarkart.silver.orders_clean"))
 ```
-~ `s3a://` is the Hadoop connector scheme. On EMR and Databricks, `s3://` paths work directly.
-
-== slide Databricks and S3 with Unity Catalog
-flow: IAM role::trusts Databricks > Storage credential::wraps the role > External location::s3 path + credential > Tables and volumes
 ```sql
-CREATE EXTERNAL LOCATION bk_lake
-  URL 's3://bazaarkart-lake/'
-  WITH (STORAGE CREDENTIAL bk_lake_role);
-GRANT READ FILES, WRITE FILES ON EXTERNAL LOCATION bk_lake TO `etl_service`;
+CREATE TABLE IF NOT EXISTS bazaarkart.silver.orders_clean (
+  order_id BIGINT, customer_id BIGINT, order_ts TIMESTAMP,
+  status STRING, city STRING, amount DOUBLE, order_date DATE)
+USING DELTA PARTITIONED BY (order_date);
+DESCRIBE DETAIL bazaarkart.silver.orders_clean;
 ```
-~ No access keys in notebooks: the credential is an IAM role that Databricks assumes.
+~ On Databricks, Delta is the default format: `saveAsTable` without `format` also creates Delta.
+
+== section Schema enforcement and evolution
+
+
+== real turnstile | The metro gate checks before you enter
+Valid card: the gate opens = Schema matches: write accepted
+Wrong card: the gate stays shut = Schema enforcement rejects
+Station adds a new pass type officially = Schema evolution with mergeSchema
+Leaving the gate open for everyone = mergeSchema turned on everywhere
+> It is better to stop one person at the gate than to search the whole train.
+
+== def Schema enforcement
+Delta rejects a write whose columns or types do not match the table schema, instead of silently writing incompatible files.
+```python
+bad = new_orders.withColumn("amount", F.col("amount").cast("string"))
+bad.write.format("delta").mode("append").saveAsTable("bazaarkart.silver.orders_clean")
+```
+= AnalysisException: Failed to merge fields 'amount' and 'amount'. Failed to merge incompatible data types DoubleType and StringType
+
+== slide What enforcement checks
+| Change in the new data | Default behaviour |
+| Extra column not in the table | rejected |
+| Missing column | allowed: filled with null |
+| Different type for a column | rejected, unless it is a safe widening you allow |
+| Column name differs only in case | rejected |
+> Enforcement is the reason one bad upstream file cannot poison the Silver table.
+
+== mcq q3
+A write fails with "Failed to merge incompatible data types DoubleType and StringType". What feature stopped it?
+opt: Time travel
+opt: Z-ordering
+opt: Schema enforcement
+opt: VACUUM
+ans: C | Delta rejected a type that does not match the table schema.
+
+== def Schema evolution
+Allowing a write to add new columns (and some type changes) to the table schema on purpose.
+```python
+(new_orders_with_coupon.write.format("delta")
+   .mode("append")
+   .option("mergeSchema", "true")
+   .saveAsTable("bazaarkart.silver.orders_clean"))
+```
+= The table gains a `coupon_code` column; old rows read it as null.
+
+== mcq q4
+The app team adds a new column on purpose. What do you use?
+opt: coalesce(1)
+opt: DROP TABLE
+opt: VACUUM
+opt: Schema evolution (mergeSchema)
+ans: D | mergeSchema adds the new column in the one job that expects it. Old rows read null.
 
 == watch
-Never paste AWS access keys into a notebook or commit them to Git. Bots scan public GitHub for keys within minutes, and the bill arrives before you notice. Use IAM roles, instance profiles or Unity Catalog storage credentials.
+Do not turn on `mergeSchema` everywhere "so writes never fail". Then a typo such as `ammount` adds a new column instead of failing, and the real column fills with nulls. Evolve on purpose, in the step that expects the change.
 
-== predict Where should this job run?
-```text
-Bucket: s3://bazaarkart-lake in ap-south-1 (Mumbai)
-Option A: Databricks workspace in ap-south-1
-Option B: Databricks workspace in us-east-1 (cheaper compute)
-Job reads 400 GB a night
-```
-= Option A
-Cross-region transfer is charged per GB and adds latency on every read. 400 GB a night across regions costs more than the compute saving.
+== mcq q5
+Why is mergeSchema not turned on for every write?
+opt: A typo in a column name would add a new column instead of failing
+opt: It disables time travel
+opt: It deletes old columns
+opt: It is slow
+ans: A | Enforcement exists to catch mistakes; evolve only on purpose.
 
-== handson 18 Sketch the cloud architecture
-where: `starter/etl-s15/architecture.md` (or paper), in pairs
-1. Draw the BazaarKart platform: sources, landing bucket, lake bucket with zones, Databricks compute, Airflow, consumers.
-2. Label each arrow with what moves and how often.
-3. For each compute box, write when it runs and when it is off.
-4. Mark where credentials live: which role reads which bucket.
-5. List the S3 prefixes for each zone with the partition columns.
-@ One diagram with every box labelled, arrows with frequencies, and a prefix list. This becomes the Lab 7 deliverable.
-answers: Appendix A2
+== recap
+? Explain | Why can a reader never see half of a Delta write?
+! Readers only see files that a committed log entry adds. Until the commit file is written, the new files are invisible.
+? Apply | The app team adds `coupon_code` to orders. What do you change so the Silver append works?
+! Append with `option("mergeSchema", "true")` in that job (or `ALTER TABLE ... ADD COLUMNS`), after checking the new column is expected.
 
-== checkpoint Checkpoint 1
-? Think | A teammate suggests one bucket for everything "to keep it simple". What would you split, and why?
-! Landing from the lake: different writers (external sources) and different retention (7 days). Separate buckets make it easy to give sources write-only access to landing and nothing else.
+== handson 8 Worksheet sprint
+where: today's worksheet, on paper, in pairs
+1. The log
+2. Enforcement and evolution
+@ Every table filled, and one answer you can explain to the next pair.
 
 == takeaways
-Cloud platforms keep data in object storage and spin compute up and down per workload.
-Object storage is cheap and durable but has no real folders, no partial edits and slow listings.
-Table formats like Delta commit through a log because object storage cannot rename atomically.
-Connect compute to storage with roles, never keys, and keep both in the same region.
-
-== statement
-Next lecture: S3 in detail. *Buckets, prefixes, layout and least-privilege access*.
-
-== quiz end 8 3
-
-== qa q3
-Which zone should external sources be allowed to write to?
-opt: Curated
-opt: Processed
-opt: Landing only
-opt: All zones
-ans: C | Sources drop files in landing; only the pipeline writes the lake zones.
-
-== qa q4
-How should a Databricks job get access to an S3 bucket?
-opt: Access keys in the notebook
-opt: An IAM role through a storage credential or instance profile
-opt: Make the bucket public
-opt: Email the files
-ans: B | Roles give temporary credentials without secrets in code.
-
-== qa q5
-Why does Delta read its file list from the log instead of listing S3?
-opt: Listing is not allowed on S3
-opt: Listing many objects is slow and does not show which files are committed
-opt: The log is encrypted
-opt: S3 deletes files after listing
-ans: B | The log is faster and is the source of truth for committed files.
+Delta adds a transaction log to Parquet files, giving atomic commits and snapshot reads.
+Schema enforcement blocks bad writes; schema evolution adds columns only when you ask.
 
 == explore
-+ Fundamentals of Data Engineering Ch. 4 | Choosing technologies: cost, separation of storage and compute, serverless.
-+ Fundamentals of Data Engineering Ch. 6 | Object storage, its consistency and why it underpins the lake.
-+ Databricks external locations | How Unity Catalog connects to S3 with storage credentials. | https://docs.databricks.com/aws/en/connect/unity-catalog/cloud-storage/
++ Learning Spark Ch. 9 | Building reliable data lakes: the problems Delta solves, with examples.
++ Delta Lake: The Definitive Guide Ch. 3 | Essential operations: create, merge, delete, history, optimize.
 
 == thanks
-- Finish the architecture diagram with prefixes and credentials (20 min)
-- Read T1 Ch. 4, the section on cost and separation (20 min)
-next: Lecture 16: AWS S3, data layout and access. Lab 7 builds the buckets.
+- Open `_delta_log` of one table and read two commit files (15 min)
+- Produce the schema enforcement error on purpose and save it (15 min)
+- Read T3 Ch. 3 (25 min)
+next: Lecture 16: Delta Lake: MERGE, time travel and housekeeping.
 
 == appendix
 
-== slide A1. Object storage services
-| Cloud | Service | URI scheme |
-| AWS | S3 | `s3://bucket/key` |
-| Azure | ADLS Gen2 | `abfss://container@account.dfs.core.windows.net/path` |
-| Google Cloud | Cloud Storage | `gs://bucket/key` |
 
-== slide A2. A model architecture
-flow: App DB · App events · Warehouse CSV > Landing bucket > Bronze · Silver · Gold::lake bucket > BI · ML · Apps
-| Compute | When it runs |
-| Databricks job cluster | 02:00 to 04:00 nightly |
-| SQL warehouse | 09:00 to 20:00, auto-stop |
-| Airflow scheduler | always on, small |
-
-== slide A3. Prefix plan
-```text
-s3://bazaarkart-landing/orders/ingest_date=2026-03-03/
-s3://bazaarkart-landing/clicks/ingest_date=2026-03-03/hour=09/
-s3://bazaarkart-lake/raw/orders/            (Delta, Bronze)
-s3://bazaarkart-lake/silver/orders_clean/   (Delta, partitioned by order_date)
-s3://bazaarkart-lake/gold/daily_city_revenue/
+== slide A1. Reading the log yourself
+```python
+log = spark.read.json(f"{table_location}/_delta_log/*.json")
+log.select("commitInfo.operation", "add.path", "remove.path").show(truncate=False)
 ```
+~ Use `DESCRIBE DETAIL` to get `table_location`.
 
 === worksheet
-sub: The BazaarKart cloud architecture
-starter: Starter files: `starter/etl-s15/architecture.md`. Use paper for the diagram if you prefer.
+sub: Delta tables for the retail case
+starter: Starter: workspace notebooks `starter/etl-s11/delta_basics` and `02_medallion`, files `updates_0304.csv`, `orders_bad_type.csv`, `orders_with_coupon.csv`.
 
-## Part 1. Storage and compute
-| Workload | Compute type | When it runs | Reads which zone |
-| Nightly Silver and Gold | job cluster | 02:00 to 04:00 | raw, processed |
-| Analyst SQL | | | |
-| Returns model training | | | |
-| Diwali live view | | | |
-ex 2 | 1.1 (2 min) One thing separation gives you and one thing it costs:
+## Part 1. The log
+ex 2 | 1.1 (2 min) A write crashed after writing 3 Parquet files but before its commit. Can a reader see those files? Why?
+| Version | Operation (from DESCRIBE HISTORY) | Files added | Files removed |
+| 0 | | | |
+| 1 | | | |
+| 2 | | | |
 
-## Part 2. Object storage
-| Operation | Cheap or expensive on S3 | Why |
-| Write a new object | | |
-| Rename a prefix with 10,000 objects | | |
-| Change one line inside an object | | |
-| List 1 million objects | | |
-
-## Part 3. Architecture diagram
-ex 6 | 3.1 (8 min) Draw the platform: sources, landing, lake zones, compute, Airflow, consumers. Label every arrow with what moves and how often. Mark where each role has access.
-check | Every compute box says when it is off.
-
-## Part 4. Prefixes
-| Zone | Bucket and prefix | Format | Partition columns | Retention |
-| Landing | | | | |
-| Raw | | | | |
-| Processed | | | | |
-| Curated | | | | |
-
-#### If you finish early
-ex 2 | 4.1 Estimate the monthly S3 storage cost for 3 years of orders as Delta (38 GB a year) at 0.025 USD per GB-month.
+## Part 2. Enforcement and evolution
+| Batch | Result of the append | Option you used |
+| `orders_bad_type.csv` | | none |
+| `orders_with_coupon.csv` | | |
+ex 2 | 2.1 (2 min) Copy the first line of the enforcement error:
+check | Silver has a `coupon_code` column and still has `amount` as DOUBLE.
 
 #### Final check
 exlist
-1. Why compute and storage are separated in the cloud:
-2. Two limits of object storage and how Delta works around them:
-3. Where credentials live in your design, and why not in notebooks:
+1. How the transaction log gives atomic commits:
+2. The difference between schema enforcement and schema evolution:
 
 ## Notes
-- Storage: permanent, cheap, shared. Compute: temporary, sized per job.
-- Object storage has keys, not folders. Renames copy; objects are not edited in place.
-- Zones: landing, raw, processed, curated. Sources write only to landing.
-- Same region for compute and storage. Roles, not keys.
+- Delta = Parquet files + `_delta_log`. Readers replay committed log entries.
+- Enforcement rejects mismatched columns and types; `mergeSchema` evolves on purpose.

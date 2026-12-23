@@ -1,0 +1,205 @@
+title: Airflow schedules, trigger rules, retries and backfills
+lecture: 25
+co: CO4
+reading: T4 Ch. 3; T4 Ch. 12
+
+== attendance 3
+Start Airflow and open your DAG from Lecture 24. Pull today's starter, which adds a flaky download server:
+```bash
+cd etl-course && git pull
+cd starter/etl-s18 && docker compose up -d
+```
+
+== homework
+sub: Post-class items from Lecture 24
+[] DAG with parallel downloads, green run
+[] Graded assignment 3 started
+[] T4 Ch. 2
+> Did anyone's `date +%F` version process the wrong day? Keep that bug in mind for backfills.
+
+== story office | We lost February
+where: Tuesday, 11 AM · a new request
+Farah: The auditors want February by city, day by day.
+Kabir: The pipeline started on 1 March. Do I change the date and run it twenty-eight times?
+Dev: By hand? I will order lunch. And dinner.
+Meera: One command, twenty-eight runs. It is called a backfill.
+> Teach the pipeline about time.
+
+== statement
+A reliable pipeline is not one that never fails. It is one that is *boring to recover*.
+
+== section Task order and schedules
+
+
+== real departures | A departure board is a schedule with rules
+06:10 every day = cron: 10 6 * * *
+Special train at Diwali = Manual trigger
+"Will wait for the connecting train" = Dependency on an upstream task
+"Announcement in every case" = trigger_rule all_done
+> Time is one reason to start. Someone else finishing is another.
+
+== slide Schedules
+| Schedule | Meaning |
+| `"@daily"` | once a day at midnight |
+| `"0 2 * * *"` | cron: 02:00 every day |
+| `"0 */4 * * *"` | every 4 hours |
+| `None` | only when triggered |
+| a Dataset or Asset | when an upstream DAG updates it |
+| `CronTriggerTimetable(...)` | cron, with the run named at the trigger time |
+~ Always set `start_date` to a fixed past date with a timezone, never `datetime.now()`.
+
+== mcq q1
+What does the cron schedule "0 2 * * *" mean?
+opt: On 2 January
+opt: Every 2 hours
+opt: Every day at 02:00
+opt: Every 2 minutes
+ans: C | Minute 0, hour 2, every day, every month, every weekday.
+
+== slide Dependencies beyond a line
+```python
+download_orders >> validate_orders
+download_items  >> validate_items
+[validate_orders, validate_items] >> build_silver >> [gold_city, gold_category] >> notify
+```
+flow: download_orders, download_items > validate_orders, validate_items > build_silver > gold_city, gold_category > notify
+- Fan out: independent work runs in parallel
+- Fan in: a join step waits for all its inputs
+
+== slide Trigger rules
+| `trigger_rule` | The task runs when |
+| `all_success` (default) | every upstream task succeeded |
+| `all_done` | every upstream task finished, in any state |
+| `one_failed` | at least one upstream task failed |
+| `none_failed` | no upstream failed (skips are fine) |
+```python
+@task(trigger_rule="one_failed")
+def alert_on_failure(): ...
+@task(trigger_rule="all_done")
+def cleanup_temp_files(): ...
+```
+
+== mcq q2
+Which trigger rule runs a cleanup task whatever happened upstream?
+opt: all_success
+opt: one_failed
+opt: none_failed
+opt: all_done
+ans: D | all_done waits for every upstream to finish in any state.
+
+== watch
+`depends_on_past=True` makes each run wait for the same task in the previous run to succeed. Useful for strictly cumulative steps; dangerous during a backfill, where one failed day blocks every later day.
+
+== section Retries and backfills
+
+
+== real notes | Copying the notes you missed
+You were absent for a week = No runs for past dates
+Borrow a friend's notebook, copy day by day = Backfill, one run per date
+Write under the correct date = Logical date, not today's date
+Four friends copy four days together = max-active-runs 4
+> Catch up day by day, each page under its own date.
+
+== slide Retries
+```python
+default_args = {
+    "retries": 3,
+    "retry_delay": pendulum.duration(minutes=5),
+    "retry_exponential_backoff": True,
+    "max_retry_delay": pendulum.duration(minutes=30),
+    "execution_timeout": pendulum.duration(hours=1),
+}
+@dag(..., default_args=default_args)
+```
+| Failure | Retry helps? |
+| Source API timed out once | yes |
+| S3 returned a 503 | yes |
+| Bug in the code | no: it fails 4 times, slower |
+| Input file has a new column | no: fix the code or the contract |
+
+== mcq q3
+Which failure will a retry probably fix?
+opt: The source API timed out once
+opt: A wrong password
+opt: A spelling mistake in the code
+opt: A renamed column
+ans: A | Retries help with short, passing problems. A bug fails the same way every time.
+
+== mcq q4
+A task fails because of a bug that raises a KeyError. retries=3. What happens?
+opt: Downstream tasks run anyway
+opt: It fails four times and then is marked failed
+opt: The retries fix it
+opt: Airflow skips the bug
+ans: B | Retries help with transient errors, not deterministic bugs.
+
+== def Backfill
+Running a DAG for past logical dates, to fill history after a new DAG is created or to reprocess days after a fix.
+```bash
+airflow backfill create --dag-id bazaarkart_daily \
+    --from-date 2026-02-01 --to-date 2026-02-28 \
+    --max-active-runs 4
+```
+= 28 DAG runs, each with its own `ds`, up to 4 at a time.
+
+== slide Catchup
+- `catchup=True`: when a DAG is turned on, Airflow creates a run for every interval since `start_date`
+- `catchup=False`: it creates only the latest interval; history needs an explicit backfill
+- Airflow 3 defaults to `catchup=False`
+> A DAG with `start_date` two years ago and `catchup=True` launches 730 runs the moment you unpause it. Decide on purpose.
+
+== mcq q5
+You create a DAG with start_date one year ago and catchup=True, then unpause it. What happens?
+opt: About 365 runs are created for the past year
+opt: An error
+opt: Nothing until you trigger it
+opt: One run for today
+ans: A | Catchup schedules every missed interval.
+
+== slide Clearing tasks
+- **Clear** a task instance in the UI: it reruns, and with "Downstream" checked so do the tasks after it
+- Clear a whole DAG run to reprocess one day
+- Clearing is how you recover after fixing a bug: fix, deploy, clear the failed runs
+> Every recovery action in Airflow is "run this task for that date again". That is only safe if the task is idempotent.
+
+== handson 8 Worksheet sprint
+where: today's worksheet, on paper, in pairs
+1. Retry or fix
+@ Every table filled, and one answer you can explain to the next pair.
+
+== takeaways
+Schedules, dependencies and trigger rules define when and in what order tasks run.
+Retries handle transient failures; backfills and clears rerun past dates after a fix.
+
+== explore
++ Data Pipelines with Apache Airflow Ch. 3 | Time-based scheduling, backfilling, atomicity and idempotency.
++ Data Pipelines with Apache Airflow Ch. 12 | Best practices: clean DAGs, reproducible tasks, efficient resources.
+
+== thanks
+- Add retries, exponential backoff and a timeout to your DAG (15 min)
+- Start Graded assignment 3: DAG with a backfill and a recovered failure
+- Read T4 Ch. 3 (25 min)
+next: Lecture 26: Idempotent, atomic tasks and failure handling.
+
+=== worksheet
+sub: Backfill and recover
+starter: Starter files: `starter/etl-s18/`: `dags/bazaarkart_daily.py`, `Makefile` (with `fix-feb17`) and the flaky download server.
+
+## Part 1. Retry or fix
+| Failure | Retry helps? | What you do instead |
+| Download timed out once | yes | |
+| KeyError in the parsing code | | |
+| Source added a column | | |
+| S3 returned 503 | | |
+
+ex 2 | 1.1 (2 min) A task has `retries=3` and `retry_delay` of 5 minutes. All attempts fail at once. How long after the first failure does the task finally fail?
+ex 3 | 1.2 (3 min) The DAG was off for 1 to 28 February. Write the `airflow backfill create` command, and one thing you check in the task before you run it.
+
+#### Final check
+exlist
+1. Which failures retries fix and which they do not:
+
+## Notes
+- `retries`, `retry_delay`, `retry_exponential_backoff`, `execution_timeout` in `default_args`.
+- Backfill: `airflow backfill create --dag-id ... --from-date ... --to-date ...`.
+- Clear a task with downstream to rerun it and what follows.

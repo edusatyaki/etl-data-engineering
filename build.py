@@ -9,10 +9,24 @@ VER = str(int(time.time()))
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import icons as IC
+import people as PP
 
 ROOT = Path(__file__).resolve().parent
 SRC, ENG, OUT = ROOT / "sessions", ROOT / "engine", ROOT / "dist"
 COURSE = "ETL & Data Engineering"
+CLASS_MIN = 60          # length of one class
+PER_WEEK = 1            # classes per week; week labels follow from this
+MCQ_SEC = 10            # countdown on every MCQ slide, then the deck moves to the answer
+MIDSEM_AFTER = 18
+PHOTOS = json.loads((ENG / "photos" / "credits.json").read_text())
+
+def week(lecture):
+    return (int(lecture) - 1) // PER_WEEK + 1
+
+def photo(key, cls=""):
+    c = PHOTOS[key]
+    return (f'<figure class="ph {cls}"><img src="../assets/photos/{key}.jpg" alt="{html.escape(c["alt"])}" style="object-position:{c.get("pos", "50% 50%")}">'
+            f'<figcaption>Photo: {html.escape(c["artist"])} · {html.escape(c["lic"])}</figcaption></figure>')
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
 # ---------------------------------------------------------------- inline + code
@@ -463,7 +477,7 @@ def render_slide(kind, arg, lines, meta, num):
         cls = "cover"
         inner = (f'<div class="art">{cover_art(meta["id"])}</div><div class="ct"><div class="num">{meta["lecture"]}</div>'
                  f'<h1>{inline(meta["title"])}</h1><div class="course">{COURSE}</div>'
-                 f'<div class="meta">Lecture {meta["lecture"]} · Week {meta["week"]} · {meta.get("co","")}</div></div>')
+                 f'<div class="meta">Lecture {meta["lecture"]} · Week {week(meta["lecture"])} · {CLASS_MIN} minutes · {meta.get("co","")}</div></div>')
         return cls, inner
     if kind == "section":
         sic = f'<div class="sic">{IC.svg(IC.pick(arg) or "arrow")}</div>'
@@ -472,7 +486,7 @@ def render_slide(kind, arg, lines, meta, num):
         return "statement", f'<div class="c"><h2>{inline(" ".join(l.strip() for l in lines if l.strip()))}</h2></div>'
     if kind == "attendance":
         b = render_body(lines)
-        return "has-timer", f'<div class="body"><h2>Attendance</h2>{b}</div>{timer(arg or 10, "Attendance closes in")}'
+        return "has-timer", f'<div class="body"><h2>Check-in</h2>{b}</div>{timer(arg or 3, "Attendance closes in")}'
     if kind == "homework":
         sub, lines = pull(lines, "sub:")
         return "", f'<div class="body"><h2>Homework check</h2>' + (f'<p class="sub">{inline(sub)}</p>' if sub else "") + render_body(lines) + "</div>"
@@ -521,22 +535,64 @@ def render_slide(kind, arg, lines, meta, num):
     if kind in ("recap", "checkpoint"):
         t = arg or ("Section recap" if kind == "recap" else "Checkpoint")
         return "", f'<div class="body"><h2>{inline(t)}</h2>{render_body(lines)}</div>'
-    if kind == "quiz":
-        which, mins, nq = (arg.split() + ["mid", "5", "3"])[:3]
-        w = "Mid quiz" if which == "mid" else "End quiz"
+    if kind == "agenda":
+        segs = arg
+        bar = "".join(f'<div class="sg" style="--c:{PAL[k % len(PAL)][1]};--bg:{PAL[k % len(PAL)][0]};flex:{m}"><b>{m}</b></div>' for k, (t, m, ic) in enumerate(segs))
+        t0, rows = 0, ""
+        for k, (t, m, ic) in enumerate(segs):
+            rows += (f'<div class="ar" style="--c:{PAL[k % len(PAL)][1]};--bg:{PAL[k % len(PAL)][0]}"><span class="at">{t0:02d}–{t0+m:02d}</span>'
+                     f'<span class="ib">{IC.svg(ic)}</span><p>{inline(t)}</p><em>{m} min</em></div>')
+            t0 += m
+        return "agenda", (f'<div class="body"><div class="kicker">One class, one hour</div><h2>Today in {CLASS_MIN} minutes</h2><div class="sgs">{bar}</div>'
+                          f'<div class="ars">{rows}</div><p class="cap">Five quick questions are mixed in. Each one gives you {MCQ_SEC} seconds.</p></div>')
+    if kind == "story":
+        key, _, title = arg.partition("|")
         where, lines = pull(lines, "where:")
-        where = where or f"ETL > Lecture {meta['lecture']} > In-class"
-        return "has-timer", (f'<div class="body"><div class="kicker">{w}</div><h2>Lecture {meta["lecture"]} {w.lower()}</h2>'
-                f'<div class="quizinfo"><div><small>Where</small><span>{inline(where)}</span></div><div><small>Time</small><span>{mins} minutes</span></div><div><small>Questions</small><span>{nq}, on your laptop</span></div></div>{render_body(lines)}</div>{timer(mins, "Time for the quiz")}')
-    if kind == "qa":
+        out = ""
+        for l in lines:
+            m = re.match(r"^(\w+): (.+)$", l.strip())
+            if m and m.group(1) in PP.CAST:
+                role, col, _ = PP.CAST[m.group(1)]
+                out += (f'<div class="say" style="--c:{col}">{PP.avatar(m.group(1))}<div class="bub"><div class="who"><b>{m.group(1)}</b> {role}</div>{inline(m.group(2))}</div></div>')
+            elif l.strip().startswith("> "):
+                out += f'<p class="take">{inline(l.strip()[2:])}</p>'
+            elif l.strip(): raise SystemExit(f"story line not understood in {meta['id']}: {l}")
+        return "story", (f'{photo(key.strip(), "left")}<div class="scene"><small>Scene</small>{inline(where or "")}</div>'
+                         f'<div class="body"><h2>{inline(title.strip())}</h2><div class="says">{out}</div></div>')
+    if kind == "real":
+        key, _, title = arg.partition("|")
+        rows, take, k = "", "", 0
+        for l in lines:
+            l = l.strip()
+            if l.startswith("> "): take = f'<p class="take">{inline(l[2:])}</p>'
+            elif l:
+                a, eq, b = l.partition(" = ")
+                if not eq: raise SystemExit(f"real line needs ' = ' in {meta['id']}: {l}")
+                bg, col = PAL[k % len(PAL)]; k += 1
+                rows += f'<div class="rl" style="--bg:{bg};--c:{col}"><p>{inline(a)}</p>{IC.svg("arrow")}<p><b>{inline(b)}</b></p></div>'
+        return "real", (f'{photo(key.strip(), "right")}<div class="body"><div class="kicker">In real life</div><h2>{inline(title.strip())}</h2>'
+                        f'<div class="rlh"><span>In real life</span><span>In data engineering</span></div><div class="rls">{rows}</div>{take}</div>')
+    if kind in ("mcq", "mcqans"):
         ansline = next((l.strip()[4:].strip() for l in lines if l.strip().startswith("ans:")), "")
         L, _, why = ansline.partition("|")
-        ctx = {"ans": L.strip()}
+        L = L.strip()
         q = [l for l in lines if not l.strip().startswith(("opt:", "ans:"))]
-        opts = [l for l in lines if l.strip().startswith("opt:")]
-        body = render_body(q) + render_body(opts, ctx)
-        reveal = f'<div class="step" data-right="1"><p class="take">Answer: {L.strip()}. {inline(why.strip())}</p></div>'
-        return "", f'<div class="body"><h2>Quiz answer</h2><div class="qid">{html.escape(arg)}</div>{body}<p class="take" style="font-weight:600">Hands up for each option. Why did you choose it?</p>{reveal}</div>'
+        opts = [l.strip()[4:].strip() for l in lines if l.strip().startswith("opt:")]
+        qn = arg[1:]
+        who = list(PP.CAST)[(int(meta["lecture"]) * 5 + int(qn)) % len(PP.CAST)]
+        done = kind == "mcqans"
+        ob = ""
+        for k, x in enumerate(opts):
+            c = "opt" + ((" right" if "ABCD"[k] == L else " dim") if done else "")
+            ob += (f'<div class="{c}" data-l="{"ABCD"[k]}"' + ("" if done else ' role="button" tabindex="0"') + f'><b>{"ABCD"[k]}</b><span>{inline(x)}</span></div>')
+        body = render_body(q)
+        if done:
+            return "mcqans", (f'<div class="body"><div class="kicker">Question {qn} of 5 · answer</div><div class="mq">{body}</div><div class="opts">{ob}</div>'
+                              f'<div class="why">{PP.avatar(who)}<div class="bub"><div class="who"><b>{who}</b> <span class="verdict"></span></div><b>{L}.</b> {inline(why.strip())}</div></div></div>')
+        return "mcq", (f'<div class="body"><div class="kicker">Question {qn} of 5</div><h2>Which one is correct?</h2><div class="mq">{body}</div><div class="opts">{ob}</div></div>'
+                       f'<div class="count" data-sec="{MCQ_SEC}"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52"/><circle class="run" cx="60" cy="60" r="52" pathLength="100"/></svg><b>{MCQ_SEC}</b></div>'
+                       f'<div class="mctl"><button class="mp">Pause</button><button class="ma">+10 s</button><button class="ms">Show answer</button></div>'
+                       f'<div class="host">{PP.avatar(who)}<span><b>{who}</b> asks</span></div>')
     if kind == "takeaways":
         items = [re.sub(r"^\d+\.\s*", "", l.strip()) for l in lines if l.strip()]
         tk = "".join(f"<b>{k+1}</b><p>{inline(x)}</p>" for k, x in enumerate(items))
@@ -573,9 +629,30 @@ def parse_session(path):
         else:
             cur[2].append(ln)
     meta["id"] = path.stem
-    if not slides or slides[0][0] != "cover":
-        slides.insert(0, ["cover", "", []])
+    slides = [x for s in slides for x in ((s, ["mcqans", s[1], s[2]]) if s[0] == "mcq" else (s,))]
+    slides[0:0] = [["cover", "", []], ["agenda", agenda(slides), []]]
     return meta, slides, ws_txt
+
+def agenda(slides):
+    """Split the class hour over the sections of the deck."""
+    fixed = [("Check-in and homework", 5, "check"), ("The story", 3, "chat" if "chat" in IC.ICONS else "users")]
+    secs, hand = [], None
+    for kind, arg, lines in slides:
+        if kind == "takeaways": break
+        if kind == "section":
+            if arg.lower() in ("studio",) or arg.startswith("Lab "): continue
+            secs.append([arg, 0, 0])
+        elif kind == "handson":
+            m, _, t = arg.partition(" "); hand = (("Hands-on: " + t) if "sprint" not in t else t, int(m), "pencil")
+        elif kind == "activity" and secs: secs[-1][2] += int(arg.split()[0])
+        elif secs: secs[-1][1] += 1
+    wrap = ("Takeaways and homework", 5, "target")
+    left = CLASS_MIN - 13 - hand[1]
+    w = [n + 2 + 2 * a for _, n, a in secs]
+    mins = [max(3, round(left * x / sum(w))) for x in w]
+    mins[mins.index(max(mins))] += left - sum(mins)
+    mid = [(t, m, IC.pick(t) or "idea") for (t, _, _), m in zip(secs, mins)]
+    return fixed + mid + [hand, wrap]
 
 MARK = f'<div class="mark"><span>ETL &amp; Data<br>Engineering</span><i></i></div>'
 
@@ -685,12 +762,12 @@ def build_ws(meta, ws_txt):
     pl = lambda n, w: f"{w}{'' if n == 1 else 's'}"
     facts = [(str(len(parts)), pl(len(parts), "part"), "layers"), (str(n_ex), pl(n_ex, "exercise"), "pencil"), (str(n_chk), pl(n_chk, "check"), "check")]
     if mins: facts.append((f"{mins}", "min of timed work", "clock"))
-    fx = "".join(f'<div class="fact"><span class="pi">{IC.svg(ic)}</span><b>{v}</b><small>{l}</small></div>' for v, l, ic in facts)
+    fx = "".join(f'<div class="fact"><span class="pi">{IC.svg(ic)}</span><b>{v}</b><small>{l}</small></div>' for v, l, ic in facts if v != "0")
     t = f'Lecture {meta["lecture"]}: {meta["title"]}'
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Worksheet · {html.escape(re.sub(r"[*`]", "", t))}</title><link rel="stylesheet" href="../assets/worksheet.css?v={VER}"></head><body>
 <div class="tools"><a href="worksheet.pdf" target="_blank">PDF</a><button onclick="print()">Print</button></div>
-<div class="page"><div class="band"><div class="lno"><small>Lecture</small>{meta["lecture"]}</div><div class="bt"><div class="eyebrow">{COURSE} · Worksheet · Week {meta["week"]} · {meta.get("co","")}</div><h1>{inline(meta["title"])}</h1><div class="wsub">{inline(wmeta.get("sub",""))}</div></div></div>
+<div class="page"><div class="band"><div class="lno"><small>Lecture</small>{meta["lecture"]}</div><div class="bt"><div class="eyebrow">{COURSE} · Worksheet · Week {week(meta["lecture"])} · {meta.get("co","")}</div><h1>{inline(meta["title"])}</h1><div class="wsub">{inline(wmeta.get("sub",""))}</div></div></div>
 <div class="facts">{fx}</div>
 <div class="who"><b style="font-weight:400">Name</b><span></span><b style="font-weight:400">Roll no.</b><span></span><b style="font-weight:400">Date</b><span></span></div>
 {starter}{road}{chr(10).join(body)}<div class="foot">etl-{meta["id"]} · {COURSE} · Lecture {meta["lecture"]} worksheet</div></div></body></html>'''
@@ -700,11 +777,17 @@ def build_hub(entries):
     rows = []
     for e in entries:
         q = html.escape(f'{e["id"]} l{e["lecture"]} {re.sub(r"[*`]", "", e["title"]).lower()} {e["co"].lower()}')
-        rows.append(f'<a class="s" href="{e["id"]}/index.html#/1" data-id="{e["id"]}" data-deck="{e["id"]}/index.html#/1" data-sheet="{e["id"]}/worksheet.html" data-q="{q}"><b>L{e["lecture"]}</b><span>{inline(e["title"])}</span><small>Week {e["week"]} · {e["co"]} · {e["n"]} slides · worksheet</small></a>')
-        if e["lecture"] == "12":
-            rows.append('<div class="sep">Mid-semester examination · Lectures 1 to 12</div>')
+        rows.append(f'<a class="s" href="{e["id"]}/index.html#/1" data-id="{e["id"]}" data-deck="{e["id"]}/index.html#/1" data-sheet="{e["id"]}/worksheet.html" data-q="{q}"><b>L{e["lecture"]}</b><span>{inline(e["title"])}</span><small>Week {week(e["lecture"])} · {CLASS_MIN} min · {e["co"]} · {e["n"]} slides</small></a>')
+        if int(e["lecture"]) == MIDSEM_AFTER:
+            rows.append(f'<div class="sep">Mid-semester examination · Lectures 1 to {MIDSEM_AFTER}</div>')
     tpl = (ENG / "hub.html").read_text()
     return tpl.replace("{{ROWS}}", "\n".join(rows)).replace("{{N}}", str(len(entries))).replace("{{COURSE}}", COURSE)
+
+def build_credits():
+    li = "".join(f'<tr><td><img src="assets/photos/{k}.jpg" alt="" loading="lazy"></td><td><a href="{html.escape(c["page"])}">{html.escape(c["title"])}</a></td><td>{html.escape(c["artist"])}</td><td>{html.escape(c["lic"])}</td></tr>' for k, c in sorted(PHOTOS.items()))
+    return ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Photo credits</title>'
+            '<style>body{font:15px/1.5 system-ui,sans-serif;max-width:960px;margin:32px auto;padding:0 16px;color:#1f2937}h1{color:#174374}table{border-collapse:collapse;width:100%}td{padding:8px;border-bottom:1px solid #e5e7eb;vertical-align:middle;overflow-wrap:anywhere}img{width:110px;height:70px;object-fit:cover;border-radius:6px;display:block}</style></head><body>'
+            f'<h1>Photo credits</h1><p>Real-life photos come from Wikimedia Commons under the licences below, resized and cropped to fit the slides. The people named in the stories are fictional and are not the people in the photos. <a href="index.html">Back to the lectures</a></p><table>{li}</table></body></html>')
 
 def main():
     if OUT.exists():
@@ -715,6 +798,8 @@ def main():
     for f in ("deck.css", "deck.js", "worksheet.css"):
         shutil.copy(ENG / f, OUT / "assets" / f)
     shutil.copytree(ENG / "fonts", OUT / "assets" / "fonts")
+    shutil.copytree(ENG / "photos", OUT / "assets" / "photos")
+    (OUT / "credits.html").write_text(build_credits())
     entries = []
     for path in sorted(SRC.glob("s*.txt")):
         meta, slides, ws = parse_session(path)
@@ -722,7 +807,7 @@ def main():
         d.mkdir()
         (d / "index.html").write_text(build_deck(meta, slides))
         (d / "worksheet.html").write_text(build_ws(meta, ws))
-        entries.append({"id": path.stem, "lecture": meta["lecture"], "week": meta["week"], "co": meta.get("co", ""), "title": meta["title"], "n": len(slides)})
+        entries.append({"id": path.stem, "lecture": meta["lecture"], "co": meta.get("co", ""), "title": meta["title"], "n": len(slides)})
         print(f"{path.stem}: {len(slides)} slides")
     (OUT / "index.html").write_text(build_hub(entries))
     (OUT / ".nojekyll").write_text("")

@@ -1,301 +1,332 @@
-title: Spark application execution
+title: Apache Spark architecture
 lecture: 4
-week: 2
 co: CO2
-reading: T2 Ch. 2; R2 Ch. 15
+reading: T2 Ch. 1; R2 Ch. 15
 
-== attendance 10
-Open the notebook and run the first cell, which starts Spark with 4 cores:
+== attendance 3
+Start a local Spark shell and leave it running:
 ```bash
-cd etl-course/starter/etl-s04
-jupyter lab execution_trace.ipynb
+cd etl-course/starter/etl-s03
+pyspark --master "local[4]"
 ```
+Open http://localhost:4040 in your browser. That page is the Spark UI.
 
 == homework
 sub: Post-class items from Lecture 3
-[] Hands-on with `local[4]` and `local[2]`
-[] Three sentences: what the driver and executors did
-[] R2 Ch. 15
-> What did fewer cores change: the number of tasks, or the time?
+[] Partitions notebook with network row counts
+[] Design note: shuffle steps marked
+[] R1 Ch. 11: MapReduce and joins
+> Which step in your design note needs a shuffle? We will find it in the Spark UI today.
+
+== story serverroom | The day the driver fell over
+where: Friday, 6:30 PM · everyone wants to go home
+Kabir: I only typed toPandas(). The whole application died!
+Meera: How many rows?
+Kabir: Sixty million...
+Meera: You asked sixty million people to stand inside one auto-rickshaw. Let us meet the driver and the executors.
+> Who does the thinking, and who does the lifting?
 
 == statement
-Writing a transformation does *nothing*. Spark waits until you ask for an answer.
+Spark is not magic. It is one *driver* telling many *executors* what to do.
 
-== section Transformations and actions
+== slide What Spark is
+- An engine for processing large data in parallel across many machines
+- One API for batch, SQL, streaming and machine learning
+- Written in Scala, used from Python (PySpark), SQL, Scala, Java and R
+- Keeps intermediate data in memory where it can, unlike classic MapReduce, which wrote every step to disk
+~ T2 Ch. 1: a unified analytics engine. Started at UC Berkeley in 2009, an Apache project since 2013.
 
-== def Transformation
-An operation that describes a new DataFrame from an existing one. It returns immediately and runs nothing.
+== section The components
+
+
+== real construction | A Spark cluster is a construction site
+Site engineer with the plan = Driver
+Teams of workers = Executors
+Hands in each team = Cores (task slots)
+Contractor who supplies teams = Cluster manager
+Lay bricks on wall 17 = One task on one partition
+> The engineer never carries bricks. If all the bricks land on the engineer's desk, work stops.
+
+== slide Driver, executors, cluster manager
+tree: Driver::your program · plans the work > Executor 1::runs tasks, Executor 2::runs tasks, Executor 3::runs tasks
+The **cluster manager** (YARN, Kubernetes, Spark standalone, or Databricks) gives the driver its executors.
+
+== def Driver
+The process that runs your `main` program. It builds the plan, splits it into tasks, sends tasks to executors and collects results.
 ```python
-delivered = orders.filter(orders.status == "DELIVERED")
-by_city = delivered.groupBy("city").sum("amount")
+spark = SparkSession.builder.appName("bk").getOrCreate()
+orders = spark.read.parquet("orders/")
+orders.groupBy("city").count().show()   # driver plans, executors run
 ```
-= Both lines return in milliseconds, even on 180 GB.
+= There is exactly one driver per Spark application.
 
-== def Action
-An operation that asks for a result. It makes Spark plan and run every transformation it depends on.
-```python
-by_city.show()                      # action
-by_city.count()                     # action
-by_city.write.parquet("out/rev/")   # action
-```
-= Each action starts at least one job.
-
-== slide Common ones
-<<
-### Transformations (lazy)
-- `select`, `withColumn`, `drop`
-- `filter` / `where`
-- `groupBy(...).agg(...)`
-- `join`, `union`
-- `orderBy`, `distinct`
-- `repartition`, `coalesce`
-||
-### Actions (run now)
-- `show`, `take`, `first`
-- `count`
-- `collect`, `toPandas`
-- `write...save` / `saveAsTable`
-- `foreach`
->>
-
-== slide Why lazy?
-- Spark sees the whole chain before running it, so it can optimise: drop unused columns, push filters down to the file read
-- Nothing is read until it is needed
-- Steps that can run together are fused into one pass over the data
-> You write the steps in the order that is clear to you. Spark reorders them for speed.
-
-== predict How many jobs?
-```python
-o = spark.read.parquet("orders/")
-d = o.filter(o.status == "DELIVERED")
-r = d.groupBy("city").sum("amount")
-r.show()
-r.count()
-```
-= 2 jobs (plus possibly one small one for reading file metadata)
-`show()` and `count()` are two actions. Each runs the whole chain again unless the result is cached.
-
-== watch
-Every action recomputes from the source. Calling `count()` to "check" a DataFrame in five places means reading the input five times. On the order history, that is 5 x 180 GB.
-
-== section Jobs, stages and tasks
-
-== slide The hierarchy
-flow: Action > Job > Stage 1, Stage 2 > Tasks::one per partition
-| Unit | Created by | How many |
-| Job | an action | one per action (sometimes more) |
-| Stage | a shuffle boundary | one more for each shuffle |
-| Task | a partition in a stage | one per partition |
-
-== def Narrow and wide transformations
-Narrow: each output partition needs data from one input partition, so no shuffle. Wide: an output partition needs data from many input partitions, so a shuffle.
+== def Executor
+A process on a worker machine that runs tasks and holds data in memory for the application. Each executor has a number of cores; each core runs one task at a time.
 ```text
-narrow: filter, select, withColumn, union
-wide:   groupBy, join (most), orderBy, distinct, repartition
+3 executors x 4 cores = 12 tasks in parallel
+executor memory: 8 GB each
 ```
-= A stage boundary appears at every wide transformation.
+= Executors live for the whole application unless dynamic allocation removes them.
 
-== slide One aggregation, two stages
-flow: Stage 1::read · filter · partial sum > Shuffle::by city > Stage 2::final sum per city > Result
-```python
-(orders.filter(orders.status == "DELIVERED")
-       .groupBy("city").sum("amount")
-       .show())
-```
-- Stage 1 has one task per input partition.
-- Stage 2 has `spark.sql.shuffle.partitions` tasks: 200 by default.
+== mcq q1
+An application has 4 executors with 5 cores each. A stage has 100 partitions. How many tasks run at the same time?
+opt: 4
+opt: 5
+opt: 20
+opt: 100
+ans: C | 4 x 5 = 20 cores, one task per core. The 100 tasks run in 5 waves.
+
+== slide Cluster manager
+| Cluster manager | Where you meet it |
+| Local mode | your laptop: driver and executors in one process |
+| Standalone | Spark's own simple manager |
+| YARN | Hadoop clusters, many on-premise companies |
+| Kubernetes | containers in the cloud |
+| Databricks | manages the cluster for you, from Lecture 13 |
+> Your code does not change between them. Only the `--master` setting and the resources do.
 
 == key
-Read a query as a chain of narrow steps glued by shuffles. Every shuffle is a stage boundary, and stage boundaries are where you look first when a job is slow.
+The driver thinks; executors work. If the driver holds large data (for example after `collect()` on 50 million rows), the driver runs out of memory and the whole application dies.
 
-== predict Count the stages
+== watch
+`df.collect()` and `df.toPandas()` bring every row to the driver. Fine for a 100-row result. On the 3-year order history they crash the driver. Use `show()`, `limit()` or write the result to storage instead.
+
+== mcq q2
+A job calls `orders.toPandas()` on 60 million rows and the application dies. Why?
+opt: The cluster manager blocks pandas
+opt: Spark does not support Python
+opt: Executors cannot read Parquet
+opt: All rows are sent to the driver, which runs out of memory
+ans: D | `toPandas()` collects every row into driver memory.
+
+== recap
+? Explain | In local mode on your laptop, where are the driver and the executors?
+! In one JVM process on your laptop. The cores you set with `local[4]` act as four task slots.
+? Apply | A cluster has 5 executors with 4 cores each. How many tasks can run at the same time?
+! 20 tasks: one task per core.
+
+== section SparkSession and the application
+
+
+== def SparkSession
+The entry point to Spark in your program. It holds the connection to the cluster and the configuration, and creates DataFrames.
 ```python
-items.join(products, "product_id") \
-     .groupBy("category").sum("line_amount") \
-     .orderBy("sum(line_amount)", ascending=False) \
-     .show()
+from pyspark.sql import SparkSession
+spark = (SparkSession.builder
+         .appName("bazaarkart-orders")
+         .config("spark.sql.shuffle.partitions", "64")
+         .getOrCreate())
 ```
-= Up to 4 stages
-The join shuffles both sides (or broadcasts the small one), the groupBy shuffles by category, the orderBy shuffles to sort. With a broadcast join, one shuffle disappears. Lecture 7 covers that.
+= In `pyspark` shells and Databricks notebooks, `spark` already exists.
 
-== quiz mid 5 2
+== slide One application, many jobs
+flow: Application::one SparkSession > Job::one per action > Stage::split at shuffles > Task::one per partition
+- An **application** runs from `getOrCreate()` until `spark.stop()`.
+- Each **action** (such as `count()` or `write`) starts a job.
+- The details of jobs, stages and tasks are next lecture.
 
-== qa q1
-Which line starts a Spark job?
-opt: `o = spark.read.parquet("orders/")`
-opt: `d = o.filter(o.amount > 500)`
-opt: `d.write.parquet("big_orders/")`
-opt: `d = d.withColumn("y", year("order_ts"))`
-ans: C | Writing is an action. The others are lazy transformations (reading may list files, but does not process data).
+== slide spark-submit
+How a script becomes an application on a cluster:
+```bash
+spark-submit \
+  --master yarn \
+  --deploy-mode cluster \
+  --num-executors 5 \
+  --executor-cores 4 \
+  --executor-memory 8g \
+  daily_revenue.py --date 2026-03-03
+```
+~ `--deploy-mode cluster` runs the driver on the cluster; `client` runs it on the machine you typed the command on.
 
-== qa q2
-Why does `groupBy("city").sum("amount")` create a new stage?
-opt: Because sum is a UDF
-opt: Because rows for one city must be shuffled to one partition
-opt: Because Spark always uses two stages
-opt: Because it writes to disk
-ans: B | groupBy is a wide transformation: a shuffle boundary starts a new stage.
+== mcq q3
+Which setting decides whether the driver runs on your machine or on the cluster?
+opt: `--num-executors`
+opt: `--executor-cores`
+opt: `--deploy-mode`
+opt: `spark.sql.shuffle.partitions`
+ans: C | client runs the driver where you submit; cluster runs it on a cluster node.
 
-== section Partitions, tasks and recovery
+== predict How many task slots?
+```text
+--num-executors 6 --executor-cores 3
+input: orders for one month, 240 partitions
+```
+= 18 slots, 240 tasks, about 14 waves
+240 / 18 = 13.3, so the stage runs in 14 rounds of tasks. More cores cut the rounds; more partitions than cores keeps every core busy.
 
-== slide Where the partitions come from
-| Source | Number of partitions |
-| Reading files | about one per 128 MB of input (`spark.sql.files.maxPartitionBytes`) |
-| After a shuffle | `spark.sql.shuffle.partitions`, default 200 |
-| With AQE on | Spark may merge small shuffle partitions after it sees their sizes |
-| `repartition(n)` | exactly n |
-~ AQE: Adaptive Query Execution, on by default since Spark 3.2.
+== section Responsibilities
 
-== slide Task execution
-1. The driver sends a task: "run stage 2 on partition 17".
-2. An executor core reads partition 17 (from files or from shuffle output).
-3. It runs every narrow step of the stage on that partition in one pass.
-4. It writes shuffle output or the final result, and reports success.
-> A stage finishes only when its slowest task finishes. One huge partition holds up the whole stage.
 
-== slide When a task fails
-- Spark retries a failed task, by default up to 4 times (`spark.task.maxFailures`)
-- If an executor dies, its tasks are rerun elsewhere from lineage
-- If shuffle output on the dead executor is needed, Spark reruns the earlier stage tasks that produced it
-- After 4 failures of the same task, the whole job fails and the error is in the task log
-> Failures you see in the UI as retried tasks are normal. Jobs that fail after retries are bugs or resource limits.
+== real kitchen | Who does what in a busy kitchen
+Head chef reads the orders and plans = Driver plans the job
+Cooks at their stations = Executors run tasks
+Chopped onions kept ready at each station = Cached data on executors
+Finished plate goes back to the chef = A small result returns to the driver
+> The chef checks the plate. The chef does not cook 400 plates alone.
 
-== handson 18 Trace two queries
-where: `starter/etl-s04/execution_trace.ipynb`, Spark UI at port 4040
-1. Run Query A: delivered revenue per city. Note the job id.
-2. In the UI, open the job. Write the number of stages and the tasks in each.
-3. Find the shuffle: write the Shuffle Write size of stage 1 and Shuffle Read of stage 2.
-4. Run Query B: join `order_items` with `products`, revenue per category, sorted. Repeat steps 2 and 3.
-5. Set `spark.sql.shuffle.partitions` to 8 and rerun Query A. What changed?
+== slide Who does what
+| Responsibility | Driver | Executor |
+| Run your Python `main` | yes | |
+| Build and optimise the plan | yes | |
+| Schedule tasks on cores | yes | |
+| Read input partitions | | yes |
+| Run filters, maps, aggregations | | yes |
+| Hold cached data | | yes |
+| Write shuffle files and output | | yes |
+| Collect results of `collect()` | yes | |
+
+== mcq q4
+Which process builds the execution plan?
+opt: The storage layer
+opt: The driver
+opt: The cluster manager
+opt: Each executor
+ans: B | The driver turns your code into a plan and tasks; executors only run tasks.
+
+== slide What happens when you call count()
+1. The driver turns the DataFrame steps into a plan.
+2. It splits the plan into stages and tasks, one task per partition.
+3. It asks for executor slots and sends each task to a free core.
+4. Executors read their partitions, run the steps and send a small count back.
+5. The driver adds the counts and returns one number to you.
+> Only step 5 moves data to the driver, and it is one number per task.
+
+== mcq q5
+Where is cached data stored?
+opt: In the driver's memory
+opt: In the Spark UI
+opt: In the executors' memory, and on their disk if it spills
+opt: In the cluster manager
+ans: C | Executors hold cached partitions; the driver only knows where they are.
+
+== slide The Spark UI tabs
+| Tab | What you look for |
+| Jobs | one row per action, how long it took |
+| Stages | where the shuffle boundaries are, slow stages |
+| Storage | cached DataFrames and their size |
+| Environment | the settings the application actually used |
+| Executors | cores, memory, failed tasks per executor |
+| SQL / DataFrame | the query plan as a diagram |
+~ Local: http://localhost:4040. On Databricks: the Spark UI link on the cluster page.
+
+== handson 12 Find the driver and executors
+where: `starter/etl-s03/first_app.py`, then the Spark UI · start in class, finish at home
+1. Run `spark-submit --master "local[4]" first_app.py`. It reads `orders.csv` and counts orders per city.
+2. While it runs (the script sleeps 60 seconds at the end), open http://localhost:4040.
+3. On the Executors tab, write how many cores the driver has and how much memory it has.
+4. On the Jobs tab, write how many jobs ran and which line of code started each.
+5. Change to `local[2]` and rerun. Compare the duration of the longest stage.
 ```python
-spark.conf.set("spark.sql.shuffle.partitions", "8")
+orders = spark.read.csv("data/orders.csv", header=True, inferSchema=True)
+orders.groupBy("city").count().orderBy("count", ascending=False).show(5)
 ```
-@ An annotated trace for both queries: jobs, stages, tasks and the shuffle sizes.
+@ You can name the line behind each job and say what changed with fewer cores.
 answers: Appendix A2
 
 == checkpoint Checkpoint 1
-? Think | Query A ran stage 2 with 200 tasks, most of them finishing in a few milliseconds with no data. What does that tell you?
-! There are only 40 cities, so most of the 200 shuffle partitions are empty. The default is too high for this data; AQE or a lower setting fixes it.
+? Think | `inferSchema=True` made one extra job appear. Why?
+! To infer column types Spark must read the data once before the real query. That read is its own action. Giving an explicit schema removes that job.
 
 == takeaways
-Transformations are lazy and build a plan; actions run it.
-Each action is a job; each shuffle splits a job into stages; each partition in a stage is a task.
-Narrow steps run together in one pass; wide steps need a shuffle and a new stage.
-Failed tasks are retried from lineage; a stage is as slow as its slowest task.
+A Spark application is one driver and many executors, provided by a cluster manager.
+The driver plans and schedules; executors read data, run tasks and hold cached data.
+SparkSession is the entry point; spark-submit and its resource flags define the application on a cluster.
+Never bring large data to the driver: collect and toPandas are for small results only.
 
 == statement
-Next lecture: the DataFrame API, Spark SQL and how to *read a query plan*.
-
-== quiz end 8 3
-
-== qa q3
-A stage reads 64 files of about 128 MB each. How many tasks does it have?
-opt: 1
-opt: about 64
-opt: 200
-opt: equal to the number of executors
-ans: B | One task per input partition, and about one partition per 128 MB.
-
-== qa q4
-Which pair of operations are both narrow?
-opt: filter and groupBy
-opt: select and withColumn
-opt: join and orderBy
-opt: distinct and union
-ans: B | select and withColumn work inside each partition.
-
-== qa q5
-One task in a stage takes 9 minutes; the other 199 take 10 seconds each. How long does the stage take?
-opt: about 10 seconds
-opt: about 9 minutes
-opt: the average of all tasks
-opt: 200 x 10 seconds
-ans: B | A stage ends when its slowest task ends. This is a skew symptom (Lecture 7).
+Next lecture: how one line of PySpark becomes *jobs, stages and tasks*.
 
 == explore
-+ Learning Spark Ch. 2 | Spark application concepts and a tour of the Spark UI.
-+ Spark UI guide | Every tab of the UI explained with screenshots. | https://spark.apache.org/docs/latest/web-ui.html
-+ Adaptive Query Execution | How Spark changes the plan during the run. | https://spark.apache.org/docs/latest/sql-performance-tuning.html
++ Learning Spark Ch. 1 | The history from MapReduce to Spark and why a unified engine mattered.
++ Spark: The Definitive Guide Ch. 15 | How Spark runs on a cluster: the life of an application step by step.
++ Cluster mode overview | The official one-page diagram of driver, executors and cluster manager. | https://spark.apache.org/docs/latest/cluster-overview.html
 
 == thanks
-- Graded deliverable: annotated execution trace for Query A and Query B, with screenshots from the UI (40 min)
-- Read T2 Ch. 2, Spark application concepts (20 min)
-next: Lecture 5: DataFrames, Spark SQL and query plans. Bring your trace.
+- Finish the hands-on with both `local[4]` and `local[2]` runs (10 min)
+- Write three sentences: what the driver did in your run, and what the executors did (10 min)
+- Read R2 Ch. 15 (30 min)
+next: Lecture 5: Spark application execution.
 
 == appendix
 
-== slide A1. Narrow and wide, full list
-| Narrow (no shuffle) | Wide (shuffle) |
-| `select`, `withColumn`, `drop` | `groupBy().agg()` |
-| `filter`, `where` | `join` (unless broadcast) |
-| `union` | `orderBy`, `sort` |
-| `coalesce` (to fewer) | `distinct`, `dropDuplicates` |
-| `sample` | `repartition` |
-| map-side functions | window functions with `partitionBy` |
 
-== slide A2. Check values for the trace
-| Item | Query A | Query B |
-| Jobs | 1 | 1 to 2 |
-| Stages | 2 | 3 (2 with broadcast) |
-| Stage 1 tasks | 1 (sample is one file) | 2 |
-| Final stage tasks, default | 200, or fewer with AQE | 200, or fewer with AQE |
-| Final stage tasks, setting 8 | 8 | 8 |
-~ Exact sizes vary by Spark version; the structure should match.
+== slide A1. Resource flags
+| Flag | Meaning | Example |
+| `--master` | where to run | `local[4]`, `yarn`, `k8s://...` |
+| `--deploy-mode` | where the driver runs | `client` or `cluster` |
+| `--num-executors` | number of executors | `5` |
+| `--executor-cores` | cores per executor | `4` |
+| `--executor-memory` | heap per executor | `8g` |
+| `--driver-memory` | heap for the driver | `4g` |
 
-== slide A3. Spark settings from today
+== slide A2. Check values for the hands-on
+| Item | Value on the sample |
+| Jobs with `inferSchema=True` | 3 (read header, infer schema, the query) |
+| Jobs with an explicit schema | 1 to 2 |
+| Top city by orders | Mumbai |
+| Cores shown in local[4] | 4, all on the driver process |
+~ In local mode the driver row on the Executors tab is the only executor.
+
+== slide A3. An explicit schema
 ```python
-spark.conf.get("spark.sql.shuffle.partitions")      # '200'
-spark.conf.get("spark.sql.adaptive.enabled")        # 'true'
-spark.conf.get("spark.sql.files.maxPartitionBytes") # '134217728b'
-spark.conf.get("spark.task.maxFailures")            # '4'
+from pyspark.sql.types import *
+schema = StructType([
+    StructField("order_id", LongType()),
+    StructField("customer_id", LongType()),
+    StructField("order_ts", TimestampType()),
+    StructField("status", StringType()),
+    StructField("city", StringType()),
+    StructField("payment", StringType()),
+    StructField("amount", DoubleType()),
+])
+orders = spark.read.csv("data/orders.csv", header=True, schema=schema)
 ```
 
 === worksheet
-sub: The annotated execution trace
-starter: Starter files: `starter/etl-s04/`: `execution_trace.ipynb` and `data/` (orders, order_items, products).
+sub: Inside your first Spark application
+starter: Starter files: `starter/etl-s03/`: `first_app.py` and `data/orders.csv`.
 
-## Part 1. Lazy or not
-Write transformation or action. The first row is an example.
-| Line | Transformation or action |
-| `o.filter(o.amount > 500)` | transformation |
-| `o.count()` | |
-| `o.groupBy("city").sum("amount")` | |
-| `o.write.parquet("out/")` | |
-| `o.select("order_id", "city")` | |
-ex 2 | 1.1 (2 min) A notebook calls `count()` five times on the same DataFrame. What does Spark do each time?
+## Part 1. Components
+Write driver, executor or cluster manager.
+| Responsibility | Who |
+| Gives the application its machines | cluster manager |
+| Builds the plan from your code | |
+| Reads a partition of `orders.csv` | |
+| Holds cached data | |
+| Adds up the counts from every task | |
+ex 2 | 1.1 (2 min) Why does `orders.toPandas()` on 60 million rows crash the application, and which process dies?
 
-## Part 2. Query A
-Run Query A and fill the table from the Spark UI.
-| Stage | Tasks | Input or shuffle read | Shuffle write |
-| | | | |
-| | | | |
-ex 2 | 2.1 (3 min) Draw the job as boxes: stages, the shuffle between them, and the operations inside each stage.
-check | Your diagram shows exactly one shuffle for Query A.
+## Part 2. Run the application
+Run `spark-submit --master "local[4]" first_app.py` and use the Spark UI at http://localhost:4040.
+| Item from the UI | Value |
+| Number of jobs | |
+| Cores on the driver | |
+| Storage memory on the driver | |
+| Duration of the longest stage | |
+ex 2 | 2.1 (3 min) For each job, the line of code that started it:
+check | You can show the Jobs tab and point to the job created by `inferSchema`.
 
-## Part 3. Query B
-| Stage | Tasks | What it does |
-| | | |
-| | | |
-| | | |
-ex 2 | 3.1 (2 min) Which operation caused each stage boundary?
+## Part 3. Fewer cores
+| Run | Longest stage duration | Number of tasks in it |
+| `local[4]` | | |
+| `local[2]` | | |
+ex 2 | 3.1 (2 min) Why did the duration change, and why did the number of tasks not change?
 
-## Part 4. Shuffle partitions
-| Setting | Final stage tasks | Final stage duration |
-| default | | |
-| 8 | | |
-ex 2 | 4.1 (2 min) Why is 200 a poor value for revenue per city on this data?
+## Part 4. Size a cluster
+ex 2 | 4.1 (3 min) A stage has 240 partitions. You have 6 executors with 3 cores each. How many waves of tasks run? Show the arithmetic.
+ex 2 | 4.2 (2 min) Write the `spark-submit` line for 10 executors, 4 cores and 8 GB each, driver on the cluster.
 
 #### If you finish early
-ex 2 | 4.2 Cache the delivered orders with `d.cache()`, run two actions, and compare the second job's input with the first.
+ex 2 | 4.3 Replace `inferSchema=True` with the explicit schema from Appendix A3. How many jobs run now?
 
 #### Final check
 exlist
-1. The difference between a transformation and an action, with one example each:
-2. What creates a job, a stage and a task:
-3. Why a single slow task makes the whole stage slow:
+1. The job of the driver, the executors and the cluster manager, one line each:
+2. How to compute the number of tasks that run at the same time:
+3. One operation that is safe on large data and one that is not, with the reason:
 
 ## Notes
-- Transformations are lazy; actions run the plan.
-- One job per action; one new stage per shuffle; one task per partition.
-- Narrow: filter, select, withColumn, union. Wide: groupBy, join, orderBy, distinct, repartition.
-- `spark.sql.shuffle.partitions` (default 200) sets the tasks after a shuffle.
+- Driver: runs your program, plans, schedules. Executors: run tasks, hold data. Cluster manager: provides resources.
+- Parallel task slots = number of executors x cores per executor.
+- `collect()` and `toPandas()` move every row to the driver.
+- The Spark UI is at port 4040 while the application runs.

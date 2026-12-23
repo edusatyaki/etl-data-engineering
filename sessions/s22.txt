@@ -1,303 +1,286 @@
-title: Streaming concepts with Kafka
+title: Cloud data architecture
 lecture: 22
-week: 11
-co: CO5
-reading: R4 Ch. 1 and 4; R1 Ch. 12
+co: CO4
+reading: T1 Ch. 4; T1 Ch. 6
 
-== attendance 10
-Start the single-broker Kafka from the Lab 10 starter and check it is up:
-```bash
-cd etl-course/starter/etl-s22
-docker compose up -d
-docker compose exec kafka kafka-topics.sh --bootstrap-server localhost:9092 --list
-```
+== attendance 3
+Sign in to the AWS console with the course account (or your own free-tier account). Open S3 and check you can see the bucket list. Do not create anything yet.
 
 == homework
 sub: Post-class items from Lecture 21
-[] Incident report and runbook for one failure
-[] Capstone proposal started
-[] R5 Ch. 4
-> Which failure took longest to detect? Late data. Streaming changes what "late" means.
+[] Lab 6: scheduled job, rerun-safety test
+[] Permissions matrix for the case-study tables
+[] T3 Ch. 13
+> Who granted SELECT on all of Silver to analysts? We talk about why that is risky today.
+
+== story serverroom | Do we buy more servers?
+where: Budget meeting · slide 14
+Joseph: Storage is full. Kabir says we need twelve more servers.
+Farah: But the servers sit idle for twenty-two hours a day!
+Kabir: They hold the data. If we switch them off, the data goes too.
+Meera: That was true in 2010. In the cloud, the data stays and the machines come and go.
+> Split storage from compute, and the budget looks different.
 
 == statement
-Batch asks "what happened yesterday?". Streaming asks "what is happening *now*?".
+In the cloud, the data *stays put* and the compute comes and goes.
 
-== section When streaming is useful
+== section Separating storage from compute
 
-== slide Back to Lecture 1
-| Workload | Freshness needed | Pattern |
-| Daily revenue by city | next morning | batch |
-| Returns model training set | weekly | batch |
-| Diwali live sales counter | under a minute | streaming |
-| Fraud check on payment | under a second | streaming |
-| Low-stock alert | a few minutes | streaming or micro-batch |
-> The question is still "how long can the decision wait?". Streaming earns its cost only when the answer is seconds or minutes.
 
-== slide What streaming costs you
-- **Always on**: compute runs 24 hours, not 2 hours a night
-- **Ordering**: events arrive out of order across partitions and devices
-- **Late events**: a phone offline for 10 minutes sends old events now
-- **State**: counts per city per minute must live somewhere between events
-- **Exactly once**: retries can double count unless the pipeline is built for it
-- **Harder to test and rerun** than "run the batch again for 3 March"
-~ R1 Ch. 12 covers each of these in depth.
+== real warehouse | Own the godown, hire the trucks
+Godown keeps goods day and night = Object storage
+Trucks hired only for delivery hours = Compute clusters
+Ten transporters, one godown = Many engines, one copy of data
+Goods must travel to the truck = Every read crosses the network
+> You do not buy a truck for every shelf you add.
+
+== slide The old way: storage and compute together
+- Hadoop clusters stored data (HDFS) on the same machines that processed it
+- To store more, you bought more machines, even if CPUs sat idle
+- To process faster, you bought more machines, and had to rebalance the data
+- Turning the cluster off meant losing access to the data
+> BazaarKart's data grows 60 GB a month; its heavy processing happens 2 hours a night. Paying for both all day is wasteful.
+
+== slide The cloud way: separate them
+flow: Spark job cluster, Databricks SQL warehouse, Airflow worker > Network > Object storage::S3 · ADLS · GCS
+| | Storage | Compute |
+| Lifetime | permanent | minutes to hours |
+| Scales by | bytes stored | cores and memory while running |
+| Pay for | GB per month | per second or hour of running |
+| Shared by | every engine and team | one job or one team |
+
+== mcq q1
+Which is a benefit of separating storage from compute?
+opt: Storage becomes more expensive but faster
+opt: Data is deleted when the cluster stops
+opt: Many engines can share one copy of the data, and compute can be shut down when idle
+opt: Reads never cross the network
+ans: C | Independent scaling and shared storage are the point.
 
 == key
-Choose streaming when the value of the data decays in seconds or minutes. Otherwise a batch or micro-batch every few minutes is simpler, cheaper and easier to fix.
+Separation means many engines can read one copy of the data, compute can be sized per job and shut down after, and storage grows without buying servers. The cost is that every read crosses the network.
+
+== slide What the separation buys BazaarKart
+| Workload | Compute | Runs |
+| Nightly Silver and Gold | job cluster, 8 workers | 2 hours a night |
+| Analyst SQL | SQL warehouse, auto-stop 10 min | office hours |
+| Returns model training | GPU cluster | weekly, 3 hours |
+| Diwali live view | small streaming cluster | sale week only |
+> All four read the same tables in S3. None of them needs the others to be running.
 
 == watch
-"Real time" in a requirement often means "updated more than once a day". Ask how fresh it must be in minutes before designing a streaming system. An hourly batch may be the real answer.
+Separate storage makes egress and request costs matter. Reading S3 from compute in another region, or another cloud, adds transfer fees and latency. Keep compute in the same region as the bucket.
 
-== section Kafka basics
+== section Object storage in a data lake
 
-== def Apache Kafka
-A distributed, durable log of events. Producers append events to topics; consumers read them at their own pace; events are kept for a configured time whether or not anyone has read them.
+
+== real lockers | A locker room, not a bookshelf
+You hand over the bag, you get a number = Put an object, get a key
+You cannot fold one shirt inside a locked bag = No partial edits
+To change it: take it out, put a new one = Write the whole object again
+"Folder" is only what you write on the tag = Prefix in the key
+> Simple, cheap and huge. But it is not a hard disk.
+
+== def Object storage
+A storage service that keeps data as objects (bytes plus metadata) in buckets, addressed by a key. It is cheap, very durable and scales without limits, but you cannot edit part of an object or rename a folder cheaply.
 ```text
-topic: orders.events
-  partition 0: [e0][e1][e2][e3][e4] ...
-  partition 1: [e0][e1][e2] ...
-  partition 2: [e0][e1][e2][e3] ...
+s3://bazaarkart-lake/raw/orders/order_date=2026-03-03/part-0001.json
+     bucket          key ------------------------------------------>
 ```
-= R4 Ch. 1: Kafka is a commit log, not a queue that deletes messages once read.
+= S3 is designed for 99.999999999 percent (11 nines) durability.
 
-== slide The vocabulary
-| Term | Meaning | BazaarKart |
-| Event (record) | key, value, timestamp | key `order_id`, value the order JSON |
-| Topic | a named stream of events | `orders.events`, `payments.events` |
-| Partition | an ordered, append-only slice of a topic | 6 partitions for orders |
-| Offset | position of an event within a partition | partition 2, offset 18,442 |
-| Broker | a Kafka server holding partitions | 3 brokers in production |
-| Retention | how long events are kept | 7 days |
+== slide Object storage against a file system
+| | Local or network file system | Object storage |
+| Folders | real directories | only a prefix in the key |
+| Rename a folder | instant | copy every object, then delete |
+| Edit part of a file | yes | no: write the whole object again |
+| Listing a million files | fast | slow, paginated |
+| Capacity | fixed by disks | practically unlimited |
+| Cost per TB-month | high | low |
 
-== slide Producers and partitions
-```python sm
-from confluent_kafka import Producer
-import json
-p = Producer({"bootstrap.servers": "localhost:9092", "acks": "all"})
-for order in orders:
-    p.produce("orders.events",
-              key=str(order["order_id"]),
-              value=json.dumps(order))
-p.flush()
-```
-- Events with the same key go to the same partition, so they stay in order
-- Events with different keys spread across partitions, so work can be parallel
-- Order is guaranteed **within** a partition, not across the topic
+== mcq q2
+Why is renaming a "folder" slow on S3?
+opt: S3 has a limit of 10 folders
+opt: Renames need a Spark cluster
+opt: S3 encrypts folders
+opt: Folders are only key prefixes, so every object must be copied to a new key and deleted
+ans: D | There are no real directories in object storage.
 
-== predict Which partition?
-```text
-Topic orders.events has 6 partitions.
-Events: order 88121 PLACED, order 88121 SHIPPED, order 90004 PLACED
-Key = order_id
-```
-= Both 88121 events in the same partition, in order. 90004 possibly elsewhere
-Partition = hash(key) mod 6. Same key, same partition, so PLACED is always read before SHIPPED for one order.
+== slide Why table formats matter here
+- No atomic rename on object storage means "write to temp, rename" commits are unsafe
+- Delta's log commits by writing one new log file, which object stores do atomically
+- Listing thousands of files is slow; Delta reads the file list from the log instead
+- Immutable objects suit Delta's "never edit, add new files" design
+> The lakehouse table formats were designed around object storage limits.
 
-== quiz mid 5 2
+== mcq q3
+Why does Delta read its file list from the log instead of listing S3?
+opt: Listing many objects is slow and does not show which files are committed
+opt: S3 deletes files after listing
+opt: Listing is not allowed on S3
+opt: The log is encrypted
+ans: A | The log is faster and is the source of truth for committed files.
 
-== qa q1
-Why key order events by order_id?
-opt: To encrypt them
-opt: So all events of one order go to one partition and stay in order
-opt: To make the topic smaller
-opt: Kafka requires a key
-ans: B | Ordering is per partition; the key decides the partition.
+== slide Zones in the lake
+stack: Curated::Gold tables · consumers read here | Processed::Silver tables · clean Delta | Raw::Bronze · exact copies of source data | Landing::files as sources drop them
+| Zone | Prefix | Format | Retention |
+| Landing | `s3://bazaarkart-landing/` | CSV, JSON as sent | 7 days |
+| Raw | `s3://bazaarkart-lake/raw/` | Delta (Bronze) | years |
+| Processed | `s3://bazaarkart-lake/silver/` | Delta | years |
+| Curated | `s3://bazaarkart-lake/gold/` | Delta | as consumers need |
 
-== qa q2
-What happens to an event in Kafka after a consumer reads it?
-opt: It is deleted
-opt: It stays until the retention period ends, and other consumers can read it too
-opt: It moves to another topic
-opt: It is sent back to the producer
-ans: B | Kafka is a log; reading does not remove events.
+== mcq q4
+Which zone should external sources be allowed to write to?
+opt: Curated
+opt: Landing only
+opt: Processed
+opt: All zones
+ans: B | Sources drop files in landing; only the pipeline writes the lake zones.
 
-== section Consumer groups and offsets
+== section Connecting storage to Spark and Databricks
 
-== def Consumer group
-A set of consumers that share the work of reading a topic. Each partition is read by exactly one consumer in the group; different groups read the same topic independently.
-```text
-orders.events (6 partitions)
-group "live-counter":  c1 <- p0,p1   c2 <- p2,p3   c3 <- p4,p5
-group "fraud-check":   f1 <- p0..p5
-```
-= Two groups, two independent readers of the same events.
 
-== slide Scaling with partitions
-| Consumers in the group | Partitions each reads (6 partitions) |
-| 1 | 6 |
-| 3 | 2 |
-| 6 | 1 |
-| 8 | 1, and 2 consumers sit idle |
-> The number of partitions caps the parallelism of one consumer group. Choose it with growth in mind.
-
-== def Offset commit
-A consumer group records, per partition, the offset up to which it has processed events. After a restart, it continues from the committed offset.
-```text
-group live-counter, partition 2: committed offset 18,442
-consumer restarts -> resumes at 18,442
-```
-= Commit after processing for at-least-once delivery; commit before processing risks losing events.
-
-== slide Delivery guarantees
-| Guarantee | How it happens | Risk |
-| At most once | commit offset, then process | crash loses events |
-| At least once | process, then commit offset | crash reprocesses some events: duplicates |
-| Exactly once (effectively) | idempotent writes or transactions, plus offsets stored with the output | more complex |
-> At least once plus idempotent processing (MERGE on order_id, Lecture 13) gives exactly-once results. Same idea as batch.
-
-== slide A consumer in Python
-```python sm
-from confluent_kafka import Consumer
-c = Consumer({"bootstrap.servers": "localhost:9092", "group.id": "live-counter",
-              "auto.offset.reset": "earliest", "enable.auto.commit": False})
-c.subscribe(["orders.events"])
-while True:
-    msg = c.poll(1.0)
-    if msg is None or msg.error():
-        continue
-    update_city_count(json.loads(msg.value()))
-    c.commit(message=msg)          # after processing: at least once
-```
-
-== slide Where Spark fits
+== slide Spark reads S3 through a connector
 ```python
-events = (spark.readStream.format("kafka")
-    .option("kafka.bootstrap.servers", "broker:9092")
-    .option("subscribe", "orders.events").load())
-orders = events.select(F.from_json(F.col("value").cast("string"), order_schema).alias("o")).select("o.*")
-(orders.writeStream.format("delta")
-   .option("checkpointLocation", "s3://bazaarkart-lake/chk/orders_bronze_stream/")
-   .toTable("bazaarkart.bronze.orders_stream"))
+# open-source Spark with the hadoop-aws (s3a) connector
+spark = (SparkSession.builder
+  .config("spark.hadoop.fs.s3a.aws.credentials.provider",
+          "com.amazonaws.auth.InstanceProfileCredentialsProvider")
+  .getOrCreate())
+orders = spark.read.json("s3a://bazaarkart-landing/orders/2026-03-03/")
 ```
-~ Spark Structured Streaming stores Kafka offsets in the checkpoint and writes Delta atomically, so restarts neither lose nor duplicate data.
+~ `s3a://` is the Hadoop connector scheme. On EMR and Databricks, `s3://` paths work directly.
 
-== handson 18 Watch partitions and offsets
-where: Lab 10 Kafka demonstration, three terminals
-1. Create `orders.events` with 3 partitions. Run the producer: it sends 300 order events keyed by `order_id`.
-2. Start one consumer in group `live-counter`. Run `kafka-consumer-groups.sh --describe` and write the offsets and lag per partition.
-3. Start a second consumer in the same group. Describe again: which partitions moved?
-4. Stop both, produce 100 more events, start one consumer. Where does it resume?
-5. Start a consumer in a new group `audit`. How many events does it read?
-```bash
-kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group live-counter
+== slide Databricks and S3 with Unity Catalog
+flow: IAM role::trusts Databricks > Storage credential::wraps the role > External location::s3 path + credential > Tables and volumes
+```sql
+CREATE EXTERNAL LOCATION bk_lake
+  URL 's3://bazaarkart-lake/'
+  WITH (STORAGE CREDENTIAL bk_lake_role);
+GRANT READ FILES, WRITE FILES ON EXTERNAL LOCATION bk_lake TO `etl_service`;
 ```
-@ A table of partition, consumer, committed offset and lag for each step.
+~ No access keys in notebooks: the credential is an IAM role that Databricks assumes.
+
+== mcq q5
+How should a Databricks job get access to an S3 bucket?
+opt: Make the bucket public
+opt: Email the files
+opt: Access keys in the notebook
+opt: An IAM role through a storage credential or instance profile
+ans: D | Roles give temporary credentials without secrets in code.
+
+== watch
+Never paste AWS access keys into a notebook or commit them to Git. Bots scan public GitHub for keys within minutes, and the bill arrives before you notice. Use IAM roles, instance profiles or Unity Catalog storage credentials.
+
+== predict Where should this job run?
+```text
+Bucket: s3://bazaarkart-lake in ap-south-1 (Mumbai)
+Option A: Databricks workspace in ap-south-1
+Option B: Databricks workspace in us-east-1 (cheaper compute)
+Job reads 400 GB a night
+```
+= Option A
+Cross-region transfer is charged per GB and adds latency on every read. 400 GB a night across regions costs more than the compute saving.
+
+== handson 12 Sketch the cloud architecture
+where: `starter/etl-s15/architecture.md` (or paper), in pairs · start in class, finish at home
+1. Draw the BazaarKart platform: sources, landing bucket, lake bucket with zones, Databricks compute, Airflow, consumers.
+2. Label each arrow with what moves and how often.
+3. For each compute box, write when it runs and when it is off.
+4. Mark where credentials live: which role reads which bucket.
+5. List the S3 prefixes for each zone with the partition columns.
+@ One diagram with every box labelled, arrows with frequencies, and a prefix list. This becomes the Lab 7 deliverable.
 answers: Appendix A2
 
 == checkpoint Checkpoint 1
-? Think | The consumer crashed after updating the city count but before committing the offset. What happens on restart, and how do you make it harmless?
-! It re-reads events since the last commit and counts them again. Make processing idempotent: store counts keyed by order_id (or upsert per event) so a repeated event changes nothing.
+? Think | A teammate suggests one bucket for everything "to keep it simple". What would you split, and why?
+! Landing from the lake: different writers (external sources) and different retention (7 days). Separate buckets make it easy to give sources write-only access to landing and nothing else.
 
 == takeaways
-Stream only when decisions need data in seconds or minutes; streaming costs always-on compute and complexity.
-Kafka is a durable log: producers append to partitioned topics; events stay until retention ends.
-The key chooses the partition; order is guaranteed only within a partition.
-Consumer groups split partitions among consumers and resume from committed offsets; idempotent processing makes at-least-once safe.
+Cloud platforms keep data in object storage and spin compute up and down per workload.
+Object storage is cheap and durable but has no real folders, no partial edits and slow listings.
+Table formats like Delta commit through a log because object storage cannot rename atomically.
+Connect compute to storage with roles, never keys, and keep both in the same region.
 
 == statement
-Next week: the capstone. You build, validate and defend *the whole pipeline*.
-
-== quiz end 8 3
-
-== qa q3
-A topic has 4 partitions. A consumer group has 6 consumers. How many are idle?
-opt: 0
-opt: 2
-opt: 4
-opt: 6
-ans: B | Each partition goes to one consumer in a group; 2 consumers get nothing.
-
-== qa q4
-Which order gives at-least-once delivery?
-opt: Commit the offset, then process the event
-opt: Process the event, then commit the offset
-opt: Never commit offsets
-opt: Commit before polling
-ans: B | Processing first means a crash re-reads, never skips.
-
-== qa q5
-Two applications need every order event: a live counter and a fraud check. How should they read?
-opt: In one consumer group so they share events
-opt: In two different consumer groups, each reading all events
-opt: The producer sends to two topics
-opt: One reads from the other's database
-ans: B | Separate groups read the same topic independently.
+Next lecture: S3 in detail. *Buckets, prefixes, layout and least-privilege access*.
 
 == explore
-+ Kafka: The Definitive Guide Ch. 1 and 4 | Meet Kafka; consumers, groups, offsets and rebalancing.
-+ Designing Data-Intensive Applications Ch. 12 | Stream processing: event time, windows, joins and exactly-once.
-+ Structured Streaming with Kafka | Spark's Kafka source and sink options. | https://spark.apache.org/docs/latest/structured-streaming-kafka-integration.html
++ Fundamentals of Data Engineering Ch. 4 | Choosing technologies: cost, separation of storage and compute, serverless.
++ Fundamentals of Data Engineering Ch. 6 | Object storage, its consistency and why it underpins the lake.
++ Databricks external locations | How Unity Catalog connects to S3 with storage credentials. | https://docs.databricks.com/aws/en/connect/unity-catalog/cloud-storage/
 
 == thanks
-- Capstone proposal: use case, data sources and architecture, one page. Due before Lecture 23 (60 min)
-- Read R4 Ch. 4 (25 min)
-next: Lecture 23: capstone studio. Bring your proposal and your Lab 9 pipeline.
+- Finish the architecture diagram with prefixes and credentials (20 min)
+- Read T1 Ch. 4, the section on cost and separation (20 min)
+next: Lecture 23: AWS S3, data layout and access.
 
 == appendix
 
-== slide A1. Kafka CLI from the demo
-```bash
-kafka-topics.sh --bootstrap-server localhost:9092 --create --topic orders.events --partitions 3 --replication-factor 1
-kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic orders.events
-kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic orders.events --group audit --from-beginning
-kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group live-counter
+
+== slide A1. Object storage services
+| Cloud | Service | URI scheme |
+| AWS | S3 | `s3://bucket/key` |
+| Azure | ADLS Gen2 | `abfss://container@account.dfs.core.windows.net/path` |
+| Google Cloud | Cloud Storage | `gs://bucket/key` |
+
+== slide A2. A model architecture
+flow: App DB · App events · Warehouse CSV > Landing bucket > Bronze · Silver · Gold::lake bucket > BI · ML · Apps
+| Compute | When it runs |
+| Databricks job cluster | 02:00 to 04:00 nightly |
+| SQL warehouse | 09:00 to 20:00, auto-stop |
+| Airflow scheduler | always on, small |
+
+== slide A3. Prefix plan
+```text
+s3://bazaarkart-landing/orders/ingest_date=2026-03-03/
+s3://bazaarkart-landing/clicks/ingest_date=2026-03-03/hour=09/
+s3://bazaarkart-lake/raw/orders/            (Delta, Bronze)
+s3://bazaarkart-lake/silver/orders_clean/   (Delta, partitioned by order_date)
+s3://bazaarkart-lake/gold/daily_city_revenue/
 ```
 
-== slide A2. Check values for the demonstration
-| Step | Expected |
-| One consumer | reads all 3 partitions; lag 0 after catching up |
-| Two consumers | partitions split 2 and 1 after a rebalance |
-| Restart after 100 more events | resumes at committed offsets; reads only the 100 |
-| New group `audit` from earliest | reads all 400 |
-
-== slide A3. Batch or streaming checklist
-| Question | Streaming if |
-| How long can the decision wait? | seconds to minutes |
-| Is there a cost to stale data? | money or customer harm per minute |
-| Can the team run it 24 hours? | yes, with on-call |
-| Can late and out-of-order events be handled? | yes, with event-time windows and watermarks |
-
 === worksheet
-sub: Partitions, groups and offsets
-starter: Starter files: `starter/etl-s22/`: `docker-compose.yaml`, `producer.py`, `consumer.py`.
+sub: The BazaarKart cloud architecture
+starter: Starter files: `starter/etl-s15/architecture.md`. Use paper for the diagram if you prefer.
 
-## Part 1. Batch or streaming
-| Workload | How long can it wait | Batch, micro-batch or streaming |
-| Diwali live counter | under a minute | streaming |
-| Fraud check | | |
-| Low-stock alert | | |
-| Weekly category report | | |
-ex 2 | 1.1 (2 min) Two costs of streaming that batch does not have:
+## Part 1. Storage and compute
+| Workload | Compute type | When it runs | Reads which zone |
+| Nightly Silver and Gold | job cluster | 02:00 to 04:00 | raw, processed |
+| Analyst SQL | | | |
+| Returns model training | | | |
+| Diwali live view | | | |
+ex 2 | 1.1 (2 min) One thing separation gives you and one thing it costs:
 
-## Part 2. Keys and partitions
-ex 2 | 2.1 (2 min) Why are order events keyed by `order_id`, and what would go wrong with a random key?
+## Part 2. Object storage
+| Operation | Cheap or expensive on S3 | Why |
+| Write a new object | | |
+| Rename a prefix with 10,000 objects | | |
+| Change one line inside an object | | |
+| List 1 million objects | | |
 
-## Part 3. The demonstration
-| Step | Partition | Consumer | Committed offset | Lag |
-| One consumer | 0 | | | |
-| | 1 | | | |
-| | 2 | | | |
-| Two consumers | 0 | | | |
-| | 1 | | | |
-| | 2 | | | |
-ex 2 | 3.1 (2 min) After the restart, where did the consumer resume, and how many events did it read?
-ex 1 | 3.2 (1 min) How many events did the new group `audit` read, and why?
-check | Your table shows the rebalance when the second consumer joined.
+## Part 3. Architecture diagram
+ex 6 | 3.1 (8 min) Draw the platform: sources, landing, lake zones, compute, Airflow, consumers. Label every arrow with what moves and how often. Mark where each role has access.
+check | Every compute box says when it is off.
 
-## Part 4. Delivery
-ex 3 | 4.1 (3 min) The consumer crashed after updating the count but before committing. What happens on restart, and how do you make it harmless?
+## Part 4. Prefixes
+| Zone | Bucket and prefix | Format | Partition columns | Retention |
+| Landing | | | | |
+| Raw | | | | |
+| Processed | | | | |
+| Curated | | | | |
 
 #### If you finish early
-ex 2 | 4.2 Start four consumers in one group on the 3-partition topic. What does `--describe` show for the fourth?
+ex 2 | 4.1 Estimate the monthly S3 storage cost for 3 years of orders as Delta (38 GB a year) at 0.025 USD per GB-month.
 
 #### Final check
 exlist
-1. When streaming is worth its cost:
-2. Topic, partition, offset and consumer group, in one line each:
-3. How at-least-once delivery plus idempotent processing gives correct results:
+1. Why compute and storage are separated in the cloud:
+2. Two limits of object storage and how Delta works around them:
+3. Where credentials live in your design, and why not in notebooks:
 
 ## Notes
-- Kafka is a durable, partitioned log. Reading does not delete events.
-- Same key, same partition, ordered. No order across partitions.
-- One partition per consumer within a group; partitions cap parallelism.
-- Process then commit for at least once; make processing idempotent.
+- Storage: permanent, cheap, shared. Compute: temporary, sized per job.
+- Object storage has keys, not folders. Renames copy; objects are not edited in place.
+- Zones: landing, raw, processed, curated. Sources write only to landing.
+- Same region for compute and storage. Roles, not keys.

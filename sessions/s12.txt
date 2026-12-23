@@ -1,302 +1,337 @@
-title: Medallion architecture and curated data
+title: Spark performance tuning
 lecture: 12
-week: 6
-co: CO3
-reading: T3 Ch. 9; T1 Ch. 8
+co: CO2
+reading: T2 Ch. 7; R2 Ch. 18 and 19
 
-== attendance 10
-Open your Lab 5 notebook `02_medallion`. Check that `bronze.orders` and `silver.orders_clean` exist in your schema:
-```sql
-SHOW TABLES IN bazaarkart.<your_schema>;
+== attendance 3
+Open the notebook and the assignment brief side by side:
+```bash
+cd etl-course/starter/etl-s08
+jupyter lab tuning.ipynb
+open assignment1_brief.md
 ```
 
 == homework
 sub: Post-class items from Lecture 11
-[] Lab 5 part 1: Bronze and Silver orders, enforcement error, MERGE
-[] Graded assignment 2 started
-[] T3 Ch. 3
-> How many rows did your MERGE update? If it was not 2,214, check your join key.
+[] Four-run table: baseline, AQE off, broadcast, salted
+[] Graded assignment 1 started
+[] T2 Ch. 7, joins
+> Which run won? By how much? Without the number, the claim does not count.
+
+== story nightoffice | "I changed five settings and it is faster!"
+where: Wednesday, 9 PM · office
+Kabir: I changed five settings and the job is faster!
+Meera: Which one helped?
+Kabir: ...all of them?
+Farah: In finance, if I say "some expense went down", I lose my job.
+> No measurement, no claim. Today we tune with evidence.
 
 == statement
-Not every table is for everyone. *Layers* say how much you can trust what is in them.
+Never tune what you have not *measured*. Never claim what you cannot *show*.
 
-== section Bronze, Silver and Gold
+== slide Graded assignment 1
+kicker: Due before Lecture 13
+Take the BazaarKart daily pipeline (clean orders, join items, products and sellers, revenue by category and seller) and make it faster.
+- A **baseline** run with its time and Spark UI evidence
+- At least **three changes**, each run and measured on its own
+- For each change: what you changed, why you expected it to help, what the UI showed
+- A final optimised run and a one-page report
+> Marks come from the evidence, not the speed-up. A 2x gain with clear proof beats a 10x claim with none.
 
-== slide The medallion layers
-stack: Gold::business-ready aggregates for one purpose | Silver::cleaned · conformed · deduplicated · joined | Bronze::raw data as it arrived · plus load metadata
-flow: Sources > Bronze > Silver > Gold > BI · ML · apps
-~ T3 Ch. 9. The names come from Databricks; the idea (raw, staged, curated) is older.
+== section Caching and persistence
 
-== slide What each layer promises
-| | Bronze | Silver | Gold |
-| Content | exactly what the source sent | clean, typed, deduplicated records | aggregates and features for a use case |
-| Grain | as the source | one row per business entity or event | one row per reporting unit (day, city) |
-| Schema | loose, source columns plus metadata | enforced, documented | stable, agreed with consumers |
-| Who reads it | data engineers | engineers, analysts, data scientists | dashboards, reports, models |
-| Rebuildable from | the source (sometimes not at all) | Bronze | Silver |
 
-== def Bronze layer
-The landing zone in table form: source data stored with minimal change, plus columns that say where and when it came from. Nothing is dropped.
+== real spices | Why the masala dabba sits next to the stove
+Spices you use in every dish = DataFrame used by many actions
+Kept within arm's reach = cache() in executor memory
+The big sacks stay in the store room = Source data on S3
+Keep every item on the counter, no space to cook = Caching everything
+> Keep close what you use again and again. Put the rest back.
+
+== def cache() and persist()
+Ask Spark to keep a DataFrame's partitions after the next action computes them, so later actions reuse them instead of recomputing from the source.
 ```python
-(raw.withColumn("_ingested_at", F.current_timestamp())
-    .withColumn("_source_file", F.col("_metadata.file_path"))
-    .write.mode("append").saveAsTable("bazaarkart.bronze.orders"))
+clean = orders_raw.dropDuplicates(["order_id"]).filter("customer_id != 0")
+clean.cache()          # lazy: nothing happens yet
+clean.count()          # computes and stores
+clean.groupBy("city").count().show()   # reads from cache
 ```
-= If the cleaning logic was wrong, you rebuild Silver from Bronze. If Bronze was wrong, you may have lost the data for good.
+= Storage tab: `clean`, 100 percent cached, about 3 MB in memory.
 
-== slide Silver: the work of cleaning
-- Cast types and parse timestamps
-- Deduplicate on the business key (`order_id`), keeping the latest version
-- Standardise values: cities, payment methods, statuses
-- Drop or quarantine records that fail rules (test orders, negative amounts)
-- Join reference data: product category, customer tier
-> Silver is where most of the engineering effort goes, and where most quality checks live (Lecture 20).
+== slide Storage levels
+| Level | Where | Cost |
+| `MEMORY_ONLY` | executor memory, as objects | fastest; partitions that do not fit are recomputed |
+| `MEMORY_AND_DISK` | memory, spill to disk | the default for DataFrame `cache()` |
+| `DISK_ONLY` | local disk | slower, but frees memory |
+| `*_2` variants | two copies | survives losing an executor, doubles space |
+```python
+from pyspark import StorageLevel
+clean.persist(StorageLevel.DISK_ONLY)
+clean.unpersist()      # free it when done
+```
 
-== slide Gold: built for a question
-| Gold table | Grain | Consumer |
-| `gold.daily_city_revenue` | date, city | finance dashboard |
-| `gold.category_sales_weekly` | week, category | category managers |
-| `gold.customer_features` | customer | returns model |
-| `gold.diwali_live` | 5-minute window, city | marketing live view |
-> Many small, clear Gold tables beat one giant table that tries to answer everything.
+== slide When caching is worth it
+<<
+### Cache
+- The DataFrame is used by two or more actions
+- It is expensive to compute: many joins, a big shuffle
+- It is much smaller than its inputs (after a heavy filter)
+- Iterative work: ML training loops, exploration
+||
+### Do not cache
+- Used once, then written out
+- Cheap to recompute: a filter on Parquet
+- Larger than the memory you have: it evicts other data and spills
+- "Just in case" on every DataFrame
+>>
+
+== mcq q1
+After `df.cache()`, when is the data actually stored?
+opt: When the application ends
+opt: Never, until persist() is called
+opt: Immediately when cache() is called
+opt: When the next action computes the DataFrame
+ans: D | cache is lazy; the first action materialises it.
+
+== predict Does caching help here?
+```python
+lines = items.join(orders, "order_id").join(products, "product_id")
+lines.cache()
+lines.write.parquet("out/order_lines/")
+```
+= No
+`lines` is used by one action only. Caching costs memory and time to store, and nothing reads it again. Remove the cache.
+
+== mcq q2
+A DataFrame is computed once and immediately written to Parquet. Should it be cached?
+opt: No, it is used by only one action
+opt: Only with DISK_ONLY
+opt: Yes, caching always speeds Spark up
+opt: Yes, so the write is faster
+ans: A | Caching pays off only when the result is reused.
+
+== watch
+Caching hides the source from the plan. After `cache()`, the plan shows `InMemoryTableScan`, and pushdown into the original files no longer happens for later filters. Cache after the filters, not before.
+
+== section Diagnosing bottlenecks
+
+
+== real bloodpressure | A doctor measures before prescribing
+Check pressure, pulse, temperature = Read the Spark UI
+Find the cause, not only the pain = Locate the slow stage
+One medicine at a time = Change one setting
+Check again next week = Measure again
+> Five medicines at once and you never know which one worked.
+
+== slide A method, not a guess
+1. **Measure** the baseline: total time, and which job and stage take most of it.
+2. **Locate**: open the slowest stage. Is it reading, shuffling, spilling or skewed?
+3. **Explain**: read the plan for that stage. Which operator and why?
+4. **Change one thing** that targets that cause.
+5. **Measure again** under the same conditions, and keep or revert.
+> Changing five settings at once means you cannot say which one helped, or which one hurt.
+
+== slide What the UI tells you
+| Symptom on the stage page | Likely cause | Try |
+| Large Input, long scan | reading too much | pruning, pushdown, Parquet, partition filters |
+| Large Shuffle Write/Read | big shuffle | filter earlier, broadcast, fewer columns |
+| Spill (Memory) and Spill (Disk) | partitions too big for memory | more shuffle partitions, more memory |
+| Max far above 75th percentile | skew | Lecture 11 fixes |
+| Thousands of tiny tasks | too many partitions | fewer shuffle partitions, AQE coalesce |
+| Long GC time | memory pressure | smaller partitions, fewer cached objects |
+
+== def Spill
+When a task's data does not fit in its execution memory, Spark writes part of it to local disk and reads it back. It works, but it is slow.
+```text
+Stage 7, task 112
+Spill (Memory): 3.4 GB
+Spill (Disk):   1.1 GB
+Duration:       6.2 min (median 14 s)
+```
+= Fix by making partitions smaller (more of them) or giving executors more memory.
+
+== mcq q3
+The slowest stage shows 4 GB of disk spill on many tasks. What do you try first?
+opt: Turn off AQE
+opt: Broadcast every table
+opt: Increase the number of shuffle partitions so each partition is smaller
+opt: coalesce(1)
+ans: C | Spill means partitions are too large for memory; smaller partitions fix most cases.
+
+== slide Choosing the number of shuffle partitions
+- Aim for shuffle partitions of about **100 to 200 MB** each
+- Total shuffle size from the UI divided by 150 MB gives a starting point
+- At least 2 to 3 times the number of cores, so every core stays busy
+- With AQE on, set a generous number and let Spark coalesce small ones
+| Shuffle size | Suggested partitions |
+| 2 GB | 16 to 32 |
+| 60 GB | 400 |
+| 1 TB | 6,000 to 8,000 |
+
+== mcq q4
+A stage has 20,000 tasks that each take 30 ms. What is the likely problem?
+opt: Spill to disk
+opt: Too many tiny partitions: scheduling overhead dominates
+opt: The driver is too large
+opt: Skew
+ans: B | Fewer, larger partitions (or AQE coalescing) cut the overhead.
 
 == key
-Each layer is a contract about trust. Bronze promises completeness, Silver promises correctness at the record level, Gold promises meaning for one use. Write the rules down; that is assignment 2.
+Most Spark jobs are slow for one of four reasons: they read too much, shuffle too much, spill, or are skewed. The UI tells you which; the plan tells you why.
 
-== watch
-Do not let dashboards read Bronze or Silver directly "just this once". The day the cleaning rule changes, the dashboard breaks or shows numbers nobody agreed on. Consumers read Gold, or a Silver table that is explicitly published.
+== section Benchmarking a change
 
-== recap
-? Explain | Why does Bronze keep records that are obviously bad, such as test orders?
-! Bronze is the complete record of what arrived. If a rule is wrong (a real customer flagged as test), you can rebuild Silver from Bronze. Filtering at Bronze loses that ability.
-? Apply | Which layer should the finance dashboard's revenue by city come from?
-! Gold: a table such as `gold.daily_city_revenue` with an agreed definition of revenue.
 
-== section Moving and validating data between layers
+== slide A fair comparison
+- Same input data, same cluster size and type, same Spark version
+- Run each version at least **3 times** and report the median
+- Ignore the very first run if it warms caches or JIT compilation
+- Clear caches between runs (`spark.catalog.clearCache()`)
+- Record the metrics, not just the wall-clock time
+> A single run that happened to be fast is an anecdote. Three medians are evidence.
 
-== slide Bronze to Silver, as code
+== mcq q5
+Which is a fair benchmark?
+opt: Comparing a laptop run with a cluster run
+opt: The fastest run of each version
+opt: Three runs of each version on the same cluster and data, comparing medians
+opt: One run of each version on different days
+ans: C | Same conditions and repeated runs make the comparison meaningful.
+
+== slide What to record for each run
+| Metric | Where |
+| Total job time | Jobs tab, or `time.perf_counter()` around the action |
+| Slowest stage and its time | Stages tab |
+| Input size | Stages tab, Input column |
+| Shuffle read and write | Stages tab |
+| Spill | stage Summary Metrics |
+| Max and 75th percentile task time | stage Summary Metrics |
+
+== slide A tiny benchmark harness
 ```python sm
-w = Window.partitionBy("order_id").orderBy(F.desc("_ingested_at"))
-silver = (spark.table("bazaarkart.bronze.orders")
-  .withColumn("rn", F.row_number().over(w)).filter("rn = 1").drop("rn")
-  .filter(F.col("customer_id") != 0)
-  .withColumn("city", F.initcap(F.trim("city")))
-  .withColumn("amount", F.col("amount").cast("double"))
-  .withColumn("order_date", F.to_date("order_ts")))
+import time, statistics
+def bench(label, build_df, runs=3):
+    times = []
+    for _ in range(runs):
+        spark.catalog.clearCache()
+        t0 = time.perf_counter()
+        build_df().write.mode("overwrite").format("noop").save()
+        times.append(time.perf_counter() - t0)
+    print(f"{label}: median {statistics.median(times):.1f}s  runs {[round(t,1) for t in times]}")
 ```
+~ The `noop` format runs the whole query but writes nothing, so you time the work, not the disk.
 
-== slide Validation rules at the boundary
-| Rule | Type | Action on failure |
-| `order_id` not null and unique | key | quarantine the row |
-| `amount` between 1 and 5,00,000 | validity | quarantine |
-| `status` in the allowed set | validity | quarantine |
-| `order_ts` not in the future | validity | quarantine |
-| Row count today within 30 percent of last 7-day average | volume | stop the pipeline, alert |
-~ Row rules decide what happens to one record. Table rules decide whether the whole batch may continue.
+== slide How a result reads in the report
+| Change | Why expected | Median time | Shuffle write | Kept? |
+| Baseline | | 212 s | 9.8 GB | |
+| Broadcast products and sellers | two dimension joins without shuffle | 131 s | 4.1 GB | yes |
+| Select 6 of 22 columns before joins | smaller shuffle rows | 104 s | 2.6 GB | yes |
+| Cache `orders_clean` | used by two outputs | 96 s | 2.6 GB | yes |
+| Shuffle partitions 200 to 2,000 | | 118 s | 2.6 GB | no: tiny tasks |
+~ Example numbers. Yours come from your own runs.
 
-== def Quarantine table
-A table that holds records which failed validation, with the reason, so they are not lost and can be fixed and replayed.
-```python
-rules = (F.col("order_id").isNotNull() & F.col("amount").between(1, 500000)
-         & F.col("status").isin(STATUSES))
-good = silver_candidates.filter(rules)
-bad  = silver_candidates.filter(~rules).withColumn("_reason", reason_expr)
-bad.write.mode("append").saveAsTable("bazaarkart.silver.orders_quarantine")
-```
-= Nothing disappears silently.
-
-== watch
-`filter(~rules)` misses rows where a rule evaluates to null, for example `amount` null in `between`. Neither `good` nor `bad` gets them. Wrap rules with `F.coalesce(rule, F.lit(False))` so null counts as a failure.
-
-== predict Do the counts add up?
-```text
-silver_candidates:   49,940
-good (passed rules): 49,631
-bad (quarantine):       262
-```
-= No: 47 rows are missing
-49,631 + 262 = 49,893. The 47 rows had a null in a rule, so they matched neither filter. The coalesce fix sends them to quarantine.
-
-== quiz mid 5 2
-
-== qa q1
-Which layer should keep every record exactly as the source sent it?
-opt: Bronze
-opt: Silver
-opt: Gold
-opt: None of them
-ans: A | Bronze is the complete raw record, with load metadata.
-
-== qa q2
-A rule rejects orders with amount above 5 lakh. What should happen to those rows?
-opt: Delete them
-opt: Keep them in Silver anyway
-opt: Write them to a quarantine table with the reason
-opt: Move them to Gold
-ans: C | Quarantine keeps them visible and replayable without polluting Silver.
-
-== section Designing Gold outputs
-
-== slide Start from the question
-1. Who uses it, and what decision does it support?
-2. What is the grain: one row per what?
-3. Which measures, with which exact definitions?
-4. How fresh must it be, and how far back?
-5. Which Silver tables feed it?
-> "Revenue" must be defined once: delivered orders only? Including shipping? After returns? Write it in the table comment.
-
-== slide A Gold table, defined
-```sql sm
-CREATE OR REPLACE TABLE bazaarkart.gold.daily_city_revenue
-COMMENT 'Delivered order revenue in INR, excluding shipping and returns, by order date and city'
-AS SELECT order_date, city,
-          COUNT(*)                      AS delivered_orders,
-          SUM(amount)                   AS revenue_inr,
-          COUNT(DISTINCT customer_id)   AS customers,
-          ROUND(SUM(amount) / COUNT(*), 2) AS avg_order_value
-FROM bazaarkart.silver.orders_clean
-WHERE status = 'DELIVERED'
-GROUP BY order_date, city;
-```
-
-== slide Dimensional thinking in Gold
-| Fact | Dimensions |
-| order lines: qty, amount | date, product, customer, city, seller |
-- Facts are events with numbers; dimensions describe them
-- Gold tables are often a fact joined to its dimensions, aggregated to a grain
-- Keep dimension tables (products, customers) in Silver or Gold for reuse
-~ T1 Ch. 8 covers Kimball, Inmon and Data Vault models. For this course, facts, dimensions and grain are enough.
-
-== handson 22 Finish the medallion for orders
-where: Lab 5 notebook `02_medallion`
-1. Rebuild `silver.orders_clean` from Bronze with deduplication on `order_id` (latest `_ingested_at`).
-2. Add the four row rules. Route failures to `silver.orders_quarantine` with a `_reason`. Use coalesce so nulls fail.
-3. Check that good plus quarantined equals the candidates.
-4. Build `silver.order_lines` (items joined to clean orders and products).
-5. Build `gold.daily_city_revenue` with a table comment that defines revenue.
-@ Counts that add up, a quarantine table with reasons, and one Gold table with a comment.
+== handson 12 Baseline and first change
+where: `starter/etl-s08/tuning.ipynb` · start in class, finish at home
+1. Run the baseline pipeline three times with `bench`. Record the median.
+2. In the UI, find the slowest stage. Write its input, shuffle, spill and max vs 75th task time.
+3. Name the cause from the symptom table.
+4. Make one change that targets that cause. Benchmark it three times.
+5. Fill the first two rows of your report table.
+@ Two rows of the report table, each with a median time and the UI metrics, and one sentence of cause.
 answers: Appendix A2
 
 == checkpoint Checkpoint 1
-? Think | Marketing wants revenue including cancelled orders "to see demand". Change the Gold table?
-! No. Create a separate Gold table (for example `gold.daily_city_demand`) with its own definition. Changing the existing one would silently change finance's numbers.
+? Think | A change cut median time from 212 s to 200 s. Your three runs were 180, 200 and 230 s. Is it an improvement?
+! Not clearly. The spread (50 s) is larger than the gain (12 s). Run more times, or show the change in a metric that moves with less noise, such as shuffle bytes.
 
 == takeaways
-Bronze keeps everything as it arrived; Silver holds clean, deduplicated records; Gold answers specific questions.
-Validate at the boundary into Silver with row rules and table rules, and quarantine failures instead of dropping them.
-Design each Gold table from its consumer: grain, measures with exact definitions, freshness.
-Consumers read Gold; each layer can be rebuilt from the one below.
+Cache only DataFrames reused by several actions, and unpersist them after.
+Tune with a method: measure, locate the slow stage, explain from the plan, change one thing, measure again.
+Read, shuffle, spill and skew explain most slow jobs; the stage metrics tell you which.
+Benchmark fairly: same conditions, at least three runs, medians and metrics in a table.
 
 == statement
-Mid-semester exam next: Lectures 1 to 12. After it, we make the pipeline *incremental*.
-
-== quiz end 8 3
-
-== qa q3
-Which is the best grain for a finance dashboard showing revenue per city per day?
-opt: One row per order line
-opt: One row per order
-opt: One row per date and city
-opt: One row per customer
-ans: C | The grain matches how the dashboard reads the data.
-
-== qa q4
-Silver is wrong because a cleaning rule had a bug. What do you do?
-opt: Fix Gold by hand
-opt: Fix the rule and rebuild Silver from Bronze, then Gold from Silver
-opt: Delete Bronze
-opt: Ask the source team to resend three years of data
-ans: B | Layers make the fix a rebuild, not a manual patch.
-
-== qa q5
-Why do rows sometimes vanish between `filter(rules)` and `filter(~rules)`?
-opt: Spark drops duplicates
-opt: Rules that evaluate to null are neither true nor false, so both filters exclude the row
-opt: Quarantine tables have a row limit
-opt: The filters run on different executors
-ans: B | Null in a boolean expression is excluded by filter; coalesce it to false.
+Next lecture moves the pipeline to *Databricks*, and from files to a lakehouse.
 
 == explore
-+ Delta Lake: The Definitive Guide Ch. 9 | Architecting your lakehouse: the medallion architecture in depth.
-+ Fundamentals of Data Engineering Ch. 8 | Queries, modelling and transformation: grain, facts, dimensions.
-+ What is the medallion architecture | Databricks' short reference page. | https://docs.databricks.com/aws/en/lakehouse/medallion
++ Learning Spark Ch. 7 | Caching and persistence, and the Spark UI walk-through.
++ Spark: The Definitive Guide Ch. 18 and 19 | Monitoring, debugging and a checklist for performance tuning.
++ Spark tuning guide | Memory, serialisation and the settings that matter. | https://spark.apache.org/docs/latest/tuning.html
 
 == thanks
-- Graded assignment 2: medallion design with layer rules, validation checks and one Gold table for analytics. Due Sunday 11:59 PM (3 hours)
-- Revise Lectures 1 to 12 for the mid-semester exam
-next: After the exam, Lecture 13: incremental data processing.
+- Graded assignment 1: performance report, baseline against optimised, with evidence for every decision. Due Sunday 11:59 PM (3 to 4 hours)
+- Read R2 Ch. 19 (30 min)
+next: Lecture 13: Working in Databricks.
 
 == appendix
 
-== slide A1. Assignment 2 rubric
+
+== slide A1. Assignment 1 rubric
 | Criterion | Marks |
-| Layer rules written for Bronze, Silver and Gold | 2 |
-| Bronze to Silver code with dedup and typed columns | 2 |
-| Validation: row and table rules, quarantine, counts add up | 3 |
-| Gold table: grain, definitions in a comment, correct numbers | 2 |
-| Short design note: why this grain and these rules | 1 |
+| Baseline measured with UI evidence | 2 |
+| Three or more changes, each with cause, expectation and measurement | 4 |
+| Correct reading of the plan and stage metrics | 2 |
+| Report: clear table, honest about changes that did not help | 2 |
 | Total | 10 |
 
 == slide A2. Check values for the hands-on
-| Item | Value on the sample |
-| Silver candidates after dedup | 49,940 |
-| Good rows (with test orders removed) | 49,631 |
-| Quarantined rows, including null-rule rows | 309 |
-| `gold.daily_city_revenue` rows | 280 (7 days x 40 cities) |
+| Item | Typical on the sample |
+| Baseline median | 35 to 50 s on a laptop |
+| Slowest stage | the items to orders join |
+| Likely first change | broadcast products and sellers, or prune columns |
+| Expected gain from broadcast | 25 to 40 percent |
 
-== slide A3. Mid-semester exam scope
-| Lectures | Topics |
-| 1 and 2 | lifecycle, batch and streaming, ETL and ELT, distribution trade-offs |
-| 3 and 4 | driver and executors, jobs, stages, tasks, lazy evaluation |
-| 5 and 6 | DataFrames, plans, pushdown, joins, windows, UDFs |
-| 7 and 8 | partitions, broadcast, skew, caching, tuning method |
-| 9 to 12 | Databricks, storage layout, Delta Lake, medallion |
+== slide A3. Useful settings
+| Setting | Meaning |
+| `spark.sql.shuffle.partitions` | partitions after a shuffle |
+| `spark.sql.adaptive.advisoryPartitionSizeInBytes` | AQE target partition size, 64 MB |
+| `spark.executor.memory` | heap per executor |
+| `spark.memory.fraction` | share of heap for execution and storage, 0.6 |
+| `spark.sql.files.maxPartitionBytes` | input partition size, 128 MB |
 
 === worksheet
-sub: The medallion for BazaarKart orders
-starter: Starter: workspace notebook `02_medallion` (Lab 5) and your Bronze and Silver tables from Lecture 11.
+sub: Measure, change one thing, measure again
+starter: Starter files: `starter/etl-s08/`: `tuning.ipynb`, `assignment1_brief.md` and `data/`.
 
-## Part 1. Which layer
-| Table or rule | Layer |
-| Raw orders with `_ingested_at` and `_source_file` | Bronze |
-| Orders deduplicated on `order_id` | |
-| Revenue per city per day for finance | |
-| Order lines joined with product category | |
-| Customer features for the returns model | |
-ex 2 | 1.1 (2 min) Why must Bronze keep test orders?
+## Part 1. Cache or not
+| Situation | Cache? | Why |
+| A cleaned table used by three reports in the same job | yes | reused by three actions |
+| A join result written once to Parquet | | |
+| A 400 GB table on a cluster with 200 GB of memory | | |
+| A filtered sample explored in a notebook | | |
+ex 2 | 1.1 (2 min) Why should you cache after filters rather than before?
 
-## Part 2. Rules
-Write each rule as a PySpark expression. The first row is an example.
-| Rule | Expression |
-| order_id present | `F.col("order_id").isNotNull()` |
-| amount between 1 and 5,00,000 | |
-| status in the allowed set | |
-| order_ts not in the future | |
+## Part 2. Baseline
+| Run | Time (s) |
+| 1 | |
+| 2 | |
+| 3 | |
+| Median | |
+| Slowest stage: input, shuffle write, spill, max task, 75th task | |
+ex 2 | 2.1 (2 min) The cause, using the symptom table, and the line in the plan that supports it:
+check | Your baseline has three runs and a median.
 
-## Part 3. Counts
-| Item | Count |
-| Silver candidates | |
-| Good rows | |
-| Quarantined rows | |
-| Good plus quarantined | |
-check | Good plus quarantined equals the candidates.
-ex 2 | 3.1 (2 min) The most common `_reason` in your quarantine table, and an example row:
+## Part 3. One change
+| Change | Why you expect it to help | Median time | Metric that moved |
+| | | | |
+ex 2 | 3.1 (3 min) Did it help? Compare the gain with the spread between your runs.
 
-## Part 4. Gold
-ex 3 | 4.1 (4 min) Write the table comment for `gold.daily_city_revenue`: the exact definition of revenue and the grain.
-ex 2 | 4.2 (2 min) Marketing wants revenue including cancelled orders. What do you build, and why not change your table?
+## Part 4. Plan the rest of the assignment
+| Change you will try next | Symptom it targets |
+| | |
+| | |
 
 #### If you finish early
-ex 2 | 4.3 Add a table rule: today's row count within 30 percent of the 7-day average. What should the pipeline do when it fails?
+ex 2 | 4.1 Set shuffle partitions to 2,000 and benchmark. What happened to the number and size of tasks?
 
 #### Final check
 exlist
-1. What Bronze, Silver and Gold each promise:
-2. Why failed records go to quarantine instead of being dropped:
-3. The five questions you ask before designing a Gold table:
+1. Two situations where caching helps and one where it hurts:
+2. The five steps of the tuning method:
+3. What makes a benchmark fair:
 
 ## Notes
-- Bronze: raw plus metadata. Silver: clean, typed, deduplicated, conformed. Gold: purpose-built aggregates.
-- Row rules route records; table rules stop the batch.
-- Coalesce rule expressions so null counts as a failure.
-- Define every Gold measure in words, in the table comment.
+- `cache()` is lazy and uses MEMORY_AND_DISK for DataFrames. Call `unpersist()` when done.
+- Slow jobs: too much read, too much shuffle, spill, skew.
+- Shuffle partitions of 100 to 200 MB each; at least 2 to 3 times the cores.
+- Benchmark with three runs and medians; record input, shuffle, spill and task spread.

@@ -1,0 +1,191 @@
+title: Quality gates, quarantine and circuit breakers
+lecture: 29
+co: CO5
+reading: R6 Ch. 4 to 6; R5 Ch. 3
+
+== attendance 3
+Sit with the same partner as last class.
+1. Open the same starter folder as in the last lecture.
+2. Keep your Lecture 28 worksheet beside you.
+3. Compare one answer with your partner.
+
+== homework
+sub: Post-class items from Lecture 28
+[] Finish the YAML contract for `orders_events`
+[] Read R6 Ch. 4
+> One thing that did not work? Say it now. Someone else had the same problem.
+
+== story nightoffice | Wrong numbers at 6 AM, or no numbers?
+where: 5:40 AM · the check has just failed
+Kabir: 40 percent of amounts are null. If I stop, finance has no new numbers.
+Joseph: And if you do not stop?
+Farah: Then I tell the CEO we lost 40 percent of our sales.
+Meera: Stop it. Yesterday's correct number is better than today's wrong one.
+> Where do we check, and who has the power to stop the line?
+
+== section Where to apply the checks
+
+
+== real breaker | The switch that trips to save the house
+A short circuit in the kitchen = A bad batch
+The breaker trips = The quality gate fails
+Fridge and fan stay safe = Gold and dashboards stay correct
+Fix the fault, then switch on = Fix, then rerun from Silver
+> An annoying dark room is cheaper than a fire.
+
+== slide Checks at each boundary
+flow: Landing::schema check > Bronze::contract checks · warn > Silver::row rules · quarantine · stop on table rules > Gold::reconciliation · freshness > Consumers
+| Boundary | Check | On failure |
+| Landing to Bronze | file parses, expected columns present | stop, alert the producer |
+| Bronze to Silver | contract rules per row and per batch | quarantine rows; stop if batch rules fail |
+| Silver to Gold | consistency and reconciliation | do not publish Gold, alert |
+| Gold | freshness and volume | alert consumers |
+
+== def Circuit breaker
+A check that stops the pipeline before the next layer when a batch-level rule fails, so bad data never reaches consumers. Yesterday's good Gold stays in place.
+```python
+@task
+def silver_quality_gate(ds=None):
+    r = run_checks("bazaarkart.silver.orders_clean", ds)
+    if not r["success"]:
+        raise AirflowFailException(f"Silver checks failed for {ds}: {r['failed']}")
+silver >> silver_quality_gate() >> gold
+```
+= Stale but correct beats fresh but wrong.
+
+== mcq q1
+What is a circuit breaker in a pipeline?
+opt: A Spark setting
+opt: A retry policy
+opt: An S3 lifecycle rule
+opt: A check that stops downstream steps when a batch fails its rules
+ans: D | It keeps bad data out of the next layer.
+
+== mcq q2
+The gate stops Gold. What do dashboards show?
+opt: Random numbers
+opt: Yesterday's correct numbers
+opt: Nothing at all
+opt: Wrong numbers
+ans: B | Gold is not touched. Stale but correct beats fresh but wrong.
+
+== real trafficlight | Red, amber, green
+Green: go = All checks pass
+Amber: slow down and look = Warn: a new status value
+Red: stop = Stop: 40 percent nulls
+A signal that is always red gets ignored = Too many stop rules
+> Choose the colour before the night shift, not during it.
+
+== slide Severity: warn or stop
+| Rule | Severity | Why |
+| order_id null | stop | without a key nothing downstream works |
+| amount out of range in 3 rows | quarantine those rows, continue | a few bad rows should not block finance |
+| amount null in 40 percent of rows | stop | something changed upstream |
+| new status value | warn, then stop after review | could be a legitimate new state |
+| row count 35 percent below average | stop | likely a missing file |
+
+== mcq q3
+A batch arrives with 40 percent of amount values null. What should the Silver quality gate do?
+opt: Fill the nulls with zero
+opt: Quarantine 40 percent of rows and continue
+opt: Stop the pipeline before Gold and alert
+opt: Nothing: Bronze accepted it
+ans: C | A batch-level failure suggests an upstream change; publishing would show wrong revenue.
+
+== mcq q4
+3 rows out of 1,20,000 have a negative amount. Best action?
+opt: Quarantine 3 rows and continue
+opt: Change them to zero
+opt: Delete the table
+opt: Stop the whole pipeline
+ans: A | A few bad rows should not block everyone. Keep them aside with the reason.
+
+== watch
+Too many stop-level checks and the pipeline fails every night for trivial reasons; people stop reading the alerts. Start with a few strong checks on what consumers depend on, and tune thresholds with real history.
+
+== mcq q5
+The pipeline fails every night for tiny reasons. What happens next?
+opt: People stop reading the alerts
+opt: Quality improves
+opt: Nothing changes
+opt: Spark gets faster
+ans: A | Alert fatigue. Keep a few strong stop rules on things that matter.
+
+== handson 15 Contract and quality gate
+where: Lab 9 part 2, notebook `05_quality`, and your pipeline DAG · start in class, finish at home
+1. Write `contracts/orders_events.yaml` for the orders source: schema, allowed status values, amount range, uniqueness, freshness.
+2. Generate an expectation suite (or PySpark checks) from the contract.
+3. Run it on today's Bronze batch. Then run it on `bad_batch_0305` (renamed column, duplicates, 40 percent nulls). Record what fails.
+4. Add `silver_quality_gate` between Silver and Gold in the DAG. Trigger the bad date and confirm Gold does not run.
+5. Check the quarantine table holds the out-of-range rows with reasons.
+@ A contract file, a check report for a good and a bad batch, and a DAG run where the gate stopped Gold.
+answers: Appendix A1
+
+== checkpoint Checkpoint 1
+? Think | The gate stopped Gold on 5 March. Finance asks why yesterday's numbers are still showing. What do you tell them, and what do you do next?
+! The source sent data that breaks the contract (renamed column). We kept yesterday's correct numbers instead of showing wrong ones. Next: contact the owner in the contract, fix or map the column, rerun from Silver.
+
+== takeaways
+Apply checks at every boundary; quarantine bad rows and stop the pipeline when batch rules fail.
+Choose severity on purpose: a few strong stop rules beat many noisy ones.
+
+== statement
+Next lecture: knowing the pipeline is healthy *without opening it*. Observability, alerts and recovery.
+
+== explore
++ Great Expectations docs | Expectations, suites and checkpoints. | https://docs.greatexpectations.io/
+
+== thanks
+- Data contract for one source, with an automated quality-check suite (40 min)
+- Read R6 Ch. 5 (25 min)
+next: Lecture 30: Pipeline reliability and observability.
+
+== appendix
+
+
+== slide A1. Check values for the hands-on
+| Batch | Checks failed |
+| Good batch 2026-03-04 | none |
+| bad_batch_0305 | amount column missing (schema), order_id unique, amount not null above threshold |
+| Quarantined rows from 2026-03-04 | 14 (amount out of range) |
+| Gold for 2026-03-05 | not built: gate failed |
+
+== slide A2. Delta constraints as a last line
+```sql
+ALTER TABLE bazaarkart.silver.orders_clean
+  ADD CONSTRAINT amount_positive CHECK (amount > 0);
+ALTER TABLE bazaarkart.silver.orders_clean
+  ALTER COLUMN order_id SET NOT NULL;
+```
+~ A write that violates a constraint fails the whole commit. Use for rules that must never be broken.
+
+=== worksheet
+sub: The orders data contract
+starter: Starter: notebook `starter/etl-s20/05_quality`, `contracts/` folder, batches `good_0304` and `bad_batch_0305`.
+
+## Part 1. Run the checks
+| Check | Dimension | good_0304 | bad_batch_0305 |
+| order_id not null | completeness | | |
+| order_id unique | | | |
+| amount between 1 and 5,00,000 | | | |
+| status in allowed set | | | |
+| row count within 30 percent | | | |
+check | Your bad batch report names at least three failed checks.
+
+## Part 2. The gate
+ex 2 | 2.1 (2 min) Where in the DAG did you put the gate, and what happened to Gold for 2026-03-05?
+| Rule | Severity you chose | Why |
+| amount out of range in a few rows | | |
+| amount null in 40 percent | | |
+| new status value | | |
+
+#### If you finish early
+ex 2 | 2.2 Add a Delta CHECK constraint on Silver for `amount > 0`. Try to insert a negative amount and copy the error.
+
+#### Final check
+exlist
+1. Why the pipeline stops before Gold instead of publishing partial data:
+
+## Notes
+- Check at landing, Bronze to Silver, Silver to Gold, and on Gold freshness.
+- Quarantine bad rows; stop on batch-level failures. Stale but correct beats fresh but wrong.

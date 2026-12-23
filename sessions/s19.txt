@@ -1,312 +1,241 @@
-title: Orchestrating Spark and Databricks pipelines
+title: Incremental loads, CDC and MERGE
 lecture: 19
-week: 10
-co: CO4, CO5
-reading: T4 Ch. 5; T4 Ch. 8
+co: CO3
+reading: T1 Ch. 7; R3 Ch. 5
 
-== attendance 10
-Open Airflow and check the Databricks connection your instructor created (Admin, Connections, `databricks_default`). Pull today's starter:
-```bash
-cd etl-course && git pull && cd starter/etl-s19
-```
+== attendance 3
+Open Lab 6 in the workspace: `starter/etl-s13/03_incremental`. The first cell drops three new daily batches into your landing volume.
 
 == homework
-sub: Post-class items from Lecture 18
-[] Graded assignment 3 submitted
-[] T4 Ch. 3
-> Who found the corrupt file on 17 February from the logs alone, without opening it?
+sub: After the mid-semester exam
+[] Graded assignment 2 submitted
+[] Mid-semester exam done
+> The exam question most of you missed was on shuffle stages. We revisit it in the appendix.
+
+== story nightoffice | 13 crore rows for one new day
+where: 3:50 AM · the nightly job is still running
+Joseph: My trucks leave at six. Where is the packing list?
+Kabir: The job rebuilds three years of orders every night. It is on year two.
+Joseph: But only yesterday changed!
+Meera: Joseph is right. We should only touch what changed.
+> Stop repainting the whole house because of one scratch.
 
 == statement
-One DAG, one date, *every system* in the pipeline doing its part in order.
+Reprocessing three years of orders to add *one day* is not a pipeline. It is a habit.
 
-== slide The full BazaarKart pipeline
-flow: Landing in S3 > Bronze::Databricks job > Silver MERGE::Databricks job > Gold refresh::Databricks job > Quality checks > Notify
-- Airflow owns the order, the date and the reaction to failure
-- Databricks owns the compute and the Delta tables
-- S3 owns the files
-> Lab 9 builds this DAG, parameterised by run date.
+== slide The full load is getting slower
+| Week | Rows in Silver | Full rebuild time |
+| Week 1 | 50,000 | 40 s |
+| Month 3 | 1.1 crore | 9 min |
+| Year 3 | 13 crore | 1 h 50 min |
+> Each night only about 1.2 lakh orders are new or changed. A full rebuild reads all 13 crore to process them.
 
-== section Triggering Spark and Databricks jobs
+== section Full and incremental loads
 
-== slide Three ways to start Spark from Airflow
-| Way | Operator | When |
-| Run an existing Databricks job | `DatabricksRunNowOperator` | the job is defined in Databricks (Lecture 14) |
-| Submit a one-off run | `DatabricksSubmitRunOperator` | the task defines notebook and cluster itself |
-| spark-submit to a cluster | `SparkSubmitOperator` | open-source Spark on YARN or Kubernetes |
-~ Operators come from provider packages: `apache-airflow-providers-databricks`, `apache-airflow-providers-apache-spark`.
 
-== slide Run an existing Databricks job
-```python sm
-from airflow.providers.databricks.operators.databricks import DatabricksRunNowOperator
+== real shelfstock | Refill the shelf, do not rebuild the shop
+Empty every shelf and stock again = Full load
+Refill only what was sold today = Incremental load
+Today's sales list = What changed since the last run
+A mark on the shelf: "filled up to here" = High watermark
+> A small shop can restock everything. A supermarket cannot.
 
-build_silver = DatabricksRunNowOperator(
-    task_id="build_silver",
-    databricks_conn_id="databricks_default",
-    job_id=812345678,                       # the Silver job from Lecture 14
-    job_parameters={"run_date": "{{ ds }}"},
-    deferrable=True,                        # waits without holding a worker slot
-)
+== slide Two ways to load
+<<
+### Full load (snapshot)
+- Read the whole source, replace the target
+- Simple, always correct if the source is correct
+- Cost grows with total history
+- Fine for small dimension tables (2,400 products)
+||
+### Incremental load (differential)
+- Read only what is new or changed since last run
+- Cost grows with daily change, not history
+- Needs a way to know what changed
+- Needs care with duplicates, updates and late data
+>>
+
+== slide How do we know what changed?
+| Method | How | Catches deletes? |
+| Timestamp watermark | `WHERE updated_at > last_run_max` | no |
+| New files only | process files not seen before | only if deletes are files |
+| Incrementing id | `WHERE order_id > last_max_id` | no; misses updates too |
+| Change data capture | read the database's change log | yes |
+| Delta change data feed | read row-level changes of a Delta table | yes |
+
+== mcq q1
+Which change-detection method can see deleted rows?
+opt: Incrementing id
+opt: New files only
+opt: Change data capture
+opt: Timestamp watermark
+ans: C | The database log records deletes as operations.
+
+== real bank | The bank passbook is a change log
+Every deposit and withdrawal, in order = Inserts, updates and deletes
+Balance today = The current table
+Balance alone hides what happened = A timestamp column misses deletes
+Print from where you stopped last time = Read the log from your last position
+> CDC reads the passbook. A watermark only looks at the balance.
+
+== def Change data capture (CDC)
+Reading the inserts, updates and deletes a source database records in its own log, and replaying them downstream in order.
+```text
+op  order_id  status      updated_at
+I   88121     PLACED      2026-03-04 09:12
+U   88121     SHIPPED     2026-03-04 18:40
+U   88004     DELIVERED   2026-03-04 19:02
+D   87990     -           2026-03-04 20:15
 ```
-- The operator calls the Databricks Jobs API `run-now`, then polls the run
-- The task succeeds if the Databricks run succeeds, fails if it fails
-- The Databricks run page link appears in the Airflow task
+= Tools such as Debezium read the PostgreSQL or MySQL log and publish these rows, often to Kafka.
 
-== slide Submit a run with its own cluster
-```python sm
-from airflow.providers.databricks.operators.databricks import DatabricksSubmitRunOperator
-
-gold = DatabricksSubmitRunOperator(
-    task_id="build_gold",
-    databricks_conn_id="databricks_default",
-    json={
-      "run_name": "gold_{{ ds_nodash }}",
-      "tasks": [{"task_key": "gold",
-        "notebook_task": {"notebook_path": "/Repos/etl/pipeline/03_gold",
-                          "base_parameters": {"run_date": "{{ ds }}"}},
-        "new_cluster": {"spark_version": "15.4.x-scala2.12",
-                        "node_type_id": "m5.xlarge", "num_workers": 2}}]})
-```
-
-== key
-Prefer RunNow for production: the job, its compute and permissions live in Databricks and can be run by hand the same way. Airflow then only passes the date and watches.
-
-== slide SparkSubmitOperator for open-source Spark
+== slide High watermark, in code
 ```python
-from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
-daily = SparkSubmitOperator(
-    task_id="daily_revenue",
-    conn_id="spark_yarn",
-    application="/opt/etl/jobs/daily_revenue.py",
-    application_args=["--date", "{{ ds }}"],
-    conf={"spark.sql.shuffle.partitions": "64"},
-    executor_cores=4, executor_memory="8g", num_executors=5)
+last = (spark.table("bazaarkart.ops.load_state")
+            .filter("table_name = 'orders'").first()["max_updated_at"])
+new = spark.table("bazaarkart.bronze.orders").filter(F.col("updated_at") > F.lit(last))
+# ... process new rows into Silver ...
+new_max = new.agg(F.max("updated_at")).first()[0]
+# save new_max to load_state only after Silver commits
 ```
-~ The same resource flags as spark-submit in Lecture 3.
+~ Store the watermark in a table, not in a notebook variable, and update it after the write succeeds.
 
-== section Parameters and dependencies
+== mcq q2
+What does a watermark on updated_at NOT catch?
+opt: Yesterday's orders
+opt: Deleted orders
+opt: New orders
+opt: Status changes
+ans: B | A deleted row is gone, so there is no updated_at to find. CDC can see deletes.
 
-== def Templating
-Airflow renders Jinja templates in templated operator fields just before a task runs, using the run's context: dates, run id, parameters.
-```python
-job_parameters={"run_date": "{{ ds }}",
-                "landing_prefix": "s3://bazaarkart-landing/orders/ingest_date={{ ds }}/",
-                "run_id": "{{ run_id }}"}
-```
-= T4 Ch. 5: templating tasks using the Airflow context.
-
-== slide Params for manual runs
-```python
-from airflow.sdk import Param
-@dag(schedule="0 2 * * *", params={"full_refresh": Param(False, type="boolean")}, ...)
-def bazaarkart_daily():
-    gold = DatabricksRunNowOperator(task_id="build_gold", job_id=GOLD_JOB,
-        job_parameters={"run_date": "{{ ds }}",
-                        "full_refresh": "{{ params.full_refresh }}"})
-```
-~ "Trigger DAG w/ config" in the UI shows a form for params. Scheduled runs use the defaults.
-
-== slide Passing references between tasks
-```python
-@task
-def find_new_files(ds=None) -> list[str]:
-    return list_s3(f"s3://bazaarkart-landing/orders/ingest_date={ds}/")
-
-@task
-def check_not_empty(files: list[str]):
-    if not files:
-        raise AirflowFailException("No order files landed")   # no retries
-```
-> Pass paths, ids and counts. The data itself stays in S3 and Delta.
+== mcq q3
+When should the watermark be advanced?
+opt: After the Silver write has committed
+opt: Before reading new data
+opt: At the start of the next run
+opt: Never: recompute it each time from Bronze
+ans: A | Advancing first risks skipping rows that never reached Silver.
 
 == watch
-Do not split one Databricks job into Airflow tasks that each start a new cluster for 30 seconds of work. Cluster start-up takes minutes. Group small steps into one Databricks job with several tasks; let Airflow orchestrate the big stages.
+Update the watermark before the write commits and a crash loses data: the next run starts after rows that never reached Silver. Always write data first, then advance the watermark.
 
-== quiz mid 5 2
+== section Applying changes with MERGE
 
-== qa q1
-How does a DatabricksRunNowOperator task know whether to succeed?
-opt: It always succeeds once the request is sent
-opt: It polls the Databricks run and mirrors its final state
-opt: It reads the Gold table
-opt: It checks the Spark UI
-ans: B | The operator waits for the run's result state.
 
-== qa q2
-Which value should be passed from Airflow to the Silver job?
-opt: The DataFrame of new orders
-opt: The run date (`{{ ds }}`)
-opt: The current wall-clock time
-opt: The whole landing bucket
-ans: B | The job derives everything from the logical date.
+== slide Upsert the day's changes
+```sql sm
+MERGE INTO bazaarkart.silver.orders_clean AS t
+USING (SELECT * FROM changes_today) AS s
+ON t.order_id = s.order_id
+WHEN MATCHED AND s.op = 'D' THEN DELETE
+WHEN MATCHED AND s.updated_at > t.updated_at THEN UPDATE SET *
+WHEN NOT MATCHED AND s.op != 'D' THEN INSERT *;
+```
+- Deletes remove the row
+- Updates apply only if newer than what Silver has
+- New keys insert
 
-== section Status, failures and reruns
+== watch
+MERGE fails if more than one source row matches the same target row: "multiple source rows matched". A day of CDC can contain PLACED, SHIPPED and DELIVERED for one order. Deduplicate the source to the latest change per key **before** the MERGE.
 
-== slide Sensing that input arrived
+== slide Deduplicate the batch first
 ```python
-from airflow.providers.amazon.aws.sensors.s3 import S3KeySensor
-wait_orders = S3KeySensor(
-    task_id="wait_for_orders",
-    bucket_key="s3://bazaarkart-landing/orders/ingest_date={{ ds }}/_SUCCESS",
-    aws_conn_id="aws_default",
-    mode="reschedule", poke_interval=300, timeout=3 * 3600)
+w = Window.partitionBy("order_id").orderBy(F.desc("updated_at"), F.desc("_seq"))
+changes_today = (raw_changes
+    .withColumn("rn", F.row_number().over(w))
+    .filter("rn = 1").drop("rn"))
 ```
-- The upstream system writes `_SUCCESS` after all files for the day
-- `reschedule` mode frees the worker between checks
-- After 3 hours the sensor fails and alerts: the source is late
+~ `_seq` breaks ties when two changes have the same timestamp. Without a tiebreak, the winner is random.
 
-== slide Failure across systems
-| Failure | Where you see it | Recovery |
-| Landing files never arrive | sensor times out | chase the source; clear the sensor when files land |
-| Databricks Silver job fails | Airflow task failed, link to the run | fix, then clear `build_silver` with downstream |
-| Databricks cluster fails to start | task failed after retries | retry later; check cloud quota |
-| Gold succeeds, quality check fails | check task failed | Gold is not published; investigate Silver |
-> Because Bronze, Silver and Gold are idempotent for a date, "clear from the failed task downstream" is always the recovery.
+== mcq q4
+A MERGE fails with "multiple source rows matched the same target row". What is the fix?
+opt: Increase shuffle partitions
+opt: Turn off schema enforcement
+opt: Deduplicate the source to one row per key before the MERGE
+opt: Use INSERT instead of MERGE
+ans: C | Each target row may be matched by at most one source row.
 
-== slide Cancelling and timeouts
-- `execution_timeout` on the Airflow task cancels the Databricks run when it expires (with the provider's cancel on kill)
-- Marking a running task failed in Airflow also cancels the remote run
-- Set the timeout on the job in Databricks too: if Airflow dies, the job should not run forever
-> Two systems, two timeouts. Each should protect against the other failing.
+== key
+The incremental pattern has three parts: select what changed, reduce it to one row per key, MERGE it with a "newer wins" condition. Each part protects against a different failure.
 
-== predict What reruns?
-```text
-DAG run for 2026-03-04:
-  wait_for_orders  success
-  build_bronze     success
-  build_silver     failed (bad schema in one file)
-  build_gold       upstream_failed
-  quality_checks   upstream_failed
-You fix the file and clear build_silver with Downstream checked.
-```
-= build_silver, build_gold, quality_checks
-The sensor and Bronze stay green and are not rerun. Silver MERGEs the day again; because it is idempotent, any partial work from the failed attempt is harmless.
+== mcq q5
+One order has PLACED, SHIPPED and DELIVERED in today's batch. Which row goes to MERGE?
+opt: A random one
+opt: All three
+opt: The first one
+opt: The latest one
+ans: D | One row per key: keep the latest change, then MERGE.
 
-== handson 24 Orchestrate the full pipeline
-where: `starter/etl-s19/dags/bazaarkart_pipeline.py`, Lab 9
-1. Add `S3KeySensor` for `_SUCCESS` in landing for `{{ ds }}` (reschedule mode).
-2. Add `DatabricksRunNowOperator` tasks for your Bronze, Silver and Gold jobs from Lecture 14, passing `run_date`.
-3. Add a `full_refresh` param that is passed to the Gold job.
-4. Trigger the DAG for 2026-03-04. Follow each task to its Databricks run page.
-5. Break the Silver job on purpose (`make break-silver`), watch the failure, fix it, clear and recover.
-@ A green run for 2026-03-04 across Airflow and Databricks, and a recovered failure with the cleared tasks noted.
-answers: Appendix A2
-
-== checkpoint Checkpoint 1
-? Think | The Gold job succeeded in Databricks, but the Airflow task shows failed after a timeout. What happened, and what is the state of Gold?
-! Airflow stopped waiting (timeout) before it saw the result, or lost the connection. Gold was built. Because the job is idempotent, clearing the Airflow task reruns it safely and the DAG goes green.
+== handson 8 Worksheet sprint
+where: today's worksheet, on paper, in pairs
+1. Full or incremental
+2. Build the load
+@ Every table filled, and one answer you can explain to the next pair.
 
 == takeaways
-Airflow starts Databricks jobs with RunNow or SubmitRun, and Spark with SparkSubmit, passing the run date.
-Templates give every task its date and run id; params allow controlled manual options.
-Sensors wait for input; downstream tasks only run when upstream ones succeed.
-Recovery across systems is "fix, then clear from the failed task downstream", which works because each step is idempotent.
-
-== statement
-Next lecture: stopping bad data before it reaches Silver and Gold. *Data contracts and quality checks*.
-
-== quiz end 8 3
-
-== qa q3
-Why use `mode="reschedule"` on a sensor that may wait for hours?
-opt: It checks more often
-opt: It releases the worker slot between checks instead of holding it
-opt: It cannot time out
-opt: It writes the _SUCCESS file
-ans: B | A poking sensor holds a worker for the whole wait.
-
-== qa q4
-Which operator runs a job already defined in Databricks Workflows?
-opt: `SparkSubmitOperator`
-opt: `DatabricksRunNowOperator`
-opt: `BashOperator`
-opt: `S3KeySensor`
-ans: B | RunNow triggers an existing job by id.
-
-== qa q5
-Why set a timeout in both Airflow and Databricks?
-opt: Airflow cannot cancel remote runs
-opt: Each protects against the other failing: a dead Airflow or a stuck job
-opt: Databricks requires two timeouts
-opt: It makes jobs faster
-ans: B | Defence in depth across two systems.
+Full loads cost history; incremental loads cost only the change, but need a way to detect it.
+Detect change with watermarks, new files or CDC; only CDC sees deletes.
+Reduce each batch to one row per key, then MERGE with a newer-wins condition.
 
 == explore
-+ Data Pipelines with Apache Airflow Ch. 5 | Templating tasks using the Airflow context.
-+ Data Pipelines with Apache Airflow Ch. 8 | Communicating with external systems such as cloud services and Spark.
-+ Databricks provider for Airflow | Operators, connections and deferrable mode. | https://airflow.apache.org/docs/apache-airflow-providers-databricks/stable/index.html
++ Fundamentals of Data Engineering Ch. 7 | Ingestion: snapshot or differential extraction, CDC and its trade-offs.
++ DE Associate Study Guide Ch. 5 | Processing incremental data: Auto Loader and streaming tables on Databricks.
 
 == thanks
-- Lab 9 part 1: full pipeline DAG green for one date, with a recovered failure (30 min)
-- Read T4 Ch. 8 (25 min)
-next: Lecture 20: data contracts and quality checks. We add checks that stop bad data.
+- Write the MERGE for one day of changes, with the dedup step first (25 min)
+- Read R3 Ch. 5 (25 min)
+next: Lecture 20: Idempotency, duplicates and late data.
 
 == appendix
 
-== slide A1. The pipeline DAG
-```python sm
-wait  = S3KeySensor(task_id="wait_for_orders", ...)
-bronze = DatabricksRunNowOperator(task_id="build_bronze", job_id=BRONZE_JOB, job_parameters=P)
-silver = DatabricksRunNowOperator(task_id="build_silver", job_id=SILVER_JOB, job_parameters=P)
-gold   = DatabricksRunNowOperator(task_id="build_gold",   job_id=GOLD_JOB,   job_parameters=PG)
-notify = EmptyOperator(task_id="done")
-wait >> bronze >> silver >> gold >> notify
+
+== slide A1. Exam revisit: counting stages
+```python
+orders.join(customers, "customer_id")   # shuffle 1 (both sides) unless broadcast
+      .groupBy("tier").sum("amount")    # shuffle 2
+      .orderBy("sum(amount)")           # shuffle 3
 ```
-~ `P = {"run_date": "{{ ds }}"}`, `PG` adds `full_refresh`.
+~ Three shuffles gives up to four stages; broadcasting customers removes one shuffle.
 
-== slide A2. Check values for Lab 9 part 1
-| Item | Value |
-| Tasks in the DAG | 5 |
-| Silver rows after 2026-03-04 | 51,445 |
-| Tasks rerun after clearing build_silver | 3 |
-
-== slide A3. Connections
-| Conn id | Type | Holds |
-| `databricks_default` | Databricks | workspace URL and a token or service principal |
-| `aws_default` | Amazon Web Services | a role to assume, no keys in DAG code |
-| `spark_yarn` | Spark | master URL and deploy mode |
-~ Secrets live in the connection or a secrets backend, never in the DAG file.
+== slide A2. Auto Loader, the Databricks shortcut
+```python
+(spark.readStream.format("cloudFiles")
+   .option("cloudFiles.format", "csv")
+   .schema(order_schema)
+   .load("/Volumes/bazaarkart/raw/landing/orders/")
+   .writeStream
+   .option("checkpointLocation", "/Volumes/bazaarkart/ops/chk/orders_bronze")
+   .trigger(availableNow=True)
+   .toTable("bazaarkart.bronze.orders"))
+```
+~ Tracks which files it has processed in the checkpoint, so each file is loaded once.
 
 === worksheet
-sub: One DAG for the whole pipeline
-starter: Starter files: `starter/etl-s19/`: `dags/bazaarkart_pipeline.py`, `Makefile` with `break-silver` and `fix-silver`.
+sub: The rerun-safe incremental load
+starter: Starter: Lab 6 notebook `starter/etl-s13/03_incremental`, your landing volume and `ops.load_state`.
 
-## Part 1. Choose the operator
-| Need | Operator |
-| Run the Silver job already defined in Databricks | DatabricksRunNowOperator |
-| Run a notebook once on a new cluster | |
-| Run a Spark script on a YARN cluster | |
-| Wait until `_SUCCESS` lands in S3 | |
-ex 2 | 1.1 (2 min) Why prefer RunNow over SubmitRun for production jobs?
+## Part 1. Full or incremental
+| Table | Rows | Change per day | Full or incremental | Why |
+| products | 2,400 | a few | full | small, cheap to replace |
+| orders | 13 crore after 3 years | 1.2 lakh | | |
+| customers | 21 lakh | 3,000 | | |
+ex 2 | 1.1 (2 min) Why can a timestamp watermark not detect a deleted order?
 
-## Part 2. Parameters
-| Task | Parameters passed | Template used |
-| build_bronze | | |
-| build_silver | | |
-| build_gold | | |
-
-## Part 3. Run it
-| Task | State | Databricks run id or log line |
-| wait_for_orders | | |
-| build_bronze | | |
-| build_silver | | |
-| build_gold | | |
-check | One green DAG run for 2026-03-04, with links to three Databricks runs.
-
-## Part 4. Recover across systems
-ex 3 | 4.1 (4 min) What broke in Silver, where you saw it first, what you fixed, which tasks you cleared and which reran:
-ex 2 | 4.2 (2 min) Why was it safe to rerun Silver after a partial failure?
-
-#### If you finish early
-ex 2 | 4.3 Trigger the DAG with `full_refresh = true`. Show that the Gold job received it.
+## Part 2. Build the load
+| Step | Rows |
+| New batch rows in Bronze | |
+| Changes since watermark | |
+| After dedup to latest per key | |
+| MERGE inserted | |
+| MERGE updated | |
+| MERGE deleted | |
+ex 2 | 2.1 (2 min) Why must the dedup happen before the MERGE? Quote the error you get without it.
 
 #### Final check
 exlist
-1. What Airflow, Databricks and S3 each own in the pipeline:
-2. How the run date reaches the Silver notebook:
-3. The recovery steps when a Databricks task fails:
+1. The three parts of the incremental pattern and what each protects against:
 
 ## Notes
-- `DatabricksRunNowOperator(job_id=..., job_parameters={"run_date": "{{ ds }}"})`.
-- Sensors in `reschedule` mode free the worker between checks.
-- Clear the failed task with Downstream to rerun it and everything after it.
-- Set timeouts in Airflow and in Databricks.
+- Detect change: watermark, new files, incrementing id, CDC (only CDC sees deletes).
+- Deduplicate each batch to one row per key before MERGE.
+- Advance the watermark only after the target write commits.

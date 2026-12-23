@@ -1,289 +1,232 @@
-title: Lakehouse storage design
+title: Partitions, shuffles and broadcast joins
 lecture: 10
-week: 5
-co: CO3
-reading: T1 Ch. 6; T3 Ch. 1
+co: CO2
+reading: T2 Ch. 7; R2 Ch. 8
 
-== attendance 10
-In the workspace, open `starter/etl-s10/storage_layout`. The first cell writes the order history in three layouts; start it now, it takes about 4 minutes.
+== attendance 3
+Open the notebook. It generates a skewed copy of the order items, so give it two minutes:
+```bash
+cd etl-course/starter/etl-s07
+jupyter lab joins_skew.ipynb
+```
 
 == homework
 sub: Post-class items from Lecture 9
-[] Two tables ported to your Databricks schema
-[] Workspace folder pushed to GitHub
-[] R3 Ch. 1
-> Did "Run all" work first time on a fresh cluster? Hands up if a cell was out of order.
+[] Transformation notebook with four tables
+[] One UDF rewritten with built-ins
+[] R2 Ch. 8, Joins
+> How many rows did your `order_lines` have? If it was more than 1,37,380, we find out why today.
+
+== story diwali | 4 minutes in January, 47 at Diwali
+where: Diwali sale, day 1 · 11 PM
+Arjun: The sale is a hit! Where is my category report?
+Kabir: Still running. It normally takes four minutes. It has been forty-seven.
+Joseph: Same code?
+Meera: Same code, same cluster. The shape of the data changed. Let us open the Spark UI.
+> Two lectures, one slow job. Today: partitions and joins.
 
 == statement
-How you *lay out* the files decides how much of them every query has to read.
+The fastest shuffle is the one you *never run*.
 
-== section Lake, warehouse, lakehouse
+== slide The slow job
+kicker: One slow job, two lectures
+BazaarKart's daily "revenue by category and seller" job took 4 minutes in January. During the Diwali sale it took 47 minutes and then failed.
+- Same code, same cluster
+- Items for one mega-seller grew 30 times during the sale
+- The Spark UI shows one task in the join stage running for 40 minutes
+> This lecture and the next are about finding and fixing exactly this.
 
-== slide Three places to keep analytical data
-| | Data warehouse | Data lake | Lakehouse |
-| Stores | structured tables | any files: CSV, JSON, images, logs | open files plus a table layer |
-| Format | proprietary, inside the warehouse | open (Parquet, JSON, CSV) | open (Parquet) plus a transaction log |
-| Schema | enforced on write | applied on read | enforced on write, can evolve |
-| Transactions | yes | no | yes |
-| Cost of storage | high | low (object storage) | low (object storage) |
-| Good for | BI and SQL | cheap storage, data science, raw history | both, on one copy |
+== section Repartition and coalesce
 
-== slide Why lakes turned into swamps
-- Files land with no schema check; one bad file breaks every reader
-- Two jobs write the same folder at once; readers see half-written data
-- No way to update or delete one row without rewriting files
-- Nobody knows which files are current and which are leftovers
-> The lakehouse keeps the cheap open files of the lake and adds the guarantees of the warehouse. Delta Lake, next lecture, is how.
 
-== def Lakehouse
-An architecture that stores data as open files in object storage, with a table format on top that adds transactions, schema enforcement and versioning, so the same data serves BI, SQL and machine learning.
-```text
-s3://bazaarkart-lake/silver/orders_clean/
-  _delta_log/00000000000000000000.json
-  part-00000-....snappy.parquet
-  part-00001-....snappy.parquet
-```
-= Parquet files plus a log that says which files make up the table.
+== real toll | Lanes at the toll plaza
+Lanes = Partitions
+Open more lanes and re-queue every car = repartition: a full shuffle
+Close lanes, cars merge into the next one = coalesce: cheap merge
+One lane for the whole highway = coalesce(1): a traffic jam
+> Too few lanes, long queues. Too many lanes, empty booths you still pay for.
 
-== key
-Warehouse, lake and lakehouse are trade-offs, not generations. Many companies still use a warehouse for finance reporting. The lakehouse wins when one copy of the data has to serve many kinds of work.
+== slide Controlling the number of partitions
+| Call | What it does | Shuffle? |
+| `df.repartition(64)` | exactly 64 partitions, rows spread evenly | yes, full shuffle |
+| `df.repartition(64, "city")` | 64 partitions, rows hashed by city | yes |
+| `df.coalesce(8)` | merges into 8 partitions, no rebalancing | no |
+| `spark.sql.shuffle.partitions` | partitions after every shuffle | sets the default |
 
-== section Parquet and columnar storage
-
-== slide Row layout against column layout
+== slide When to use which
 <<
-### Row-oriented (CSV, most OLTP databases)
-```text
-1001,7,2026-03-03,DELIVERED,Pune,1299
-1002,9,2026-03-03,CANCELLED,Delhi,450
-1003,7,2026-03-04,DELIVERED,Pune,899
-```
-Good for: reading or writing one whole order.
+### repartition
+- Too few partitions for your cores (a 1 GB file read as 2 partitions)
+- Badly uneven partitions after a filter
+- Before writing, to control files per partition key
 ||
-### Column-oriented (Parquet)
-```text
-order_id: 1001 1002 1003
-city:     Pune Delhi Pune
-amount:   1299 450 899
-```
-Good for: summing one column over millions of rows.
+### coalesce
+- Reduce the number of output files after a big filter
+- Cheap: just merges neighbouring partitions
+- Can create uneven partitions, and pulls parallelism down for the whole stage
 >>
 
-== slide What Parquet does for analytics
-- **Column pruning**: read only the columns a query names
-- **Compression**: similar values sit together, so Snappy or Zstd shrink them 3 to 10 times
-- **Encoding**: dictionary encoding turns repeated cities into small integers
-- **Statistics**: min and max per column per row group let readers skip whole blocks
-- **Schema in the file**: types travel with the data
-~ A row group is a block of rows, typically 128 MB, inside one Parquet file.
+== mcq q1
+Which call reduces the number of output files without a shuffle?
+opt: `distinct()`
+opt: `coalesce(8)`
+opt: `repartition(8)`
+opt: `orderBy("city")`
+ans: B | coalesce merges existing partitions without moving rows across the network.
 
-== predict How much is read?
-```sql
-SELECT SUM(amount) FROM orders WHERE order_date = '2026-03-03';
--- orders: 22 columns, 3 years, 180 GB as CSV, 38 GB as Parquet
-```
-= CSV: all 180 GB. Parquet, unpartitioned: 2 columns of 38 GB, about 4 GB, minus skipped row groups
-Parquet reads only `amount` and `order_date`. Partitioning by date (next section) cuts it to one day's files.
-
-== section File layout and partitioning
-
-== def Partitioned table (directory partitioning)
-A table whose files are stored in one folder per value of a partition column. A filter on that column lets the reader skip whole folders.
-```text
-orders/
-  order_date=2026-03-01/part-0000.parquet
-  order_date=2026-03-02/part-0000.parquet
-  order_date=2026-03-03/part-0000.parquet
-```
-= `WHERE order_date = '2026-03-03'` reads one folder. This is partition pruning.
-
-== slide Writing a partitioned table
+== predict How many files?
 ```python
-(orders_clean
-   .write
-   .partitionBy("order_date")
-   .mode("overwrite")
-   .parquet("/Volumes/bazaarkart/lab/files/orders_by_date/"))
+(orders.filter(F.col("city") == "Pune")   # 400 input partitions
+       .write.parquet("out/pune/"))
 ```
-In the plan:
-```text
-FileScan parquet ... PartitionFilters: [isnotnull(order_date), (order_date = 2026-03-03)]
-```
+= 400 files, most of them tiny
+Writing keeps the partition count. A filter that keeps 2 percent of rows still has 400 partitions. Add `.coalesce(4)` before the write.
 
-== slide Choosing a partition column
-| Good partition column | Bad partition column |
-| Filtered in most queries (date) | Rarely filtered |
-| Low to medium number of values: days over years | Very many values: `order_id`, `customer_id` |
-| Each partition holds at least about 1 GB | Thousands of partitions of a few KB |
-| Values do not change | Values that are updated |
-> For BazaarKart: partition order facts by `order_date`. Never by `customer_id`: 21,000 tiny folders, and most queries do not filter on it.
+== mcq q2
+Why is coalesce(1) dangerous on big data?
+opt: One core must do all the work
+opt: It encrypts the file
+opt: It deletes rows
+opt: It needs a UDF
+ans: A | One partition means one task on one core. Everything else waits.
 
 == watch
-The small-files problem: too many partitions or too many writes give thousands of files of a few KB. Listing and opening each file costs more than reading it. Aim for files of 128 MB to 1 GB. Delta's OPTIMIZE compacts them (Lecture 11).
+`coalesce(1)` to get "one nice file" forces the whole stage before it to run on one core. On the 3-year history, that is hours. Only coalesce small results to 1.
 
-== slide Other layout tools
-| Tool | What it does | Where |
-| Partition pruning | skip folders | partitioned tables |
-| Data skipping | skip files using min/max stats | Delta, Parquet |
-| Z-ordering | co-locate rows with similar values of several columns, so stats skip better | Delta `OPTIMIZE ... ZORDER BY` |
-| Liquid clustering | Databricks layout that replaces partitioning and Z-order, changeable later | Delta on Databricks |
-~ For new Databricks tables, liquid clustering is the recommended default. We still teach partitioning because every engine understands it.
+== mcq q3
+products is 3 GB. Should you broadcast it to 40 executors?
+opt: Yes, if you also coalesce
+opt: Yes, broadcast is always faster
+opt: No: the driver must collect it and 120 GB would be sent over the network
+opt: No, because products has no key
+ans: C | Broadcast only small tables; 3 GB per executor is too big.
 
-== quiz mid 5 2
+== section Shuffles and broadcast joins
 
-== qa q1
-Which column is the best partition column for the BazaarKart orders table?
-opt: `order_id`
-opt: `customer_id`
-opt: `order_date`
-opt: `amount`
-ans: C | It is filtered in most queries and has a moderate number of values with sizable partitions.
 
-== qa q2
-Why does a Parquet scan of `SUM(amount)` read far less than a CSV scan?
-opt: Parquet files are encrypted
-opt: Parquet reads only the needed column, and that column is compressed
-opt: CSV cannot store numbers
-opt: Parquet keeps data in memory
-ans: B | Column pruning plus compression.
+== real newspapers | Deliver the paper, do not move the city
+Print one small copy for each home = Broadcast the small table
+Everyone travels to one library to read = Shuffle the big table
+A paper is thin, so copying is cheap = Small table under 10 MB
+Try delivering an encyclopedia daily = Broadcasting a 3 GB table
+> Copy the small thing to everyone. Leave the big thing where it is.
 
-== section Measuring the layouts
+== slide Sort-merge join
+flow: orders::shuffle by order_id, items::shuffle by order_id > Sort::both sides > Merge::matching keys > Result
+- Both sides are shuffled so that equal keys land in the same partition
+- Each partition is sorted, then merged
+- Works for any size; costs two shuffles
+~ Physical plan: `SortMergeJoin` with an `Exchange hashpartitioning` under each side.
 
-== handson 22 CSV, Parquet and partitioned Parquet
-where: notebook `storage_layout`, cells under "Measure"
-1. The first cell wrote three copies of 1 year of orders: CSV, Parquet, Parquet partitioned by `order_date`.
-2. For each copy, record total size and number of files with `dbutils.fs.ls` (the helper `folder_stats` sums them).
-3. Run Query A, revenue for one day, on each copy. Record time and "files read" from the SQL tab of the Spark UI.
-4. Run Query B, revenue per city for the whole year, on each copy. Record the same.
-5. Write which layout you would choose for BazaarKart and why, citing two numbers.
+== def Broadcast hash join
+The small table is copied whole to every executor. Each executor joins its own partitions of the big table locally, so the big table is never shuffled.
 ```python
-for name, path in layouts.items():
-    df = spark.read.format(fmt[name]).load(path)
-    bench(name, lambda: df.filter("order_date = '2026-03-03'").agg(F.sum("amount")))
+from pyspark.sql.functions import broadcast
+items.join(broadcast(products), "product_id")
 ```
-@ A filled table of size, files, and time and files read for both queries, with a two-sentence decision.
-answers: Appendix A2
+= Physical plan: `BroadcastHashJoin` and `BroadcastExchange` on products only.
 
-== slide What you should see
-| Layout | Size | Query A (one day) | Query B (whole year) |
-| CSV | largest | reads everything | reads everything |
-| Parquet | about 4 to 5 times smaller | reads 2 columns of all files | reads 2 columns of all files |
-| Partitioned Parquet | same as Parquet, more files | reads one folder | reads 2 columns of all files, a little slower from many files |
-> Partitioning helps queries that filter on the partition column, and costs a little for those that do not.
+== slide Shuffle against broadcast
+| | Sort-merge | Broadcast hash |
+| Big table shuffled | yes | no |
+| Small table moved | shuffled | copied to every executor |
+| Size limit | none | small side must fit in executor and driver memory |
+| Auto threshold | | `spark.sql.autoBroadcastJoinThreshold`, 10 MB |
+| BazaarKart fit | items with orders | items with products (2,400 rows) |
 
-== checkpoint Checkpoint 1
-? Think | Marketing mostly asks for "revenue per city for a date range". Would you add city as a second partition column?
-! Probably not: 365 days x 40 cities is 14,600 folders per year, many tiny. Keep date partitions and let file statistics or Z-ordering on city skip within a day.
+== mcq q4
+Why is a broadcast join faster than a sort-merge join for items and products?
+opt: It skips the join keys
+opt: The big table is never shuffled; only the small one is copied to executors
+opt: It writes less output
+opt: It uses more executors
+ans: B | Removing the shuffle of the big side is the whole gain.
+
+== key
+Broadcast whenever one side is small: dimension tables such as products, cities, sellers. It turns a two-shuffle join into a no-shuffle join. AQE can switch to broadcast at runtime when it sees a side is small.
+
+== watch
+Broadcasting a big table is worse than shuffling it: the driver collects it first, then sends a copy to every executor. A 2 GB "small" table on 50 executors is 100 GB of network traffic and often a driver out-of-memory error.
+
+== predict Which join will Spark pick?
+```python
+items      # 1,38,400 rows, about 6 MB
+orders     # 50,000 rows, about 2 MB
+items.join(orders, "order_id").explain()
+```
+= BroadcastHashJoin
+Both are under the 10 MB threshold, so the smaller side (orders) is broadcast. On the full history (orders about 40 GB) it would be a SortMergeJoin.
+
+== mcq q5
+Items: 13 crore rows. Products: 2,400 rows. Best join?
+opt: Sort-merge join
+opt: Broadcast the items table
+opt: Cross join
+opt: Broadcast the products table
+ans: D | Copy the tiny table to every executor and the big one never moves.
+
+== handson 8 Worksheet sprint
+where: today's worksheet, on paper, in pairs
+1. Repartition or coalesce
+2. Join strategies
+@ Every table filled, and one answer you can explain to the next pair.
 
 == takeaways
-Warehouses enforce structure, lakes store cheap open files, lakehouses add a table layer to open files.
-Parquet is columnar: pruning, compression and statistics make analytical scans read far less.
-Partition by a column most queries filter on, with few enough values for large files.
-Too many small files is a performance bug; aim for 128 MB to 1 GB per file.
-
-== statement
-Next lecture: the table layer itself. *Delta Lake* and its transaction log.
-
-== quiz end 8 3
-
-== qa q3
-A table partitioned by `customer_id` has 21,000 folders of about 40 KB each. What is the main problem?
-opt: It cannot be read by Spark
-opt: Small files: opening and listing dominate, and most queries do not filter on customer_id
-opt: Customer data must not be partitioned
-opt: Parquet does not allow more than 1,000 partitions
-ans: B | Too many tiny files and a partition column that queries rarely use.
-
-== qa q4
-What does a lakehouse add to a data lake?
-opt: Proprietary storage
-opt: A table layer with transactions, schema enforcement and versioning over open files
-opt: A row-oriented format
-opt: An in-memory cache only
-ans: B | The open files stay; the table format adds the guarantees.
-
-== qa q5
-Which plan line shows partition pruning?
-opt: `PushedFilters: [EqualTo(city,Pune)]`
-opt: `PartitionFilters: [(order_date = 2026-03-03)]`
-opt: `Exchange hashpartitioning(order_date, 200)`
-opt: `ReadSchema: struct<amount:double>`
-ans: B | PartitionFilters means whole folders are skipped.
+repartition shuffles to set an exact count; coalesce merges cheaply to fewer partitions.
+Sort-merge joins shuffle both sides; broadcast joins shuffle neither when one side is small.
 
 == explore
-+ Fundamentals of Data Engineering Ch. 6 | Storage abstractions: warehouse, lake, lakehouse, and object storage underneath.
-+ Delta Lake: The Definitive Guide Ch. 1 | Why the lakehouse format was created, from the team that built it.
-+ Liquid clustering | Databricks' newer alternative to partitioning and Z-order. | https://docs.databricks.com/aws/en/delta/clustering
++ Learning Spark Ch. 7 | A family of Spark joins: broadcast, shuffle hash, sort-merge and when Spark chooses each.
++ AQE in Spark 3 | How coalescing partitions, switching joins and skew handling work at runtime. | https://spark.apache.org/docs/latest/sql-performance-tuning.html#adaptive-query-execution
 
 == thanks
-- Storage-layout decision note backed by your scan measurements: one page (30 min)
-- Read T3 Ch. 1 (20 min)
-next: Lecture 11: Delta Lake tables. We start Lab 5: Bronze, Silver and Gold.
+- Force a sort-merge join and a broadcast join on the same query, and save both plans (20 min)
+- Read T2 Ch. 7, the sections on joins (20 min)
+next: Lecture 11: Data skew and salting.
 
 == appendix
 
-== slide A1. Compression codecs
-| Codec | Speed | Ratio | Default in |
-| Snappy | very fast | moderate | Spark Parquet |
-| Zstd | fast | high | newer Databricks runtimes for Delta |
-| Gzip | slow | high | legacy pipelines |
-| None | fastest write | none | debugging only |
 
-== slide A2. Check values for the hands-on
-| Layout | Size | Files | Query A files read | Query B files read |
-| CSV | about 14 GB | about 110 | all | all |
-| Parquet | about 3 GB | about 24 | all (row groups skipped partly) | all |
-| Partitioned Parquet | about 3.1 GB | 365 or more | 1 folder | all |
-~ One year of the synthetic history. Your sizes depend on the generator seed.
-
-== slide A3. Measuring a folder
+== slide A1. Join hints
 ```python
-def folder_stats(path):
-    files, total = 0, 0
-    for f in dbutils.fs.ls(path):
-        if f.isDir():
-            n, s = folder_stats(f.path); files += n; total += s
-        else:
-            files += 1; total += f.size
-    return files, total
+items.join(broadcast(products), "product_id")
+items.hint("broadcast").join(products, "product_id")
+spark.sql("SELECT /*+ BROADCAST(p) */ * FROM items i JOIN products p USING (product_id)")
+spark.sql("SELECT /*+ MERGE(o) */ * FROM items i JOIN orders o USING (order_id)")
 ```
 
+== slide A2. Settings from today
+| Setting | Default |
+| `spark.sql.autoBroadcastJoinThreshold` | 10 MB (`-1` disables) |
+| `spark.sql.adaptive.enabled` | true |
+| `spark.sql.adaptive.skewJoin.enabled` | true |
+| `spark.sql.adaptive.skewJoin.skewedPartitionFactor` | 5 (times the median) |
+| `spark.sql.adaptive.coalescePartitions.enabled` | true |
+
 === worksheet
-sub: The storage-layout decision
-starter: Starter: workspace notebook `starter/etl-s10/storage_layout` and the helper `folder_stats`.
+sub: The Diwali seller join
+starter: Starter files: `starter/etl-s07/`: `joins_skew.ipynb`, `data/items_skewed/` and `data/sellers.csv`.
 
-## Part 1. Lake, warehouse or lakehouse
-| Need | Best fit | Why |
-| Finance reports in SQL, strict schema, small data | warehouse | structured, BI-first |
-| Keep raw clickstream JSON for 5 years cheaply | | |
-| One copy of orders for BI dashboards and an ML model | | |
-ex 2 | 1.1 (2 min) Two things that went wrong in plain data lakes and that a table format fixes:
+## Part 1. Repartition or coalesce
+| Situation | Your choice | Why |
+| 400 partitions after a filter that kept 2 percent of rows, before writing | coalesce | merges without a shuffle |
+| A 1 GB CSV read as 2 partitions on a 16-core cluster | | |
+| Write orders so each city's rows are together | | |
+ex 2 | 1.1 (2 min) Why is `coalesce(1)` on a large DataFrame dangerous?
 
-## Part 2. Columnar storage
-ex 2 | 2.1 (2 min) A query sums `amount` for one day over a 22-column table. Which parts of a Parquet file does it read, and which does it skip?
-
-## Part 3. Measure the layouts
-| Layout | Size | Files | Query A time | Query A files read | Query B time | Query B files read |
-| CSV | | | | | | |
-| Parquet | | | | | | |
-| Partitioned Parquet | | | | | | |
-check | Your table has all 15 numbers, and you can show the PartitionFilters line for Query A.
-
-## Part 4. Decide
-ex 4 | 4.1 (5 min) Storage-layout decision note: which layout for BazaarKart orders, which partition column, and why. Cite at least two of your measurements and one trade-off.
-ex 2 | 4.2 (2 min) Why not partition by `customer_id` as well?
-
-#### If you finish early
-ex 2 | 4.3 Write the partitioned copy with `.repartition("order_date")` before `partitionBy`. How did the number of files change, and why?
+## Part 2. Join strategies
+| Join | Size of each side | Strategy you expect | Strategy in the plan |
+| items with products | | | |
+| items with orders | | | |
+| full history items with orders | 120 GB and 40 GB | | n/a |
+check | You can point to `BroadcastExchange` in one plan and two `Exchange hashpartitioning` in another.
 
 #### Final check
 exlist
-1. One difference each between a warehouse, a lake and a lakehouse:
-2. Three features of Parquet that make analytical scans fast:
-3. Two rules for choosing a partition column:
+1. When repartition is right and when coalesce is right:
+2. Why a broadcast join avoids shuffling the big table, and its size limit:
 
 ## Notes
-- Lakehouse = open files in object storage + a table format with transactions and schema.
-- Parquet: columnar, compressed, with min/max statistics per row group.
-- Partition pruning skips folders: `PartitionFilters` in the plan.
-- Aim for files of 128 MB to 1 GB; avoid thousands of tiny partitions.
+- `repartition(n)` shuffles; `coalesce(n)` merges without a shuffle.
+- Sort-merge join: shuffle and sort both sides. Broadcast hash join: copy the small side to every executor.
+- `spark.sql.autoBroadcastJoinThreshold` is 10 MB by default.

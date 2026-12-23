@@ -1,0 +1,232 @@
+title: Capstone: evidence and rehearsal
+lecture: 35
+co: CO6
+reading: R5 Ch. 5 and 6
+
+== attendance 3
+Submit your repository link in the course form, then open your pipeline with a clean terminal. Demonstrations start in order of the sheet.
+
+== homework
+sub: Post-class items from Lecture 34
+[] All five slices and a three-date backfill
+[] README complete with decisions and reasons
+[] 5-minute demonstration ready
+> If something is still broken, say so in the demo and show how you would find it. Honesty about limits scores better than hiding them.
+
+== story meeting | "Trust me, it works"
+where: Review meeting · one hard question
+Kabir: The pipeline is correct. All tasks are green!
+Farah: Green means it finished. How do I know the number is right?
+Kabir: ...trust me?
+Meera: Farah signs the accounts. Bring something better than "trust me".
+> Four kinds of evidence. You will prepare all of them today.
+
+== statement
+"It ran" is a claim. *Evidence* is what turns it into a fact.
+
+== section Validating a pipeline
+
+
+== real microscope | A lab report, not an opinion
+Sample taken and labelled = One date, one city
+Test with a known sample = Unit test with three rows
+Same test, same result = Rerun test
+Signed report with numbers = Reconciliation query
+> "The patient looks fine" is not a report.
+
+== slide Four kinds of evidence
+| Evidence | Question it answers | Example |
+| Correctness | Are the numbers right? | Gold revenue equals Silver sum; row counts reconcile |
+| Quality | Does bad data get stopped? | a planted null fails the gate and Gold does not run |
+| Reliability | Does it survive failure and rerun? | kill a task, retry, counts unchanged |
+| Performance | Is it fast enough, and why? | Spark UI stage times before and after a fix |
+~ R5 Ch. 5 and 6: tests and monitoring belong to the pipeline, not to the end of the project.
+
+== def Reconciliation
+Comparing counts or totals between two layers to prove that nothing was lost or doubled on the way.
+```sql
+SELECT (SELECT COUNT(DISTINCT order_id) FROM capstone.bronze.orders WHERE ingest_date = '2026-03-01') AS bronze_ids,
+       (SELECT COUNT(*) FROM capstone.silver.orders WHERE order_date = '2026-03-01')            AS silver_rows;
+```
+= bronze_ids 1,652 · silver_rows 1,641 (11 rejected by checks, logged in quarantine)
+Every difference must be explained by a rule: rejected, deduplicated or late.
+
+== mcq q1
+Bronze has 1,652 orders, Silver has 1,641. What do you call this comparison?
+opt: Partitioning
+opt: A backfill
+opt: A broadcast
+opt: Reconciliation
+ans: D | Compare counts between layers and explain every difference with a rule.
+
+== slide Tests for a data pipeline
+```python sm
+def test_clean_orders_drops_bad_amounts(spark):
+    df = spark.createDataFrame(
+        [(1, "2026-03-01", 499.0), (2, "2026-03-01", -10.0), (3, None, 120.0)],
+        "order_id INT, order_date STRING, amount DOUBLE")
+    out = clean_orders(df)
+    assert [r.order_id for r in out.collect()] == [1]
+
+def test_silver_merge_is_idempotent(spark):
+    run_silver("2026-03-01"); first = spark.table("capstone.silver.orders").count()
+    run_silver("2026-03-01"); assert spark.table("capstone.silver.orders").count() == first
+```
+- **Unit tests**: small DataFrames, one transformation each
+- **Data tests**: checks on real tables at the gate (Lecture 29)
+- **Rerun tests**: same date twice, same result
+
+== mcq q2
+Which is a unit test for a transformation?
+opt: Counting files in S3
+opt: Calling `clean_orders` on a three-row DataFrame and asserting the output
+opt: Checking the dashboard
+opt: Running the whole DAG in production
+ans: B | Small input, one function, exact expected output.
+
+== predict Which evidence is missing?
+```text
+Demo: DAG green for 3 dates. Gold dashboard shows revenue by city.
+Claim: "The pipeline is correct and reliable."
+```
+= Reconciliation and a rerun or failure test
+Green runs show it finished, not that it is right. Show Bronze to Silver to Gold counts and a rerun with unchanged numbers.
+
+== mcq q3
+Bronze has 1,652 distinct orders for a date; Silver has 1,641. What must you show?
+opt: That Bronze is wrong
+opt: That Silver should be rebuilt
+opt: That the 11 were rejected or deduplicated by a rule, with the rows logged
+opt: Nothing, it is close enough
+ans: C | Every difference is explained by a rule.
+
+== watch
+A demo that only shows green tasks proves the least. The rubric rewards showing a failure: plant a bad record or kill a task, show the gate or retry handle it, and show the numbers unchanged afterwards.
+
+== mcq q4
+Which demo shows reliability?
+opt: A killed task retried, with counts unchanged after the rerun
+opt: A fast query
+opt: The architecture diagram
+opt: A green DAG run
+ans: A | Reliability is surviving failure and rerun without changing results.
+
+== section The demonstration
+
+
+== real stagemic | Rehearse once with the clock running
+Know your first sentence = Use case and diagram
+Props ready on the table = Queries saved, tabs open
+The surprising scene = Planted failure and recovery
+Curtain at minute five = Stop on time
+> The audience forgives a small mistake. They do not forgive minute nine.
+
+== slide Five minutes, in this order
+| Minute | Show |
+| 0 to 1 | the use case and the architecture diagram |
+| 1 to 2 | one live run in Airflow; open one task log |
+| 2 to 3 | reconciliation: Bronze, Silver, Gold counts and one total |
+| 3 to 4 | the failure: planted bad data stopped at the gate, or a killed task retried; then recovery |
+| 4 to 5 | run metrics and one performance finding from the Spark UI |
+> Rehearse once with a timer. Have every query saved; do not type long SQL live.
+
+== slide A failure and recovery script
+1. Insert an order with `amount = -50` into tomorrow's landing file
+2. Trigger the DAG for that date: `check_silver` fails, `gold` is skipped
+3. Show the failed check in the run metrics and the alert
+4. Fix: the bad row goes to quarantine by rule; rerun the date
+5. Show Gold now includes the date, and the counts reconcile
+~ Same story as Lecture 30's incident report, told live in one minute.
+
+== mcq q5
+What makes the strongest capstone demo?
+opt: A long live SQL typing session
+opt: Forty slides
+opt: A planted failure, stopped and recovered
+opt: Only green tasks
+ans: C | It proves quality and reliability at the same time.
+
+== slide Performance evidence
+| Finding | Before | After | Change made |
+| Silver MERGE on 3 dates | 4 min 10 s | 1 min 05 s | filter target by `order_date` partition |
+| Gold join with products | 52 s | 9 s | broadcast the 2,400-row products table |
+| Small files in Bronze | 1,200 files | 24 files | `OPTIMIZE` after ingest |
+~ One finding with a before and after, from the Spark UI, is enough. Explain *why* it improved (Lectures 10 to 12).
+
+== handson 8 Worksheet sprint
+where: today's worksheet, on paper, in pairs
+1. Reconciliation
+2. Tests
+3. Failure and recovery
+4. Performance
+5. Demonstration plan
+@ Every table filled, and one answer you can explain to the next pair.
+
+== takeaways
+Validate with four kinds of evidence: correctness, quality, reliability and performance.
+Reconcile counts across layers and explain every difference with a rule.
+Show a failure and its recovery; green runs alone prove the least.
+
+== explore
++ Data Quality Fundamentals Ch. 5 and 6 | Testing, monitoring and building a culture of data trust.
++ Great Expectations: data docs | Publishing check results as readable evidence. | https://docs.greatexpectations.io/
+
+== thanks
+- Rehearse the five-minute demonstration twice with a timer
+- Save every query you will run, and prepare the planted failure
+- Read R5 Ch. 6 (20 min)
+next: Lecture 36: Capstone demo day and viva.
+
+== appendix
+
+
+== slide A1. Submission contents
+| Item | Location |
+| DAG and jobs | `dags/`, `jobs/` |
+| Tests | `tests/`, passing with `pytest` |
+| README with decisions and evidence | `README.md` |
+| Architecture diagram | `docs/architecture.png` |
+| Incident report from Lecture 30 | `docs/incident.md` |
+| Run metrics export | `docs/run_metrics.csv` |
+
+=== worksheet
+sub: Validation evidence and demonstration plan
+starter: Starter files: `starter/capstone/`: `tests/test_transforms.py`, `queries/reconcile.sql`.
+
+## Part 1. Reconciliation
+| Date | Bronze distinct orders | Silver rows | Difference | Explained by |
+| | | | | |
+| | | | | |
+| | | | | |
+ex 2 | 1.1 (2 min) One Gold total checked against Silver: the query and both numbers.
+
+## Part 2. Tests
+| Test | Type (unit, data, rerun) | Passes |
+| | | |
+| | | |
+| | | |
+check | `pytest` passes; a rerun of one date leaves Silver unchanged.
+
+## Part 3. Failure and recovery
+ex 3 | 3.1 (3 min) The failure you will show, what stops it, and how you recover:
+
+## Part 4. Performance
+| Finding | Before | After | Change and why |
+| | | | |
+
+## Part 5. Demonstration plan
+| Minute | What you show | Saved query or screen |
+| 0 to 1 | | |
+| 1 to 2 | | |
+| 2 to 3 | | |
+| 3 to 4 | | |
+| 4 to 5 | | |
+
+#### Final check
+exlist
+1. The four kinds of evidence, one line each:
+
+## Notes
+- Green runs are not evidence of correctness; reconcile counts.
+- Explain every difference between layers with a rule.
+- One performance finding with before, after and why.

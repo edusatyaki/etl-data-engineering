@@ -1,0 +1,334 @@
+title: Orchestrating Spark and Databricks pipelines
+lecture: 27
+co: CO4, CO5
+reading: T4 Ch. 5; T4 Ch. 8
+
+== attendance 3
+Open Airflow and check the Databricks connection your instructor created (Admin, Connections, `databricks_default`). Pull today's starter:
+```bash
+cd etl-course && git pull && cd starter/etl-s19
+```
+
+== homework
+sub: Post-class items from Lecture 26
+[] Graded assignment 3 submitted
+[] T4 Ch. 3
+> Who found the corrupt file on 17 February from the logs alone, without opening it?
+
+== story whiteboard | Three systems, one 6 AM deadline
+where: Sprint planning · too many sticky notes
+Dev: Files land in S3. Spark runs in Databricks. Airflow runs somewhere else.
+Joseph: And my packing list must be ready by six.
+Kabir: So who tells whom to start?
+Meera: One DAG tells everyone. And it always passes the same thing: the date.
+> One date travels through every system.
+
+== statement
+One DAG, one date, *every system* in the pipeline doing its part in order.
+
+== slide The full BazaarKart pipeline
+flow: Landing in S3 > Bronze::Databricks job > Silver MERGE::Databricks job > Gold refresh::Databricks job > Quality checks > Notify
+- Airflow owns the order, the date and the reaction to failure
+- Databricks owns the compute and the Delta tables
+- S3 owns the files
+> Lab 9 builds this DAG, parameterised by run date.
+
+== section Triggering Spark and Databricks jobs
+
+
+== real port | A container port never opens the boxes
+Port control = Airflow
+Ship, crane, truck = S3, Databricks, dashboards
+Container number passed along = Run date, job id, path
+Nobody unpacks the goods on the dock = Data never moves through Airflow
+> Pass the container number, not the cargo.
+
+== slide Three ways to start Spark from Airflow
+| Way | Operator | When |
+| Run an existing Databricks job | `DatabricksRunNowOperator` | the job is defined in Databricks (Lecture 21) |
+| Submit a one-off run | `DatabricksSubmitRunOperator` | the task defines notebook and cluster itself |
+| spark-submit to a cluster | `SparkSubmitOperator` | open-source Spark on YARN or Kubernetes |
+~ Operators come from provider packages: `apache-airflow-providers-databricks`, `apache-airflow-providers-apache-spark`.
+
+== mcq q1
+Which operator runs a job already defined in Databricks Workflows?
+opt: `S3KeySensor`
+opt: `BashOperator`
+opt: `DatabricksRunNowOperator`
+opt: `SparkSubmitOperator`
+ans: C | RunNow triggers an existing job by id.
+
+== slide Run an existing Databricks job
+```python sm
+from airflow.providers.databricks.operators.databricks import DatabricksRunNowOperator
+
+build_silver = DatabricksRunNowOperator(
+    task_id="build_silver",
+    databricks_conn_id="databricks_default",
+    job_id=812345678,                       # the Silver job from Lecture 21
+    job_parameters={"run_date": "{{ ds }}"},
+    deferrable=True,                        # waits without holding a worker slot
+)
+```
+- The operator calls the Databricks Jobs API `run-now`, then polls the run
+- The task succeeds if the Databricks run succeeds, fails if it fails
+- The Databricks run page link appears in the Airflow task
+
+== mcq q2
+How does a DatabricksRunNowOperator task know whether to succeed?
+opt: It polls the Databricks run and mirrors its final state
+opt: It always succeeds once the request is sent
+opt: It reads the Gold table
+opt: It checks the Spark UI
+ans: A | The operator waits for the run's result state.
+
+== slide Submit a run with its own cluster
+```python sm
+from airflow.providers.databricks.operators.databricks import DatabricksSubmitRunOperator
+
+gold = DatabricksSubmitRunOperator(
+    task_id="build_gold",
+    databricks_conn_id="databricks_default",
+    json={
+      "run_name": "gold_{{ ds_nodash }}",
+      "tasks": [{"task_key": "gold",
+        "notebook_task": {"notebook_path": "/Repos/etl/pipeline/03_gold",
+                          "base_parameters": {"run_date": "{{ ds }}"}},
+        "new_cluster": {"spark_version": "15.4.x-scala2.12",
+                        "node_type_id": "m5.xlarge", "num_workers": 2}}]})
+```
+
+== key
+Prefer RunNow for production: the job, its compute and permissions live in Databricks and can be run by hand the same way. Airflow then only passes the date and watches.
+
+== slide SparkSubmitOperator for open-source Spark
+```python
+from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
+daily = SparkSubmitOperator(
+    task_id="daily_revenue",
+    conn_id="spark_yarn",
+    application="/opt/etl/jobs/daily_revenue.py",
+    application_args=["--date", "{{ ds }}"],
+    conf={"spark.sql.shuffle.partitions": "64"},
+    executor_cores=4, executor_memory="8g", num_executors=5)
+```
+~ The same resource flags as spark-submit in Lecture 4.
+
+== section Parameters and dependencies
+
+
+== def Templating
+Airflow renders Jinja templates in templated operator fields just before a task runs, using the run's context: dates, run id, parameters.
+```python
+job_parameters={"run_date": "{{ ds }}",
+                "landing_prefix": "s3://bazaarkart-landing/orders/ingest_date={{ ds }}/",
+                "run_id": "{{ run_id }}"}
+```
+= T4 Ch. 5: templating tasks using the Airflow context.
+
+== slide Params for manual runs
+```python
+from airflow.sdk import Param
+@dag(schedule="0 2 * * *", params={"full_refresh": Param(False, type="boolean")}, ...)
+def bazaarkart_daily():
+    gold = DatabricksRunNowOperator(task_id="build_gold", job_id=GOLD_JOB,
+        job_parameters={"run_date": "{{ ds }}",
+                        "full_refresh": "{{ params.full_refresh }}"})
+```
+~ "Trigger DAG w/ config" in the UI shows a form for params. Scheduled runs use the defaults.
+
+== slide Passing references between tasks
+```python
+@task
+def find_new_files(ds=None) -> list[str]:
+    return list_s3(f"s3://bazaarkart-landing/orders/ingest_date={ds}/")
+
+@task
+def check_not_empty(files: list[str]):
+    if not files:
+        raise AirflowFailException("No order files landed")   # no retries
+```
+> Pass paths, ids and counts. The data itself stays in S3 and Delta.
+
+== mcq q3
+Which value should be passed from Airflow to the Silver job?
+opt: The current wall-clock time
+opt: The DataFrame of new orders
+opt: The whole landing bucket
+opt: The run date (`{{ ds }}`)
+ans: D | The job derives everything from the logical date.
+
+== watch
+Do not split one Databricks job into Airflow tasks that each start a new cluster for 30 seconds of work. Cluster start-up takes minutes. Group small steps into one Databricks job with several tasks; let Airflow orchestrate the big stages.
+
+== section Status, failures and reruns
+
+
+== real signal | The train waits at the signal
+Red signal = Input has not landed yet
+Signal turns green = _SUCCESS file appears
+The engine idles while waiting = poke mode holds a worker
+Driver rests in the station and checks every 5 minutes = reschedule mode
+Waited 3 hours? Call control = Sensor timeout and alert
+> Waiting is fine. Waiting while blocking the only track is not.
+
+== slide Sensing that input arrived
+```python
+from airflow.providers.amazon.aws.sensors.s3 import S3KeySensor
+wait_orders = S3KeySensor(
+    task_id="wait_for_orders",
+    bucket_key="s3://bazaarkart-landing/orders/ingest_date={{ ds }}/_SUCCESS",
+    aws_conn_id="aws_default",
+    mode="reschedule", poke_interval=300, timeout=3 * 3600)
+```
+- The upstream system writes `_SUCCESS` after all files for the day
+- `reschedule` mode frees the worker between checks
+- After 3 hours the sensor fails and alerts: the source is late
+
+== mcq q4
+Why use `mode="reschedule"` on a sensor that may wait for hours?
+opt: It checks more often
+opt: It cannot time out
+opt: It writes the _SUCCESS file
+opt: It releases the worker slot between checks instead of holding it
+ans: D | A poking sensor holds a worker for the whole wait.
+
+== slide Failure across systems
+| Failure | Where you see it | Recovery |
+| Landing files never arrive | sensor times out | chase the source; clear the sensor when files land |
+| Databricks Silver job fails | Airflow task failed, link to the run | fix, then clear `build_silver` with downstream |
+| Databricks cluster fails to start | task failed after retries | retry later; check cloud quota |
+| Gold succeeds, quality check fails | check task failed | Gold is not published; investigate Silver |
+> Because Bronze, Silver and Gold are idempotent for a date, "clear from the failed task downstream" is always the recovery.
+
+== slide Cancelling and timeouts
+- `execution_timeout` on the Airflow task cancels the Databricks run when it expires (with the provider's cancel on kill)
+- Marking a running task failed in Airflow also cancels the remote run
+- Set the timeout on the job in Databricks too: if Airflow dies, the job should not run forever
+> Two systems, two timeouts. Each should protect against the other failing.
+
+== mcq q5
+Why set a timeout in both Airflow and Databricks?
+opt: Airflow cannot cancel remote runs
+opt: Each protects against the other failing: a dead Airflow or a stuck job
+opt: It makes jobs faster
+opt: Databricks requires two timeouts
+ans: B | Defence in depth across two systems.
+
+== predict What reruns?
+```text
+DAG run for 2026-03-04:
+  wait_for_orders  success
+  build_bronze     success
+  build_silver     failed (bad schema in one file)
+  build_gold       upstream_failed
+  quality_checks   upstream_failed
+You fix the file and clear build_silver with Downstream checked.
+```
+= build_silver, build_gold, quality_checks
+The sensor and Bronze stay green and are not rerun. Silver MERGEs the day again; because it is idempotent, any partial work from the failed attempt is harmless.
+
+== handson 12 Orchestrate the full pipeline
+where: `starter/etl-s19/dags/bazaarkart_pipeline.py`, Lab 9 · start in class, finish at home
+1. Add `S3KeySensor` for `_SUCCESS` in landing for `{{ ds }}` (reschedule mode).
+2. Add `DatabricksRunNowOperator` tasks for your Bronze, Silver and Gold jobs from Lecture 21, passing `run_date`.
+3. Add a `full_refresh` param that is passed to the Gold job.
+4. Trigger the DAG for 2026-03-04. Follow each task to its Databricks run page.
+5. Break the Silver job on purpose (`make break-silver`), watch the failure, fix it, clear and recover.
+@ A green run for 2026-03-04 across Airflow and Databricks, and a recovered failure with the cleared tasks noted.
+answers: Appendix A2
+
+== checkpoint Checkpoint 1
+? Think | The Gold job succeeded in Databricks, but the Airflow task shows failed after a timeout. What happened, and what is the state of Gold?
+! Airflow stopped waiting (timeout) before it saw the result, or lost the connection. Gold was built. Because the job is idempotent, clearing the Airflow task reruns it safely and the DAG goes green.
+
+== takeaways
+Airflow starts Databricks jobs with RunNow or SubmitRun, and Spark with SparkSubmit, passing the run date.
+Templates give every task its date and run id; params allow controlled manual options.
+Sensors wait for input; downstream tasks only run when upstream ones succeed.
+Recovery across systems is "fix, then clear from the failed task downstream", which works because each step is idempotent.
+
+== statement
+Next lecture: stopping bad data before it reaches Silver and Gold. *Data contracts and quality checks*.
+
+== explore
++ Data Pipelines with Apache Airflow Ch. 5 | Templating tasks using the Airflow context.
++ Data Pipelines with Apache Airflow Ch. 8 | Communicating with external systems such as cloud services and Spark.
++ Databricks provider for Airflow | Operators, connections and deferrable mode. | https://airflow.apache.org/docs/apache-airflow-providers-databricks/stable/index.html
+
+== thanks
+- Lab 9 part 1: full pipeline DAG green for one date, with a recovered failure (30 min)
+- Read T4 Ch. 8 (25 min)
+next: Lecture 28: Data contracts and quality dimensions.
+
+== appendix
+
+
+== slide A1. The pipeline DAG
+```python sm
+wait  = S3KeySensor(task_id="wait_for_orders", ...)
+bronze = DatabricksRunNowOperator(task_id="build_bronze", job_id=BRONZE_JOB, job_parameters=P)
+silver = DatabricksRunNowOperator(task_id="build_silver", job_id=SILVER_JOB, job_parameters=P)
+gold   = DatabricksRunNowOperator(task_id="build_gold",   job_id=GOLD_JOB,   job_parameters=PG)
+notify = EmptyOperator(task_id="done")
+wait >> bronze >> silver >> gold >> notify
+```
+~ `P = {"run_date": "{{ ds }}"}`, `PG` adds `full_refresh`.
+
+== slide A2. Check values for Lab 9 part 1
+| Item | Value |
+| Tasks in the DAG | 5 |
+| Silver rows after 2026-03-04 | 51,445 |
+| Tasks rerun after clearing build_silver | 3 |
+
+== slide A3. Connections
+| Conn id | Type | Holds |
+| `databricks_default` | Databricks | workspace URL and a token or service principal |
+| `aws_default` | Amazon Web Services | a role to assume, no keys in DAG code |
+| `spark_yarn` | Spark | master URL and deploy mode |
+~ Secrets live in the connection or a secrets backend, never in the DAG file.
+
+=== worksheet
+sub: One DAG for the whole pipeline
+starter: Starter files: `starter/etl-s19/`: `dags/bazaarkart_pipeline.py`, `Makefile` with `break-silver` and `fix-silver`.
+
+## Part 1. Choose the operator
+| Need | Operator |
+| Run the Silver job already defined in Databricks | DatabricksRunNowOperator |
+| Run a notebook once on a new cluster | |
+| Run a Spark script on a YARN cluster | |
+| Wait until `_SUCCESS` lands in S3 | |
+ex 2 | 1.1 (2 min) Why prefer RunNow over SubmitRun for production jobs?
+
+## Part 2. Parameters
+| Task | Parameters passed | Template used |
+| build_bronze | | |
+| build_silver | | |
+| build_gold | | |
+
+## Part 3. Run it
+| Task | State | Databricks run id or log line |
+| wait_for_orders | | |
+| build_bronze | | |
+| build_silver | | |
+| build_gold | | |
+check | One green DAG run for 2026-03-04, with links to three Databricks runs.
+
+## Part 4. Recover across systems
+ex 3 | 4.1 (4 min) What broke in Silver, where you saw it first, what you fixed, which tasks you cleared and which reran:
+ex 2 | 4.2 (2 min) Why was it safe to rerun Silver after a partial failure?
+
+#### If you finish early
+ex 2 | 4.3 Trigger the DAG with `full_refresh = true`. Show that the Gold job received it.
+
+#### Final check
+exlist
+1. What Airflow, Databricks and S3 each own in the pipeline:
+2. How the run date reaches the Silver notebook:
+3. The recovery steps when a Databricks task fails:
+
+## Notes
+- `DatabricksRunNowOperator(job_id=..., job_parameters={"run_date": "{{ ds }}"})`.
+- Sensors in `reschedule` mode free the worker between checks.
+- Clear the failed task with Downstream to rerun it and everything after it.
+- Set timeouts in Airflow and in Databricks.

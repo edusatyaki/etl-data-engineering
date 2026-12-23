@@ -1,294 +1,185 @@
-title: Partitions, shuffles and join strategies
+title: Predicate pushdown and column pruning
 lecture: 7
-week: 4
 co: CO2
-reading: T2 Ch. 7; R2 Ch. 8
+reading: T2 Ch. 3; R2 Ch. 4
 
-== attendance 10
-Open the notebook. It generates a skewed copy of the order items, so give it two minutes:
-```bash
-cd etl-course/starter/etl-s07
-jupyter lab joins_skew.ipynb
-```
+== attendance 3
+Sit with the same partner as last class.
+1. Open the same starter folder as in the last lecture.
+2. Keep your Lecture 6 worksheet beside you.
+3. Compare one answer with your partner.
 
 == homework
 sub: Post-class items from Lecture 6
-[] Transformation notebook with four tables
-[] One UDF rewritten with built-ins
-[] R2 Ch. 8, Joins
-> How many rows did your `order_lines` have? If it was more than 1,37,380, we find out why today.
+[] Run `explain()` on two queries from the last lab and mark every `Exchange`
+[] Read T2 Ch. 3, the Catalyst section
+> One thing that did not work? Say it now. Someone else had the same problem.
 
-== statement
-The fastest shuffle is the one you *never run*.
+== story warehouse | Bring me the whole godown
+where: Thursday, 10 AM · warehouse floor
+Joseph: Your report asked for two columns for Pune. My system says you read everything we have!
+Kabir: I filtered it afterwards...
+Joseph: So you carried the whole godown to your desk to pick up one box?
+Meera: Next time, let us send the list to the storekeeper.
+> Read less. It is the cheapest speed-up there is.
 
-== slide The slow job
-kicker: The case for this week
-BazaarKart's daily "revenue by category and seller" job took 4 minutes in January. During the Diwali sale it took 47 minutes and then failed.
-- Same code, same cluster
-- Items for one mega-seller grew 30 times during the sale
-- The Spark UI shows one task in the join stage running for 40 minutes
-> This lecture and the next are about finding and fixing exactly this.
+== section Predicate pushdown and column pruning
 
-== section Repartition and coalesce
 
-== slide Controlling the number of partitions
-| Call | What it does | Shuffle? |
-| `df.repartition(64)` | exactly 64 partitions, rows spread evenly | yes, full shuffle |
-| `df.repartition(64, "city")` | 64 partitions, rows hashed by city | yes |
-| `df.coalesce(8)` | merges into 8 partitions, no rebalancing | no |
-| `spark.sql.shuffle.partitions` | partitions after every shuffle | sets the default |
+== real kirana | Give the shopkeeper your list
+"Two soaps, one kilo sugar" at the counter = Filter pushed into the scan
+The shopkeeper skips every other shelf = Row groups never read
+Carrying the whole shop home to search = Read everything, filter later
+Labels on the shelves = Min/max statistics
+> The filter should travel to the data. The data should not travel to the filter.
 
-== slide When to use which
-<<
-### repartition
-- Too few partitions for your cores (a 1 GB file read as 2 partitions)
-- Badly uneven partitions after a filter
-- Before writing, to control files per partition key
-||
-### coalesce
-- Reduce the number of output files after a big filter
-- Cheap: just merges neighbouring partitions
-- Can create uneven partitions, and pulls parallelism down for the whole stage
->>
-
-== predict How many files?
-```python
-(orders.filter(F.col("city") == "Pune")   # 400 input partitions
-       .write.parquet("out/pune/"))
-```
-= 400 files, most of them tiny
-Writing keeps the partition count. A filter that keeps 2 percent of rows still has 400 partitions. Add `.coalesce(4)` before the write.
-
-== watch
-`coalesce(1)` to get "one nice file" forces the whole stage before it to run on one core. On the 3-year history, that is hours. Only coalesce small results to 1.
-
-== section Shuffles and broadcast joins
-
-== slide Sort-merge join
-flow: orders::shuffle by order_id, items::shuffle by order_id > Sort::both sides > Merge::matching keys > Result
-- Both sides are shuffled so that equal keys land in the same partition
-- Each partition is sorted, then merged
-- Works for any size; costs two shuffles
-~ Physical plan: `SortMergeJoin` with an `Exchange hashpartitioning` under each side.
-
-== def Broadcast hash join
-The small table is copied whole to every executor. Each executor joins its own partitions of the big table locally, so the big table is never shuffled.
-```python
-from pyspark.sql.functions import broadcast
-items.join(broadcast(products), "product_id")
-```
-= Physical plan: `BroadcastHashJoin` and `BroadcastExchange` on products only.
-
-== slide Shuffle against broadcast
-| | Sort-merge | Broadcast hash |
-| Big table shuffled | yes | no |
-| Small table moved | shuffled | copied to every executor |
-| Size limit | none | small side must fit in executor and driver memory |
-| Auto threshold | | `spark.sql.autoBroadcastJoinThreshold`, 10 MB |
-| BazaarKart fit | items with orders | items with products (2,400 rows) |
-
-== key
-Broadcast whenever one side is small: dimension tables such as products, cities, sellers. It turns a two-shuffle join into a no-shuffle join. AQE can switch to broadcast at runtime when it sees a side is small.
-
-== watch
-Broadcasting a big table is worse than shuffling it: the driver collects it first, then sends a copy to every executor. A 2 GB "small" table on 50 executors is 100 GB of network traffic and often a driver out-of-memory error.
-
-== predict Which join will Spark pick?
-```python
-items      # 1,38,400 rows, about 6 MB
-orders     # 50,000 rows, about 2 MB
-items.join(orders, "order_id").explain()
-```
-= BroadcastHashJoin
-Both are under the 10 MB threshold, so the smaller side (orders) is broadcast. On the full history (orders about 40 GB) it would be a SortMergeJoin.
-
-== quiz mid 5 2
-
-== qa q1
-Which call reduces the number of output files without a shuffle?
-opt: `repartition(8)`
-opt: `coalesce(8)`
-opt: `orderBy("city")`
-opt: `distinct()`
-ans: B | coalesce merges existing partitions without moving rows across the network.
-
-== qa q2
-Why is a broadcast join faster than a sort-merge join for items and products?
-opt: It uses more executors
-opt: The big table is never shuffled; only the small one is copied to executors
-opt: It skips the join keys
-opt: It writes less output
-ans: B | Removing the shuffle of the big side is the whole gain.
-
-== section Data skew
-
-== def Data skew
-Uneven distribution of rows across partitions, usually because a few key values have far more rows than the rest. The partition with the hot key becomes the slowest task.
+== def Predicate pushdown
+Moving a filter into the file scan so the reader skips data that cannot match, instead of reading everything and filtering later.
 ```text
-seller_id   items (Diwali day)
-S-0001      4,10,000   <- the mega-seller
-S-0002          2,100
-S-0003          1,900
-...
+FileScan parquet [status,city,amount]
+  PushedFilters: [IsNotNull(status), EqualTo(status,DELIVERED)]
 ```
-= One task gets 4 lakh rows; 199 tasks get about 2,000.
+= With Parquet, row groups whose min/max statistics rule out the value are never read.
 
-== slide Spotting skew in the Spark UI
-- Stage page, **Summary Metrics**: compare the Max with the 75th percentile of Duration and Shuffle Read Size
-- One or two tasks far slower than the rest, often with spill to disk
-- The stage sits at 199 of 200 tasks for most of its time
-| Metric | Min | Median | 75th | Max |
-| Duration | 0.4 s | 1.1 s | 1.3 s | 38 min |
-| Shuffle read | 1 MB | 3 MB | 3 MB | 2.1 GB |
+== mcq q1
+Predicate pushdown means...
+opt: Adding more servers
+opt: Pushing results to a dashboard
+opt: Filtering while reading the file
+opt: Sorting the output
+ans: C | The filter moves into the file scan, so data that cannot match is skipped.
 
-== slide Fixes for skew
-| Fix | How | When |
-| Broadcast the other side | `broadcast(sellers)` | the other side is small |
-| AQE skew join | `spark.sql.adaptive.skewJoin.enabled=true` (default on) | sort-merge joins in Spark 3 |
-| Salting | add a random suffix to the hot key, replicate the other side | AQE is not enough or the operation is a groupBy |
-| Filter or split the hot key | process the hot key separately and union | one known giant key |
+== real buffet | Take only the dishes you will eat
+Forty dishes on the counter = Forty columns in the table
+You take rice, dal and salad = SELECT three columns
+Food you never touched stays there = Unread columns cost nothing
+A fixed thali gives you everything = CSV: every line is read whole
+> SELECT * is the plate piled with forty dishes.
 
-== slide Salting, step by step
-```python sm
-N = 16
-items_s = items.withColumn("salt", (F.rand() * N).cast("int"))
-sellers_s = sellers.crossJoin(spark.range(N).withColumnRenamed("id", "salt"))
-joined = items_s.join(sellers_s, ["seller_id", "salt"])
+== def Column pruning
+Reading only the columns the query needs. Columnar formats like Parquet store each column separately, so unused columns are never touched.
+```text
+FileScan parquet [status,city,amount]
+ReadSchema: struct<status:string,city:string,amount:double>
 ```
-- The hot seller's rows spread across 16 partitions instead of 1
-- The other side is copied 16 times, so keep N small
-> Salt only after AQE and broadcast have failed. It makes the code harder to read.
+= 3 of 11 columns read.
 
-== handson 20 Fix the slow seller join
-where: `starter/etl-s07/joins_skew.ipynb`
-1. Run the baseline: skewed items joined to sellers (not broadcast), revenue per seller. Record the time and the max task duration.
-2. Read the plan: which join strategy did Spark use?
-3. Turn AQE off, rerun, and compare. Turn it back on.
-4. Rerun with `broadcast(sellers)`. Record the time and plan.
-5. Rerun with salting (N = 8) instead. Record the time.
+== mcq q2
+Which plan line shows column pruning?
+opt: `ReadSchema: struct<city:string,amount:double>`
+opt: `Exchange hashpartitioning(city, 200)`
+opt: `Sort [revenue DESC]`
+opt: `HashAggregate(keys=[city])`
+ans: A | ReadSchema lists the only columns the scan reads.
+
+== slide CSV against Parquet
+| | CSV | Parquet |
+| Layout | rows, text | columns, binary, compressed |
+| Column pruning | no: every line is read whole | yes |
+| Predicate pushdown | no useful skipping | yes, with min/max per row group |
+| Schema | inferred or given | stored in the file |
+| Size of 50,000 orders | about 4.2 MB | about 1.1 MB |
+~ Lecture 14 measures this on the full history.
+
+== mcq q3
+Which file format lets Spark read only the columns it needs?
+opt: A screenshot
+opt: Plain text
+opt: CSV
+opt: Parquet
+ans: D | Parquet stores each column separately. In a CSV every line must be read whole.
+
+== watch
+Pushdown can be blocked. A filter on a computed value, such as `upper(city) == "PUNE"` or a Python UDF, cannot be pushed into the scan. Filter on the raw column when you can.
+
+== predict Pushed or not?
 ```python
-spark.conf.set("spark.sql.adaptive.enabled", "false")   # step 3 only
-spark.conf.set("spark.sql.autoBroadcastJoinThreshold", "-1")  # force sort-merge
+orders.filter(year(col("order_ts")) == 2025).explain()
 ```
-@ A table with time, max task duration and join strategy for each of the four runs.
-answers: Appendix A2
+= Not pushed as a simple filter
+`year(order_ts)` is computed per row, so `PushedFilters` will not show an equality on order_ts. Rewrite as a range: `order_ts >= '2025-01-01' AND order_ts < '2026-01-01'`, which can be pushed.
+
+== mcq q4
+Which filter is most likely to be pushed into a Parquet scan?
+opt: `year(col("order_ts")) == 2025`
+opt: `col("amount") > 500`
+opt: `upper(col("city")) == "PUNE"`
+opt: a Python UDF `is_big(amount)`
+ans: B | A comparison on a raw column can be pushed. Functions and UDFs on the column usually block it.
+
+== handson 15 Find pushdown and pruning in the plan
+where: `starter/etl-s05/dataframes_plans.ipynb` · start in class, finish at home
+1. Write Query 1: all columns of all orders, then `count()`. Run `explain(mode="formatted")`.
+2. Write Query 2: delivered orders in Pune, only `order_id` and `amount`. Explain it.
+3. Compare `ReadSchema` and `PushedFilters` between the two plans.
+4. Run both on the CSV copy (`data/orders_csv/`) and explain again. What is missing?
+5. In the Spark UI SQL tab, compare "files read" and "size of files read" for Query 2 on Parquet and CSV.
+```python
+q2 = (orders.filter((col("status") == "DELIVERED") & (col("city") == "Pune"))
+            .select("order_id", "amount"))
+q2.explain(mode="formatted")
+```
+@ A short note quoting the PushedFilters and ReadSchema lines for Query 2 on Parquet and CSV.
+answers: Appendix A1
 
 == checkpoint Checkpoint 1
-? Think | Broadcasting sellers fixed the join. A week later the job is slow again in a groupBy on seller_id. Why did broadcast not help there?
-! A groupBy has no small side to broadcast: every item of the hot seller still goes to one partition. Partial aggregation helps a lot for sums; for skew it may still need salting with a two-step aggregation.
+? Think | The Parquet plan shows PushedFilters for city, but the scan still read every file. Why can that happen?
+! Pushdown skips row groups whose min/max exclude Pune. If every file has orders from all cities, each row group contains Pune and none can be skipped. Partitioning by city (Lecture 14) fixes that.
 
 == takeaways
-repartition shuffles to set an exact count; coalesce merges cheaply to fewer partitions.
-Sort-merge joins shuffle both sides; broadcast joins shuffle neither when one side is small.
-Skew shows as one task far slower than the 75th percentile; the stage waits for it.
-Fix skew with broadcast, AQE skew handling, or salting, in that order.
+Predicate pushdown and column pruning cut the data read, mostly with columnar formats like Parquet.
+Computed expressions and UDFs can block pushdown, so filter on raw columns.
+
+== mcq q5
+Which query usually reads the least data from Parquet?
+opt: SELECT every column WHERE city is upper-cased
+opt: SELECT amount ... WHERE order_date = one day
+opt: SELECT * FROM orders LIMIT 10 rows after sorting
+opt: SELECT * FROM orders
+ans: B | One column (pruning) and a filter on a raw column (pushdown).
 
 == statement
-Next lecture: proving a change made things faster. *Caching, the Spark UI and benchmarking*.
-
-== quiz end 8 3
-
-== qa q3
-In the Spark UI, Max task duration is 30 minutes and the 75th percentile is 2 seconds. What is the most likely cause?
-opt: Too many executors
-opt: Data skew: one partition has far more rows
-opt: The cluster manager is down
-opt: Column pruning failed
-ans: B | A huge gap between max and 75th percentile is the classic skew signature.
-
-== qa q4
-products is 3 GB. Should you broadcast it to 40 executors?
-opt: Yes, broadcast is always faster
-opt: No: the driver must collect it and 120 GB would be sent over the network
-opt: Yes, if you also coalesce
-opt: No, because products has no key
-ans: B | Broadcast only small tables; 3 GB per executor is too big.
-
-== qa q5
-What does salting do?
-opt: Encrypts the join key
-opt: Adds a random suffix to a hot key so its rows spread over several partitions
-opt: Removes null keys
-opt: Sorts the join keys
-ans: B | The hot key is split; the other side is replicated once per salt value.
+Next lecture: joins, aggregations and *window functions* on the BazaarKart tables.
 
 == explore
-+ Learning Spark Ch. 7 | A family of Spark joins: broadcast, shuffle hash, sort-merge and when Spark chooses each.
-+ AQE in Spark 3 | How coalescing partitions, switching joins and skew handling work at runtime. | https://spark.apache.org/docs/latest/sql-performance-tuning.html#adaptive-query-execution
-+ Spark: The Definitive Guide Ch. 8 | Communication strategies for joins, with diagrams.
++ Parquet file format | How row groups, column chunks and statistics are laid out. | https://parquet.apache.org/docs/file-format/
 
 == thanks
-- Finish the four-run table in the notebook (20 min)
-- Start Graded assignment 1: baseline and optimised pipeline, due end of Week 4 (see Lecture 8)
-- Read T2 Ch. 7 sections on joins (20 min)
-next: Lecture 8: Spark performance tuning. Bring your four-run table.
+- Finish the hands-on note on PushedFilters and ReadSchema (15 min)
+- Rewrite one filter that blocks pushdown into one that allows it, and show both plans (15 min)
+- Read T2 Ch. 3, the Catalyst section (20 min)
+next: Lecture 8: Joins, aggregations and cleaning.
 
 == appendix
 
-== slide A1. Join hints
-```python
-items.join(broadcast(products), "product_id")
-items.hint("broadcast").join(products, "product_id")
-spark.sql("SELECT /*+ BROADCAST(p) */ * FROM items i JOIN products p USING (product_id)")
-spark.sql("SELECT /*+ MERGE(o) */ * FROM items i JOIN orders o USING (order_id)")
-```
 
-== slide A2. Check values for the hands-on
-| Run | Join strategy | Typical time on a laptop |
-| Baseline, AQE on, no broadcast | SortMergeJoin with skew split | 40 to 60 s |
-| AQE off | SortMergeJoin | 3 to 5 min |
-| Broadcast sellers | BroadcastHashJoin | 10 to 15 s |
-| Salted, N = 8 | SortMergeJoin on two keys | 50 to 80 s |
-~ Times vary; the order should match.
-
-== slide A3. Settings from today
-| Setting | Default |
-| `spark.sql.autoBroadcastJoinThreshold` | 10 MB (`-1` disables) |
-| `spark.sql.adaptive.enabled` | true |
-| `spark.sql.adaptive.skewJoin.enabled` | true |
-| `spark.sql.adaptive.skewJoin.skewedPartitionFactor` | 5 (times the median) |
-| `spark.sql.adaptive.coalescePartitions.enabled` | true |
+== slide A1. Check values for the hands-on
+| Item | Parquet | CSV |
+| ReadSchema for Query 2 | `order_id, status, city, amount` | all columns parsed |
+| PushedFilters | `IsNotNull(status), IsNotNull(city), EqualTo(status,DELIVERED), EqualTo(city,Pune)` | listed, but no row group skipping |
+| Rows returned | 1,104 | 1,104 |
 
 === worksheet
-sub: The Diwali seller join
-starter: Starter files: `starter/etl-s07/`: `joins_skew.ipynb`, `data/items_skewed/` and `data/sellers.csv`.
+sub: Reading the plan
+starter: Starter files: `starter/etl-s05/`: `dataframes_plans.ipynb`, `data/orders/` (Parquet) and `data/orders_csv/`.
 
-## Part 1. Repartition or coalesce
-| Situation | Your choice | Why |
-| 400 partitions after a filter that kept 2 percent of rows, before writing | coalesce | merges without a shuffle |
-| A 1 GB CSV read as 2 partitions on a 16-core cluster | | |
-| Write orders so each city's rows are together | | |
-ex 2 | 1.1 (2 min) Why is `coalesce(1)` on a large DataFrame dangerous?
+## Part 1. Pushdown and pruning
+| Query | Format | ReadSchema | PushedFilters | Size of files read |
+| Query 1 | Parquet | | | |
+| Query 2 | Parquet | | | |
+| Query 2 | CSV | | | |
+ex 3 | 1.1 (4 min) Write the transformation note: what pushdown and pruning did for Query 2 on Parquet, and why CSV did not benefit.
 
-## Part 2. Join strategies
-| Join | Size of each side | Strategy you expect | Strategy in the plan |
-| items with products | | | |
-| items with orders | | | |
-| full history items with orders | 120 GB and 40 GB | | n/a |
-check | You can point to `BroadcastExchange` in one plan and two `Exchange hashpartitioning` in another.
-
-## Part 3. The four runs
-| Run | Time | Max task duration | 75th percentile duration | Join strategy |
-| Baseline | | | | |
-| AQE off | | | | |
-| Broadcast sellers | | | | |
-| Salted, N = 8 | | | | |
-ex 3 | 3.1 (4 min) Which fix would you ship, and why? Mention one risk of it.
-
-## Part 4. Spot the skew
-ex 2 | 4.1 (2 min) Copy the Summary Metrics row for Shuffle Read Size from the baseline join stage. Which value shows the skew?
+## Part 2. Unblock a filter
+ex 2 | 2.1 (3 min) Rewrite `year(col("order_ts")) == 2025` so it can be pushed down. Paste the PushedFilters line you got.
 
 #### If you finish early
-ex 2 | 4.2 Revenue per seller with groupBy on the skewed data: try a two-step salted aggregation and compare times.
+ex 2 | 2.2 Run `explain(True)` and find one change Catalyst made between the analysed and the optimised plan.
 
 #### Final check
 exlist
-1. When repartition is right and when coalesce is right:
-2. Why a broadcast join avoids shuffling the big table, and its size limit:
-3. How to recognise skew in the Spark UI, and the order of fixes you try:
+1. One filter that blocks pushdown and its rewrite:
 
 ## Notes
-- `repartition(n)` shuffles; `coalesce(n)` merges without a shuffle.
-- Sort-merge join: shuffle and sort both sides. Broadcast hash join: copy the small side to every executor.
-- Skew: max task far above the 75th percentile. Fix with broadcast, AQE skew join, then salting.
-- `spark.sql.autoBroadcastJoinThreshold` is 10 MB by default.
+- Pushdown moves filters into the scan; pruning reads only needed columns. Both work best on Parquet.
+- Functions on a column and Python UDFs often block pushdown.

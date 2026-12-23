@@ -1,336 +1,271 @@
-title: PySpark transformations for analytics
+title: DataFrames, Spark SQL and reading a query plan
 lecture: 6
-week: 3
 co: CO2
-reading: T2 Ch. 5; R2 Ch. 7 and 8
+reading: T2 Ch. 3; R2 Ch. 4
 
-== attendance 10
-Open the notebook. Today we turn raw BazaarKart tables into analysis-ready ones:
+== attendance 3
+Open the notebook. The first cell writes `orders` and `order_items` as Parquet so we can see pushdown later:
 ```bash
-cd etl-course/starter/etl-s06
-jupyter lab transformations.ipynb
+cd etl-course/starter/etl-s05
+jupyter lab dataframes_plans.ipynb
 ```
 
 == homework
 sub: Post-class items from Lecture 5
-[] Note on PushedFilters and ReadSchema for Query 2
-[] One blocked filter rewritten, with both plans
-[] T2 Ch. 3, Catalyst
-> Whose rewrite of `year(order_ts) == 2025` got pushed down? Read it out.
+[] Annotated execution trace, Query A and Query B
+[] T2 Ch. 2
+> In Query B, which operation made the extra stage? Hold the answer: today we see it in the plan.
+
+== story meeting | SQL team against Python team
+where: Monday, 3 PM · meeting room 2
+Farah: SQL is faster. Everyone knows that.
+Kabir: No, the DataFrame API is faster. It is real code!
+Nandini: You two have argued about this since Diwali.
+Meera: Ask Spark. It will show you its plan for both. Then we stop guessing.
+> One command, explain(), ends the argument.
 
 == statement
-Raw tables answer nobody's question. *Joins, aggregations and windows* turn them into answers.
+The code you write is a *request*. The plan Spark runs is its answer.
 
-== slide The tables we combine today
-flow: orders::50,000 rows > order_items::1,38,400 rows > products::2,400 rows
-| Table | Key | Joins to |
-| `orders` | `order_id` | `customers` on `customer_id` |
-| `order_items` | (`order_id`, `line_no`) | `orders` on `order_id`, `products` on `product_id` |
-| `products` | `product_id` | |
-| `customers` | `customer_id` | |
+== section DataFrames and schemas
 
-== section Joins and aggregations
 
-== slide Join types in PySpark
+== real forms | A schema is a printed form
+Boxes with labels = Column names
+"DD/MM/YYYY only" = Data type
+A star means you must fill it = Required column
+The clerk rejects a wrong form at the counter = Error before the job runs
+> A blank sheet of paper accepts anything. That is why nobody can process it.
+
+== def DataFrame
+A distributed table: rows split into partitions across executors, with named, typed columns described by a schema.
 ```python
-items.join(products, on="product_id", how="inner")
-orders.join(customers, on="customer_id", how="left")
-orders.join(returns, on="order_id", how="left_anti")   # orders never returned
-orders.join(returns, on="order_id", how="left_semi")   # orders that were returned
+orders = spark.read.parquet("data/orders/")
+orders.printSchema()
 ```
-| how | Keeps |
-| `inner` | rows with a match on both sides |
-| `left` | every left row; nulls where no match |
-| `left_semi` | left rows that have a match, left columns only |
-| `left_anti` | left rows that have no match |
+= root
+=  |-- order_id: long
+=  |-- customer_id: long
+=  |-- order_ts: timestamp
+=  |-- status: string
+=  |-- city: string
+=  |-- amount: double
 
-== watch
-A join on a key that is not unique on one side multiplies rows. Joining `orders` (one row per order) to `order_items` (many rows per order) and then summing `orders.amount` counts each order once per item. Aggregate first or sum the item-level amount.
+== slide Why the schema matters
+- Spark checks column names and types before it runs anything, so `orders.amout` fails at once, not after an hour
+- Types decide behaviour: `"500" > "1200"` is true for strings, false for numbers
+- Parquet files carry their schema; CSV and JSON need inference or an explicit schema
+- The optimiser uses types and statistics to choose a plan
+> In production pipelines we always pass an explicit schema for CSV and JSON. Inference is a guess.
 
-== predict How many rows?
-```python
-orders.count()                               # 50,000
-items.count()                                # 1,38,400
-orders.join(items, "order_id").count()
+== mcq q1
+In a text column, is "500" greater than "1200"?
+opt: They are equal
+opt: No, 500 is smaller
+opt: Spark raises an error
+opt: Yes, text is compared letter by letter
+ans: D | As strings, "5" comes after "1". This is why types matter.
+
+== slide The relational operations you already know
+| SQL | DataFrame API |
+| `SELECT city, amount` | `orders.select("city", "amount")` |
+| `WHERE status = 'DELIVERED'` | `.filter(col("status") == "DELIVERED")` |
+| `amount / 100 AS rupees` | `.withColumn("rupees", col("amount") / 100)` |
+| `GROUP BY city` + `SUM(amount)` | `.groupBy("city").agg(sum("amount"))` |
+| `ORDER BY total DESC` | `.orderBy(desc("total"))` |
+| `LIMIT 10` | `.limit(10)` |
+
+== slide The same query, two ways
+<<
+```python sm
+from pyspark.sql.functions import col, sum as _sum
+(orders
+  .filter(col("status") == "DELIVERED")
+  .groupBy("city")
+  .agg(_sum("amount").alias("revenue"))
+  .orderBy(col("revenue").desc())
+  .show(5))
 ```
-= 1,38,400
-Every item row has exactly one order, so the result has one row per item. The order columns repeat on each of its items.
-
-== slide Aggregations with agg
-```python
-from pyspark.sql import functions as F
-city_rev = (orders.filter(F.col("status") == "DELIVERED")
-    .groupBy("city")
-    .agg(F.count("*").alias("orders"),
-         F.sum("amount").alias("revenue"),
-         F.round(F.avg("amount"), 2).alias("avg_order"),
-         F.countDistinct("customer_id").alias("customers")))
+||
+```sql sm
+orders.createOrReplaceTempView("orders")
+spark.sql("""
+  SELECT city, SUM(amount) AS revenue
+  FROM orders
+  WHERE status = 'DELIVERED'
+  GROUP BY city
+  ORDER BY revenue DESC
+  LIMIT 5
+""").show()
 ```
-~ `countDistinct` is exact and expensive. On huge data, `F.approx_count_distinct` is much cheaper with about 5 percent error.
+>>
+> Both compile to the same plan. Choose by readability for your team.
 
-== slide Revenue per category: join, then aggregate
-```python
-cat_rev = (items
-    .join(products.select("product_id", "category"), "product_id")
-    .groupBy("category")
-    .agg(F.sum(F.col("qty") * F.col("unit_price")).alias("revenue"))
-    .orderBy(F.desc("revenue")))
-```
-> Select only the columns you need from the dimension table before the join. Fewer columns means a smaller shuffle.
+== mcq q2
+Two queries, one in the DataFrame API and one in Spark SQL, do the same thing. Which is faster?
+opt: The DataFrame API, always
+opt: Whichever was written first
+opt: Neither: both compile to the same optimised plan
+opt: SQL, always
+ans: C | Both go through Catalyst to the same physical plan.
 
 == key
-Decide the grain of your result first: one row per what? Then join at the grain of the most detailed table and aggregate up. Most wrong totals come from joining at the wrong grain.
-
-== recap
-? Explain | What is the difference between a `left_anti` and a `left` join?
-! `left` keeps all left rows with right columns (null where no match). `left_anti` keeps only left rows that have no match, with left columns only.
-? Apply | Find customers who have never placed an order.
-! `customers.join(orders, "customer_id", "left_anti")`
-
-== section Window functions
-
-== def Window function
-A calculation over a set of rows related to the current row (its window), which returns a value for every row instead of collapsing them like groupBy.
-```python
-from pyspark.sql.window import Window
-w = Window.partitionBy("customer_id").orderBy("order_ts")
-orders.withColumn("order_no", F.row_number().over(w))
-```
-= Each order gets 1, 2, 3 ... within its customer, in time order.
-
-== slide groupBy against a window
-| customer_id | order_ts | amount | groupBy sum | window sum over customer |
-| 7 | 1 Mar | 500 | 1,700 (one row) | 1,700 |
-| 7 | 4 Mar | 400 | | 1,700 |
-| 7 | 9 Mar | 800 | | 1,700 |
-> groupBy returns one row per customer. A window keeps all three rows and adds the total to each.
-
-== slide Windows you will use most
-| Function | BazaarKart use |
-| `row_number()` | first order of each customer; latest record per key |
-| `rank()`, `dense_rank()` | top 3 products per category |
-| `lag()`, `lead()` | days since the previous order |
-| `sum().over(w)` with a frame | running revenue per day |
-| `avg().over(w)` with a frame | 7-day moving average |
-
-== slide Running and moving totals
-```python
-daily = orders.groupBy(F.to_date("order_ts").alias("d")).agg(F.sum("amount").alias("rev"))
-w_run = Window.orderBy("d").rowsBetween(Window.unboundedPreceding, Window.currentRow)
-w_7d  = Window.orderBy("d").rowsBetween(-6, Window.currentRow)
-daily = (daily.withColumn("running_rev", F.sum("rev").over(w_run))
-              .withColumn("rev_7d_avg", F.avg("rev").over(w_7d)))
-```
-~ `rowsBetween(-6, 0)` is the current row and the six before it.
+DataFrame code and Spark SQL are two front doors to one engine. Neither is faster. What decides speed is the plan, and you can read the plan.
 
 == watch
-A window with `orderBy` but no `partitionBy` puts every row in one partition on one executor. Spark warns: "No Partition Defined for Window operation". Fine for 365 daily rows; fatal for 50 million orders.
+`from pyspark.sql.functions import *` replaces Python's `sum`, `min`, `max` and `round` with Spark's. Import the names you need, or use `import pyspark.sql.functions as F` and write `F.sum`.
 
-== predict What does this return?
+== recap
+? Explain | Why should a production job pass an explicit schema to `spark.read.csv`?
+! Inference reads the data an extra time and guesses types from a sample; one odd value can turn a number column into a string. An explicit schema is fast and predictable.
+? Apply | Write the DataFrame version of `SELECT city, COUNT(*) FROM orders GROUP BY city`.
+! `orders.groupBy("city").count()`
+
+== section Reading plans with explain()
+
+
+== real navigation | The map plans the route before you drive
+You type the destination = Your query says what you want
+The app compares routes = Catalyst optimises the plan
+Blue line on the map = Physical plan
+Toll gate on the way = Exchange (a shuffle)
+> explain() lets you see the route, and the toll gates, before you start driving.
+
+== slide From code to execution
+flow: Your code > Unresolved logical plan > Analyzed plan::names checked > Optimized plan::Catalyst rules > Physical plan::how to run > Tasks
+~ T2 Ch. 3: the Catalyst optimizer. Each arrow is a set of rules applied to a tree of operators.
+
+== def explain()
+Prints the plan Spark will run for a DataFrame. `mode="formatted"` gives a numbered physical plan with details; `extended=True` shows all four plans.
 ```python
-w = Window.partitionBy("category").orderBy(F.desc("revenue"))
-prod_rev.withColumn("r", F.dense_rank().over(w)).filter("r <= 3")
+q.explain(mode="formatted")
+q.explain(extended=True)
 ```
-= The top 3 products by revenue in each category, ties included
-dense_rank gives tied products the same rank without gaps, so a category can return more than 3 rows when there are ties.
+= Read the physical plan from the bottom (the scan) up to the top (the result).
 
-== quiz mid 5 2
+== slide A physical plan, annotated
+```text sm
 
-== qa q1
-You want each customer's most recent order. Which is best?
-opt: `groupBy("customer_id").max("order_ts")`, then join back
-opt: `row_number()` over customer ordered by `order_ts` desc, keep row 1
-opt: `orderBy("order_ts").limit(1)`
-opt: `distinct()` on customer_id
-ans: B | row_number keeps the whole latest row in one pass. Option A also works but needs a second join and can return two rows on ties.
+== mcq q3
+In a physical plan, what does `Exchange hashpartitioning(customer_id, 200)` mean?
+opt: A broadcast of the customer table
+opt: A shuffle that sends rows with the same customer_id to the same partition, into 200 partitions
+opt: The data is written to Parquet
+opt: A filter on customer_id
+ans: B | Exchange is a shuffle; hashpartitioning names the key and the partition count.
 
-== qa q2
-Why can summing `orders.amount` after joining orders to order_items give a wrong total?
-opt: Joins drop null amounts
-opt: Each order row repeats once per item, so its amount is counted several times
-opt: Spark rounds amounts in joins
-opt: The join changes the type of amount
-ans: B | The join multiplies order rows to item grain.
+== Physical Plan ==
+AdaptiveSparkPlan
++- Sort [revenue DESC]
+   +- Exchange rangepartitioning(revenue DESC, 200)     <- shuffle 2
+      +- HashAggregate(keys=[city], functions=[sum(amount)])
+         +- Exchange hashpartitioning(city, 200)        <- shuffle 1
+            +- HashAggregate(keys=[city], functions=[partial_sum(amount)])
+               +- Project [city, amount]
+                  +- Filter (status = DELIVERED)
+                     +- FileScan parquet [status,city,amount]
+                        PushedFilters: [EqualTo(status,DELIVERED)]
+```
+~ `Exchange` is a shuffle. `partial_sum` is the map-side combine from Lecture 3.
 
-== section Cleaning with built-in functions
+== slide Operators you will meet
+| Operator | Meaning |
+| `FileScan` | reads files; shows columns read and pushed filters |
+| `Filter` / `Project` | keep rows / keep or compute columns |
+| `Exchange` | a shuffle |
+| `HashAggregate` | groupBy, often twice: partial then final |
+| `SortMergeJoin` / `BroadcastHashJoin` | the two main join strategies |
+| `Sort` | sorting, often after a range Exchange |
 
-== slide What is wrong with the raw orders
-| Problem | Example | Count in sample |
-| Duplicate order rows | same `order_id` twice from a retry | 312 |
-| Null city | `city` empty | 418 |
-| City spelling | `mumbai`, ` Mumbai`, `MUMBAI` | 1,206 |
-| Test orders | `customer_id` 0 | 57 |
-| Amount as text | `"1,299.00"` in a CSV copy | in the CSV only |
+== mcq q4
+Which word in a plan tells you there is a shuffle?
+opt: Project
+opt: Filter
+opt: Exchange
+opt: FileScan
+ans: C | Exchange is Spark's name for moving rows between partitions.
 
-== slide Built-in functions for cleaning
+== predict How many Exchanges?
 ```python
-clean = (orders
-  .dropDuplicates(["order_id"])
-  .filter(F.col("customer_id") != 0)
-  .withColumn("city", F.initcap(F.trim(F.col("city"))))
-  .withColumn("city", F.coalesce(F.col("city"), F.lit("Unknown")))
-  .withColumn("amount", F.regexp_replace("amount", ",", "").cast("double"))
-  .withColumn("order_date", F.to_date("order_ts")))
+orders.filter(col("city") == "Pune").select("order_id", "amount").show()
 ```
-| Need | Function |
-| null to a default | `coalesce`, `fillna` |
-| text cleanup | `trim`, `lower`, `initcap`, `regexp_replace` |
-| conditional value | `when(...).otherwise(...)` |
+= 0
+A filter and a select are narrow. The plan is FileScan, Filter, Project, with no Exchange. The filter is also pushed into the scan.
 
-== def UDF
-A user-defined function: your own Python function applied row by row. Spark cannot optimise inside it, and each row is sent from the JVM to a Python process and back.
-```python
-@F.udf("string")
-def city_tier(city):
-    return "metro" if city in METROS else "other"
-```
-= Correct, but often 5 to 20 times slower than the same logic in built-ins.
+== mcq q5
+Why do two `HashAggregate` operators appear for one `groupBy().sum()`?
+opt: The first is a partial sum inside each partition, the second the final sum after the shuffle
+opt: The query is run twice
+opt: It is a bug in Spark
+opt: One is for the driver and one for the executor
+ans: A | Partial aggregation before the Exchange, final aggregation after it.
 
-== slide The same logic without a UDF
-```python
-metros = ["Mumbai", "Delhi", "Bengaluru", "Chennai", "Kolkata", "Hyderabad"]
-orders.withColumn("tier",
-    F.when(F.col("city").isin(metros), "metro").otherwise("other"))
-```
-| | Python UDF | Built-in `when` + `isin` |
-| Catalyst can optimise | no | yes |
-| Data leaves the JVM | yes, every row | no |
-| Can be pushed into the scan | no | where possible |
-> Reach for a UDF only when no built-in function can express the logic. If you must, prefer a pandas UDF.
-
-== handson 20 Build the analysis-ready tables
-where: `starter/etl-s06/transformations.ipynb`
-1. Clean `orders`: drop duplicate `order_id`, remove test orders, fix city, add `order_date`.
-2. Build `order_lines`: items joined to clean orders and products, one row per item, with `line_amount`.
-3. Build `customer_orders`: for each order, `order_no` (1, 2, 3...) and `days_since_prev` using `lag`.
-4. Build `top_products`: the top 3 products by revenue in each category.
-5. Write the city tier first as a UDF, then with `when`. Time both on `order_lines`.
-@ Four tables with the row counts in the appendix, and two timings.
-answers: Appendix A2
-
-== checkpoint Checkpoint 1
-? Think | After `dropDuplicates(["order_id"])`, which of two duplicate rows does Spark keep?
-! Any one of them: the choice is not guaranteed. If the duplicates differ (for example a later status), use `row_number()` over `order_id` ordered by an update timestamp and keep row 1.
+== handson 8 Worksheet sprint
+where: today's worksheet, on paper, in pairs
+1. SQL to DataFrame
+2. Read a plan
+@ Every table filled, and one answer you can explain to the next pair.
 
 == takeaways
-Fix the grain of your result before joining, and aggregate at the right level to avoid double counting.
-Window functions add per-row values over related rows: ranks, previous values, running totals.
-Always partition a window over large data; an unpartitioned window runs on one executor.
-Clean with built-in functions; use UDFs only when nothing built in can express the logic.
-
-== statement
-Next lecture: what those joins cost. *Partitions, shuffles and join strategies*.
-
-== quiz end 8 3
-
-== qa q3
-Which window returns days between a customer's consecutive orders?
-opt: `F.datediff("order_ts", F.lag("order_ts").over(Window.partitionBy("customer_id").orderBy("order_ts")))`
-opt: `F.datediff("order_ts", F.lead("order_ts").over(Window.orderBy("order_ts")))`
-opt: `F.sum("order_ts").over(Window.partitionBy("customer_id"))`
-opt: `F.rank().over(Window.partitionBy("customer_id"))`
-ans: A | lag gives the previous order of the same customer in time order.
-
-== qa q4
-Why is a Python UDF usually slower than built-in functions?
-opt: Python is not allowed on executors
-opt: Each row is serialised to a Python worker and back, and Catalyst cannot optimise inside it
-opt: UDFs always run on the driver
-opt: UDFs disable caching
-ans: B | The JVM to Python round trip and the opaque logic cost time.
-
-== qa q5
-`dense_rank` gives ranks 1, 1, 2 to three products. What would `rank` give?
-opt: 1, 1, 2
-opt: 1, 2, 3
-opt: 1, 1, 3
-opt: 0, 0, 1
-ans: C | rank leaves a gap after ties; dense_rank does not.
+A DataFrame is a typed, partitioned table; DataFrame code and SQL compile to the same plan.
+explain() shows the plan; read it bottom up and look for Exchange (shuffle) and FileScan details.
 
 == explore
-+ Learning Spark Ch. 5 | UDFs, pandas UDFs and common DataFrame operations.
-+ Spark: The Definitive Guide Ch. 7 and 8 | Aggregations with grouping sets, and every join type with examples.
-+ Window functions in Spark SQL | Frames explained with diagrams. | https://spark.apache.org/docs/latest/sql-ref-syntax-qry-select-window.html
++ Learning Spark Ch. 3 | Structured APIs and the four phases of Catalyst, with diagrams.
++ Spark SQL guide | Reference for every built-in function. Bookmark it for Lecture 8. | https://spark.apache.org/docs/latest/api/sql/index.html
 
 == thanks
-- Transformation notebook: all four tables, plus your note on pushdown from Lecture 5 (40 min)
-- Rewrite one UDF from an old project with built-in functions (15 min)
-- Read R2 Ch. 8, Joins (20 min)
-next: Lecture 7: partitions, shuffles and join strategies.
+- Run `explain()` on two queries from the last lab and mark every `Exchange` (20 min)
+- Read T2 Ch. 3, the Catalyst section (20 min)
+next: Lecture 7: Predicate pushdown and column pruning.
 
 == appendix
 
-== slide A1. Window frames
-| Frame | Meaning |
-| `rowsBetween(Window.unboundedPreceding, Window.currentRow)` | from the first row to this one: running total |
-| `rowsBetween(-6, 0)` | this row and the 6 before |
-| `rangeBetween(-7*86400, 0)` on a timestamp in seconds | the last 7 days by value, not by row count |
-| no frame with `orderBy` | Spark defaults to unbounded preceding to current row |
 
-== slide A2. Check values for the hands-on
-| Table | Rows on the sample |
-| `orders_clean` | 49,631 |
-| `order_lines` | 1,37,380 |
-| `customer_orders` | 49,631 |
-| `top_products` | 36 (12 categories x 3) or more with ties |
-| UDF vs built-in timing | built-in about 6x faster on a laptop |
-
-== slide A3. Latest record per key, the pattern
+== slide A1. Reading DataFrames
 ```python
-w = Window.partitionBy("order_id").orderBy(F.desc("updated_at"))
-latest = (orders_raw
-          .withColumn("rn", F.row_number().over(w))
-          .filter("rn = 1")
-          .drop("rn"))
+spark.read.parquet("data/orders/")
+spark.read.csv("data/orders.csv", header=True, schema=schema)
+spark.read.json("data/clickstream.jsonl")       # one JSON object per line
+spark.read.format("delta").load("lake/orders")  # from Lecture 15
+spark.table("bronze.orders")                    # a registered table
 ```
-~ We use this exact pattern for deduplication in Lecture 13.
+
+== slide A2. explain() modes
+| Call | Shows |
+| `explain()` | physical plan only |
+| `explain(True)` | parsed, analysed, optimised and physical |
+| `explain(mode="formatted")` | numbered physical plan with a detail section |
+| `explain(mode="cost")` | optimised plan with size statistics |
 
 === worksheet
-sub: From raw tables to analysis-ready tables
-starter: Starter files: `starter/etl-s06/`: `transformations.ipynb` and `data/` (orders, order_items, products, customers).
+sub: Reading the plan
+starter: Starter files: `starter/etl-s05/`: `dataframes_plans.ipynb`, `data/orders/` (Parquet) and `data/orders_csv/`.
 
-## Part 1. Grain and joins
-For each result, write the grain (one row per what) and the join type. The first row is an example.
-| Result | Grain | Join type |
-| Revenue per category | one row per category | inner, items to products |
-| Customers with no orders | | |
-| Each order with its customer tier | | |
-| Orders that were returned | | |
-ex 2 | 1.1 (2 min) Joining orders to items and summing `orders.amount` gave 2.8 times the right revenue. Why?
+## Part 1. SQL to DataFrame
+Write the DataFrame version. The first row is an example.
+| SQL | DataFrame |
+| `SELECT city FROM orders` | `orders.select("city")` |
+| `WHERE amount > 500` | |
+| `GROUP BY city` with `COUNT(*)` | |
+| `ORDER BY amount DESC LIMIT 10` | |
+ex 2 | 1.1 (2 min) Why is `from pyspark.sql.functions import *` risky in a notebook that also uses Python's `sum`?
 
-## Part 2. Clean the orders
-| Step | Rows after |
-| Raw orders | 50,000 |
-| Drop duplicate `order_id` | |
-| Remove test orders | |
-| Distinct city values before and after trim and initcap | |
-check | Your `orders_clean` count matches the appendix.
-
-## Part 3. Windows
-| Table | Window spec you used |
-| `customer_orders`: order_no | |
-| `customer_orders`: days_since_prev | |
-| `top_products` | |
-ex 2 | 3.1 (2 min) Customer 1042: list the order numbers and days between them.
-ex 2 | 3.2 (2 min) A category returned 4 rows in `top_products`. Why?
-
-## Part 4. UDF against built-in
-| Version | Time on `order_lines` |
-| Python UDF | |
-| `when` + `isin` | |
-ex 2 | 4.1 (2 min) Why is the built-in version faster? Give two reasons.
-
-#### If you finish early
-ex 2 | 4.2 Compute a 7-day moving average of daily revenue and the day with the biggest jump over its average.
+## Part 2. Read a plan
+Run `explain(mode="formatted")` on delivered revenue per city, sorted.
+| Operator in the plan | What it does |
+| | |
+| | |
+| | |
+| | |
+ex 2 | 2.1 (2 min) How many Exchange operators are there, and what caused each?
+check | You can point to the partial and the final HashAggregate.
 
 #### Final check
 exlist
-1. The grain of `order_lines` and why it is the right grain to sum revenue:
-2. The difference between groupBy and a window function, with one example:
-3. When a UDF is acceptable:
+1. The four plans Catalyst produces, in order:
+2. What `Exchange`, `FileScan` and `PushedFilters` tell you:
 
 ## Notes
-- Decide the grain first. Joining to a more detailed table repeats rows.
-- `left_semi` keeps matching left rows; `left_anti` keeps non-matching ones.
-- Window: `Window.partitionBy(...).orderBy(...)`, then `F.func().over(w)`.
-- Built-in functions beat Python UDFs: optimisable, no JVM to Python round trip.
+- DataFrame code and SQL compile to the same plan through Catalyst.
+- Read physical plans bottom up. `Exchange` is a shuffle.

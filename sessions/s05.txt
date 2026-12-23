@@ -1,329 +1,323 @@
-title: DataFrames, Spark SQL and query plans
+title: Spark application execution
 lecture: 5
-week: 3
 co: CO2
-reading: T2 Ch. 3; R2 Ch. 4
+reading: T2 Ch. 2; R2 Ch. 15
 
-== attendance 10
-Open the notebook. The first cell writes `orders` and `order_items` as Parquet so we can see pushdown later:
+== attendance 3
+Open the notebook and run the first cell, which starts Spark with 4 cores:
 ```bash
-cd etl-course/starter/etl-s05
-jupyter lab dataframes_plans.ipynb
+cd etl-course/starter/etl-s04
+jupyter lab execution_trace.ipynb
 ```
 
 == homework
 sub: Post-class items from Lecture 4
-[] Annotated execution trace, Query A and Query B
-[] T2 Ch. 2
-> In Query B, which operation made the extra stage? Hold the answer: today we see it in the plan.
+[] Hands-on with `local[4]` and `local[2]`
+[] Three sentences: what the driver and executors did
+[] R2 Ch. 15
+> What did fewer cores change: the number of tasks, or the time?
+
+== story codelaptop | It ran in 2 milliseconds. Really?
+where: Tuesday, 11 AM · Kabir's desk
+Kabir: Look! I filtered 180 GB in two milliseconds. I am a genius.
+Dev: Show me the result then.
+Kabir: Sure, show()... why is it taking six minutes now?
+Meera: Because until show(), Spark did nothing at all. It only wrote down your order.
+> Lazy is not a bug. It is the reason Spark can plan well.
 
 == statement
-The code you write is a *request*. The plan Spark runs is its answer.
+Writing a transformation does *nothing*. Spark waits until you ask for an answer.
 
-== section DataFrames and schemas
+== section Transformations and actions
 
-== def DataFrame
-A distributed table: rows split into partitions across executors, with named, typed columns described by a schema.
+
+== real waiter | The kitchen starts only when the order is sent
+You say: paneer, no onion, extra spicy = Transformations
+The waiter writes it down = Spark builds a plan
+"Please send the order" = Action
+The kitchen cooks everything in one go = Spark runs the optimised plan
+> Changing your mind before the order is sent costs nothing.
+
+== def Transformation
+An operation that describes a new DataFrame from an existing one. It returns immediately and runs nothing.
 ```python
-orders = spark.read.parquet("data/orders/")
-orders.printSchema()
+delivered = orders.filter(orders.status == "DELIVERED")
+by_city = delivered.groupBy("city").sum("amount")
 ```
-= root
-=  |-- order_id: long
-=  |-- customer_id: long
-=  |-- order_ts: timestamp
-=  |-- status: string
-=  |-- city: string
-=  |-- amount: double
+= Both lines return in milliseconds, even on 180 GB.
 
-== slide Why the schema matters
-- Spark checks column names and types before it runs anything, so `orders.amout` fails at once, not after an hour
-- Types decide behaviour: `"500" > "1200"` is true for strings, false for numbers
-- Parquet files carry their schema; CSV and JSON need inference or an explicit schema
-- The optimiser uses types and statistics to choose a plan
-> In production pipelines we always pass an explicit schema for CSV and JSON. Inference is a guess.
+== def Action
+An operation that asks for a result. It makes Spark plan and run every transformation it depends on.
+```python
+by_city.show()                      # action
+by_city.count()                     # action
+by_city.write.parquet("out/rev/")   # action
+```
+= Each action starts at least one job.
 
-== slide The relational operations you already know
-| SQL | DataFrame API |
-| `SELECT city, amount` | `orders.select("city", "amount")` |
-| `WHERE status = 'DELIVERED'` | `.filter(col("status") == "DELIVERED")` |
-| `amount / 100 AS rupees` | `.withColumn("rupees", col("amount") / 100)` |
-| `GROUP BY city` + `SUM(amount)` | `.groupBy("city").agg(sum("amount"))` |
-| `ORDER BY total DESC` | `.orderBy(desc("total"))` |
-| `LIMIT 10` | `.limit(10)` |
-
-== slide The same query, two ways
+== slide Common ones
 <<
-```python sm
-from pyspark.sql.functions import col, sum as _sum
-(orders
-  .filter(col("status") == "DELIVERED")
-  .groupBy("city")
-  .agg(_sum("amount").alias("revenue"))
-  .orderBy(col("revenue").desc())
-  .show(5))
-```
+### Transformations (lazy)
+- `select`, `withColumn`, `drop`
+- `filter` / `where`
+- `groupBy(...).agg(...)`
+- `join`, `union`
+- `orderBy`, `distinct`
+- `repartition`, `coalesce`
 ||
-```sql sm
-orders.createOrReplaceTempView("orders")
-spark.sql("""
-  SELECT city, SUM(amount) AS revenue
-  FROM orders
-  WHERE status = 'DELIVERED'
-  GROUP BY city
-  ORDER BY revenue DESC
-  LIMIT 5
-""").show()
-```
+### Actions (run now)
+- `show`, `take`, `first`
+- `count`
+- `collect`, `toPandas`
+- `write...save` / `saveAsTable`
+- `foreach`
 >>
-> Both compile to the same plan. Choose by readability for your team.
+
+== slide Why lazy?
+- Spark sees the whole chain before running it, so it can optimise: drop unused columns, push filters down to the file read
+- Nothing is read until it is needed
+- Steps that can run together are fused into one pass over the data
+> You write the steps in the order that is clear to you. Spark reorders them for speed.
+
+== mcq q1
+Which line starts a Spark job?
+opt: `d = d.withColumn("y", year("order_ts"))`
+opt: `d.write.parquet("big_orders/")`
+opt: `d = o.filter(o.amount > 500)`
+opt: `o = spark.read.parquet("orders/")`
+ans: B | Writing is an action. The others are lazy transformations (reading may list files, but does not process data).
+
+== predict How many jobs?
+```python
+o = spark.read.parquet("orders/")
+d = o.filter(o.status == "DELIVERED")
+r = d.groupBy("city").sum("amount")
+r.show()
+r.count()
+```
+= 2 jobs (plus possibly one small one for reading file metadata)
+`show()` and `count()` are two actions. Each runs the whole chain again unless the result is cached.
+
+== watch
+Every action recomputes from the source. Calling `count()` to "check" a DataFrame in five places means reading the input five times. On the order history, that is 5 x 180 GB.
+
+== section Jobs, stages and tasks
+
+
+== real relay | A relay race: nobody runs until the baton arrives
+Whole race = Job
+One lap = Stage
+Runners on the track = Tasks
+Baton handover = Shuffle between stages
+The team waits for its slowest runner = A stage waits for its slowest task
+> Every handover costs time. Fewer shuffles, fewer handovers.
+
+== slide The hierarchy
+flow: Action > Job > Stage 1, Stage 2 > Tasks::one per partition
+| Unit | Created by | How many |
+| Job | an action | one per action (sometimes more) |
+| Stage | a shuffle boundary | one more for each shuffle |
+| Task | a partition in a stage | one per partition |
+
+== def Narrow and wide transformations
+Narrow: each output partition needs data from one input partition, so no shuffle. Wide: an output partition needs data from many input partitions, so a shuffle.
+```text
+narrow: filter, select, withColumn, union
+wide:   groupBy, join (most), orderBy, distinct, repartition
+```
+= A stage boundary appears at every wide transformation.
+
+== mcq q2
+Which pair of operations are both narrow?
+opt: filter and groupBy
+opt: distinct and union
+opt: select and withColumn
+opt: join and orderBy
+ans: C | select and withColumn work inside each partition.
+
+== slide One aggregation, two stages
+flow: Stage 1::read · filter · partial sum > Shuffle::by city > Stage 2::final sum per city > Result
+```python
+(orders.filter(orders.status == "DELIVERED")
+       .groupBy("city").sum("amount")
+       .show())
+```
+- Stage 1 has one task per input partition.
+- Stage 2 has `spark.sql.shuffle.partitions` tasks: 200 by default.
+
+== mcq q3
+Why does `groupBy("city").sum("amount")` create a new stage?
+opt: Because it writes to disk
+opt: Because sum is a UDF
+opt: Because Spark always uses two stages
+opt: Because rows for one city must be shuffled to one partition
+ans: D | groupBy is a wide transformation: a shuffle boundary starts a new stage.
 
 == key
-DataFrame code and Spark SQL are two front doors to one engine. Neither is faster. What decides speed is the plan, and you can read the plan.
+Read a query as a chain of narrow steps glued by shuffles. Every shuffle is a stage boundary, and stage boundaries are where you look first when a job is slow.
 
-== watch
-`from pyspark.sql.functions import *` replaces Python's `sum`, `min`, `max` and `round` with Spark's. Import the names you need, or use `import pyspark.sql.functions as F` and write `F.sum`.
-
-== recap
-? Explain | Why should a production job pass an explicit schema to `spark.read.csv`?
-! Inference reads the data an extra time and guesses types from a sample; one odd value can turn a number column into a string. An explicit schema is fast and predictable.
-? Apply | Write the DataFrame version of `SELECT city, COUNT(*) FROM orders GROUP BY city`.
-! `orders.groupBy("city").count()`
-
-== section Reading plans with explain()
-
-== slide From code to execution
-flow: Your code > Unresolved logical plan > Analyzed plan::names checked > Optimized plan::Catalyst rules > Physical plan::how to run > Tasks
-~ T2 Ch. 3: the Catalyst optimizer. Each arrow is a set of rules applied to a tree of operators.
-
-== def explain()
-Prints the plan Spark will run for a DataFrame. `mode="formatted"` gives a numbered physical plan with details; `extended=True` shows all four plans.
+== predict Count the stages
 ```python
-q.explain(mode="formatted")
-q.explain(extended=True)
+items.join(products, "product_id") \
+     .groupBy("category").sum("line_amount") \
+     .orderBy("sum(line_amount)", ascending=False) \
+     .show()
 ```
-= Read the physical plan from the bottom (the scan) up to the top (the result).
+= Up to 4 stages
+The join shuffles both sides (or broadcasts the small one), the groupBy shuffles by category, the orderBy shuffles to sort. With a broadcast join, one shuffle disappears. Lecture 10 covers that.
 
-== slide A physical plan, annotated
-```text sm
-== Physical Plan ==
-AdaptiveSparkPlan
-+- Sort [revenue DESC]
-   +- Exchange rangepartitioning(revenue DESC, 200)     <- shuffle 2
-      +- HashAggregate(keys=[city], functions=[sum(amount)])
-         +- Exchange hashpartitioning(city, 200)        <- shuffle 1
-            +- HashAggregate(keys=[city], functions=[partial_sum(amount)])
-               +- Project [city, amount]
-                  +- Filter (status = DELIVERED)
-                     +- FileScan parquet [status,city,amount]
-                        PushedFilters: [EqualTo(status,DELIVERED)]
-```
-~ `Exchange` is a shuffle. `partial_sum` is the map-side combine from Lecture 2.
+== section Partitions, tasks and recovery
 
-== slide Operators you will meet
-| Operator | Meaning |
-| `FileScan` | reads files; shows columns read and pushed filters |
-| `Filter` / `Project` | keep rows / keep or compute columns |
-| `Exchange` | a shuffle |
-| `HashAggregate` | groupBy, often twice: partial then final |
-| `SortMergeJoin` / `BroadcastHashJoin` | the two main join strategies |
-| `Sort` | sorting, often after a range Exchange |
 
-== predict How many Exchanges?
+== slide Where the partitions come from
+| Source | Number of partitions |
+| Reading files | about one per 128 MB of input (`spark.sql.files.maxPartitionBytes`) |
+| After a shuffle | `spark.sql.shuffle.partitions`, default 200 |
+| With AQE on | Spark may merge small shuffle partitions after it sees their sizes |
+| `repartition(n)` | exactly n |
+~ AQE: Adaptive Query Execution, on by default since Spark 3.2.
+
+== mcq q4
+A stage reads 64 files of about 128 MB each. How many tasks does it have?
+opt: about 64
+opt: 200
+opt: 1
+opt: equal to the number of executors
+ans: A | One task per input partition, and about one partition per 128 MB.
+
+== slide Task execution
+1. The driver sends a task: "run stage 2 on partition 17".
+2. An executor core reads partition 17 (from files or from shuffle output).
+3. It runs every narrow step of the stage on that partition in one pass.
+4. It writes shuffle output or the final result, and reports success.
+> A stage finishes only when its slowest task finishes. One huge partition holds up the whole stage.
+
+== mcq q5
+One task in a stage takes 9 minutes; the other 199 take 10 seconds each. How long does the stage take?
+opt: about 9 minutes
+opt: about 10 seconds
+opt: the average of all tasks
+opt: 200 x 10 seconds
+ans: A | A stage ends when its slowest task ends. This is a skew symptom (Lecture 11).
+
+== slide When a task fails
+- Spark retries a failed task, by default up to 4 times (`spark.task.maxFailures`)
+- If an executor dies, its tasks are rerun elsewhere from lineage
+- If shuffle output on the dead executor is needed, Spark reruns the earlier stage tasks that produced it
+- After 4 failures of the same task, the whole job fails and the error is in the task log
+> Failures you see in the UI as retried tasks are normal. Jobs that fail after retries are bugs or resource limits.
+
+== handson 12 Trace two queries
+where: `starter/etl-s04/execution_trace.ipynb`, Spark UI at port 4040 · start in class, finish at home
+1. Run Query A: delivered revenue per city. Note the job id.
+2. In the UI, open the job. Write the number of stages and the tasks in each.
+3. Find the shuffle: write the Shuffle Write size of stage 1 and Shuffle Read of stage 2.
+4. Run Query B: join `order_items` with `products`, revenue per category, sorted. Repeat steps 2 and 3.
+5. Set `spark.sql.shuffle.partitions` to 8 and rerun Query A. What changed?
 ```python
-orders.filter(col("city") == "Pune").select("order_id", "amount").show()
+spark.conf.set("spark.sql.shuffle.partitions", "8")
 ```
-= 0
-A filter and a select are narrow. The plan is FileScan, Filter, Project, with no Exchange. The filter is also pushed into the scan.
-
-== quiz mid 5 2
-
-== qa q1
-In a physical plan, what does `Exchange hashpartitioning(customer_id, 200)` mean?
-opt: The data is written to Parquet
-opt: A shuffle that sends rows with the same customer_id to the same partition, into 200 partitions
-opt: A broadcast of the customer table
-opt: A filter on customer_id
-ans: B | Exchange is a shuffle; hashpartitioning names the key and the partition count.
-
-== qa q2
-Why do two `HashAggregate` operators appear for one `groupBy().sum()`?
-opt: The query is run twice
-opt: The first is a partial sum inside each partition, the second the final sum after the shuffle
-opt: One is for the driver and one for the executor
-opt: It is a bug in Spark
-ans: B | Partial aggregation before the Exchange, final aggregation after it.
-
-== section Predicate pushdown and column pruning
-
-== def Predicate pushdown
-Moving a filter into the file scan so the reader skips data that cannot match, instead of reading everything and filtering later.
-```text
-FileScan parquet [status,city,amount]
-  PushedFilters: [IsNotNull(status), EqualTo(status,DELIVERED)]
-```
-= With Parquet, row groups whose min/max statistics rule out the value are never read.
-
-== def Column pruning
-Reading only the columns the query needs. Columnar formats like Parquet store each column separately, so unused columns are never touched.
-```text
-FileScan parquet [status,city,amount]
-ReadSchema: struct<status:string,city:string,amount:double>
-```
-= 3 of 11 columns read.
-
-== slide CSV against Parquet
-| | CSV | Parquet |
-| Layout | rows, text | columns, binary, compressed |
-| Column pruning | no: every line is read whole | yes |
-| Predicate pushdown | no useful skipping | yes, with min/max per row group |
-| Schema | inferred or given | stored in the file |
-| Size of 50,000 orders | about 4.2 MB | about 1.1 MB |
-~ Lecture 10 measures this on the full history.
-
-== watch
-Pushdown can be blocked. A filter on a computed value, such as `upper(city) == "PUNE"` or a Python UDF, cannot be pushed into the scan. Filter on the raw column when you can.
-
-== predict Pushed or not?
-```python
-orders.filter(year(col("order_ts")) == 2025).explain()
-```
-= Not pushed as a simple filter
-`year(order_ts)` is computed per row, so `PushedFilters` will not show an equality on order_ts. Rewrite as a range: `order_ts >= '2025-01-01' AND order_ts < '2026-01-01'`, which can be pushed.
-
-== handson 16 Find pushdown and pruning in the plan
-where: `starter/etl-s05/dataframes_plans.ipynb`
-1. Write Query 1: all columns of all orders, then `count()`. Run `explain(mode="formatted")`.
-2. Write Query 2: delivered orders in Pune, only `order_id` and `amount`. Explain it.
-3. Compare `ReadSchema` and `PushedFilters` between the two plans.
-4. Run both on the CSV copy (`data/orders_csv/`) and explain again. What is missing?
-5. In the Spark UI SQL tab, compare "files read" and "size of files read" for Query 2 on Parquet and CSV.
-```python
-q2 = (orders.filter((col("status") == "DELIVERED") & (col("city") == "Pune"))
-            .select("order_id", "amount"))
-q2.explain(mode="formatted")
-```
-@ A short note quoting the PushedFilters and ReadSchema lines for Query 2 on Parquet and CSV.
+@ An annotated trace for both queries: jobs, stages, tasks and the shuffle sizes.
 answers: Appendix A2
 
 == checkpoint Checkpoint 1
-? Think | The Parquet plan shows PushedFilters for city, but the scan still read every file. Why can that happen?
-! Pushdown skips row groups whose min/max exclude Pune. If every file has orders from all cities, each row group contains Pune and none can be skipped. Partitioning by city (Lecture 10) fixes that.
+? Think | Query A ran stage 2 with 200 tasks, most of them finishing in a few milliseconds with no data. What does that tell you?
+! There are only 40 cities, so most of the 200 shuffle partitions are empty. The default is too high for this data; AQE or a lower setting fixes it.
 
 == takeaways
-A DataFrame is a typed, partitioned table; DataFrame code and SQL compile to the same plan.
-explain() shows the plan; read it bottom up and look for Exchange (shuffle) and FileScan details.
-Predicate pushdown and column pruning cut the data read, mostly with columnar formats like Parquet.
-Computed expressions and UDFs can block pushdown, so filter on raw columns.
+Transformations are lazy and build a plan; actions run it.
+Each action is a job; each shuffle splits a job into stages; each partition in a stage is a task.
+Narrow steps run together in one pass; wide steps need a shuffle and a new stage.
+Failed tasks are retried from lineage; a stage is as slow as its slowest task.
 
 == statement
-Next lecture: joins, aggregations and *window functions* on the BazaarKart tables.
-
-== quiz end 8 3
-
-== qa q3
-Which plan line shows column pruning?
-opt: `Exchange hashpartitioning(city, 200)`
-opt: `ReadSchema: struct<city:string,amount:double>`
-opt: `HashAggregate(keys=[city])`
-opt: `Sort [revenue DESC]`
-ans: B | ReadSchema lists the only columns the scan reads.
-
-== qa q4
-Which filter is most likely to be pushed into a Parquet scan?
-opt: `upper(col("city")) == "PUNE"`
-opt: `col("amount") > 500`
-opt: a Python UDF `is_big(amount)`
-opt: `year(col("order_ts")) == 2025`
-ans: B | A comparison on a raw column can be pushed. Functions and UDFs on the column usually block it.
-
-== qa q5
-Two queries, one in the DataFrame API and one in Spark SQL, do the same thing. Which is faster?
-opt: SQL, always
-opt: The DataFrame API, always
-opt: Neither: both compile to the same optimised plan
-opt: Whichever was written first
-ans: C | Both go through Catalyst to the same physical plan.
+Next lecture: the DataFrame API, Spark SQL and how to *read a query plan*.
 
 == explore
-+ Learning Spark Ch. 3 | Structured APIs and the four phases of Catalyst, with diagrams.
-+ Spark SQL guide | Reference for every built-in function. Bookmark it for Lecture 6. | https://spark.apache.org/docs/latest/api/sql/index.html
-+ Parquet file format | How row groups, column chunks and statistics are laid out. | https://parquet.apache.org/docs/file-format/
++ Learning Spark Ch. 2 | Spark application concepts and a tour of the Spark UI.
++ Spark UI guide | Every tab of the UI explained with screenshots. | https://spark.apache.org/docs/latest/web-ui.html
++ Adaptive Query Execution | How Spark changes the plan during the run. | https://spark.apache.org/docs/latest/sql-performance-tuning.html
 
 == thanks
-- Finish the hands-on note on PushedFilters and ReadSchema (15 min)
-- Rewrite one filter that blocks pushdown into one that allows it, and show both plans (15 min)
-- Read T2 Ch. 3, the Catalyst section (20 min)
-next: Lecture 6: PySpark transformations for analytics.
+- Graded deliverable: annotated execution trace for Query A and Query B, with screenshots from the UI (40 min)
+- Read T2 Ch. 2, Spark application concepts (20 min)
+next: Lecture 6: DataFrames, Spark SQL and reading a query plan.
 
 == appendix
 
-== slide A1. Reading DataFrames
+
+== slide A1. Narrow and wide, full list
+| Narrow (no shuffle) | Wide (shuffle) |
+| `select`, `withColumn`, `drop` | `groupBy().agg()` |
+| `filter`, `where` | `join` (unless broadcast) |
+| `union` | `orderBy`, `sort` |
+| `coalesce` (to fewer) | `distinct`, `dropDuplicates` |
+| `sample` | `repartition` |
+| map-side functions | window functions with `partitionBy` |
+
+== slide A2. Check values for the trace
+| Item | Query A | Query B |
+| Jobs | 1 | 1 to 2 |
+| Stages | 2 | 3 (2 with broadcast) |
+| Stage 1 tasks | 1 (sample is one file) | 2 |
+| Final stage tasks, default | 200, or fewer with AQE | 200, or fewer with AQE |
+| Final stage tasks, setting 8 | 8 | 8 |
+~ Exact sizes vary by Spark version; the structure should match.
+
+== slide A3. Spark settings from today
 ```python
-spark.read.parquet("data/orders/")
-spark.read.csv("data/orders.csv", header=True, schema=schema)
-spark.read.json("data/clickstream.jsonl")       # one JSON object per line
-spark.read.format("delta").load("lake/orders")  # from Lecture 11
-spark.table("bronze.orders")                    # a registered table
+spark.conf.get("spark.sql.shuffle.partitions")      # '200'
+spark.conf.get("spark.sql.adaptive.enabled")        # 'true'
+spark.conf.get("spark.sql.files.maxPartitionBytes") # '134217728b'
+spark.conf.get("spark.task.maxFailures")            # '4'
 ```
 
-== slide A2. Check values for the hands-on
-| Item | Parquet | CSV |
-| ReadSchema for Query 2 | `order_id, status, city, amount` | all columns parsed |
-| PushedFilters | `IsNotNull(status), IsNotNull(city), EqualTo(status,DELIVERED), EqualTo(city,Pune)` | listed, but no row group skipping |
-| Rows returned | 1,104 | 1,104 |
-
-== slide A3. explain() modes
-| Call | Shows |
-| `explain()` | physical plan only |
-| `explain(True)` | parsed, analysed, optimised and physical |
-| `explain(mode="formatted")` | numbered physical plan with a detail section |
-| `explain(mode="cost")` | optimised plan with size statistics |
-
 === worksheet
-sub: Reading the plan
-starter: Starter files: `starter/etl-s05/`: `dataframes_plans.ipynb`, `data/orders/` (Parquet) and `data/orders_csv/`.
+sub: The annotated execution trace
+starter: Starter files: `starter/etl-s04/`: `execution_trace.ipynb` and `data/` (orders, order_items, products).
 
-## Part 1. SQL to DataFrame
-Write the DataFrame version. The first row is an example.
-| SQL | DataFrame |
-| `SELECT city FROM orders` | `orders.select("city")` |
-| `WHERE amount > 500` | |
-| `GROUP BY city` with `COUNT(*)` | |
-| `ORDER BY amount DESC LIMIT 10` | |
-ex 2 | 1.1 (2 min) Why is `from pyspark.sql.functions import *` risky in a notebook that also uses Python's `sum`?
+## Part 1. Lazy or not
+Write transformation or action. The first row is an example.
+| Line | Transformation or action |
+| `o.filter(o.amount > 500)` | transformation |
+| `o.count()` | |
+| `o.groupBy("city").sum("amount")` | |
+| `o.write.parquet("out/")` | |
+| `o.select("order_id", "city")` | |
+ex 2 | 1.1 (2 min) A notebook calls `count()` five times on the same DataFrame. What does Spark do each time?
 
-## Part 2. Read a plan
-Run `explain(mode="formatted")` on delivered revenue per city, sorted.
-| Operator in the plan | What it does |
-| | |
-| | |
-| | |
-| | |
-ex 2 | 2.1 (2 min) How many Exchange operators are there, and what caused each?
-check | You can point to the partial and the final HashAggregate.
+## Part 2. Query A
+Run Query A and fill the table from the Spark UI.
+| Stage | Tasks | Input or shuffle read | Shuffle write |
+| | | | |
+| | | | |
+ex 2 | 2.1 (3 min) Draw the job as boxes: stages, the shuffle between them, and the operations inside each stage.
+check | Your diagram shows exactly one shuffle for Query A.
 
-## Part 3. Pushdown and pruning
-| Query | Format | ReadSchema | PushedFilters | Size of files read |
-| Query 1 | Parquet | | | |
-| Query 2 | Parquet | | | |
-| Query 2 | CSV | | | |
-ex 3 | 3.1 (4 min) Write the transformation note: what pushdown and pruning did for Query 2 on Parquet, and why CSV did not benefit.
+## Part 3. Query B
+| Stage | Tasks | What it does |
+| | | |
+| | | |
+| | | |
+ex 2 | 3.1 (2 min) Which operation caused each stage boundary?
 
-## Part 4. Unblock a filter
-ex 2 | 4.1 (3 min) Rewrite `year(col("order_ts")) == 2025` so it can be pushed down. Paste the PushedFilters line you got.
+## Part 4. Shuffle partitions
+| Setting | Final stage tasks | Final stage duration |
+| default | | |
+| 8 | | |
+ex 2 | 4.1 (2 min) Why is 200 a poor value for revenue per city on this data?
 
 #### If you finish early
-ex 2 | 4.2 Run `explain(True)` and find one change Catalyst made between the analysed and the optimised plan.
+ex 2 | 4.2 Cache the delivered orders with `d.cache()`, run two actions, and compare the second job's input with the first.
 
 #### Final check
 exlist
-1. The four plans Catalyst produces, in order:
-2. What `Exchange`, `FileScan` and `PushedFilters` tell you:
-3. One filter that blocks pushdown and its rewrite:
+1. The difference between a transformation and an action, with one example each:
+2. What creates a job, a stage and a task:
+3. Why a single slow task makes the whole stage slow:
 
 ## Notes
-- DataFrame code and SQL compile to the same plan through Catalyst.
-- Read physical plans bottom up. `Exchange` is a shuffle.
-- Pushdown moves filters into the scan; pruning reads only needed columns. Both work best on Parquet.
-- Functions on a column and Python UDFs often block pushdown.
+- Transformations are lazy; actions run the plan.
+- One job per action; one new stage per shuffle; one task per partition.
+- Narrow: filter, select, withColumn, union. Wide: groupBy, join, orderBy, distinct, repartition.
+- `spark.sql.shuffle.partitions` (default 200) sets the tasks after a shuffle.

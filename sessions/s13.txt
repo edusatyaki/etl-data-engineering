@@ -1,317 +1,336 @@
-title: Incremental data processing
+title: Working in Databricks
 lecture: 13
-week: 7
 co: CO3
-reading: T1 Ch. 7; R3 Ch. 5
+reading: R3 Ch. 1
 
-== attendance 10
-Open Lab 6 in the workspace: `starter/etl-s13/03_incremental`. The first cell drops three new daily batches into your landing volume.
+== attendance 3
+Sign in to the course Databricks workspace (Free Edition is fine). Import the starter folder:
+```text
+Workspace > Import > URL: <course-repo-url>/starter/etl-s09
+```
+Your instructor shares the workspace link on the LMS.
 
 == homework
-sub: After the mid-semester exam
-[] Graded assignment 2 submitted
-[] Mid-semester exam done
-> The exam question most of you missed was on shuffle stages. We revisit it in the appendix.
+sub: Post-class items from Lecture 12
+[] Graded assignment 1 submitted
+[] R2 Ch. 19
+> One change in your report that did not help: what did the metrics say?
+
+== story coworking | It works on my laptop
+where: Monday, 10 AM · the shared table
+Nandini: Your notebook does not run on my machine.
+Kabir: It works on mine!
+Dev: Which Spark version? Which Java? Which folder?
+Meera: Enough. We are moving to one shared workspace, where someone else looks after the machines.
+> Same Spark you know. Less plumbing.
 
 == statement
-Reprocessing three years of orders to add *one day* is not a pipeline. It is a habit.
+Same Spark. Someone else *runs the cluster* for you.
 
-== slide The full load is getting slower
-| Week | Rows in Silver | Full rebuild time |
-| Week 1 | 50,000 | 40 s |
-| Month 3 | 1.1 crore | 9 min |
-| Year 3 | 13 crore | 1 h 50 min |
-> Each night only about 1.2 lakh orders are new or changed. A full rebuild reads all 13 crore to process them.
+== slide What Databricks adds to Spark
+| You had to do it yourself | Databricks gives you |
+| Install Spark, Java and Python on machines | managed compute, started with a click or an API call |
+| Jupyter notebooks on a laptop | shared notebooks with comments and revision history |
+| Files on local disk | managed tables and volumes on cloud storage |
+| cron or Airflow for schedules | Workflows (Jobs), Lecture 21 |
+| Ad hoc permissions | Unity Catalog, Lecture 21 |
+| Plain Parquet | Delta Lake by default, Lecture 15 |
+~ R3 Ch. 1. Databricks was founded by the people who created Spark.
 
-== section Full and incremental loads
+== real coworking | Rent a desk or build an office?
+Buy land, wiring, furniture = Install Spark and Java yourself
+Walk in and start working = Managed cluster in one click
+Shared rooms and whiteboards = Shared notebooks
+Entry card decides your floor = Unity Catalog permissions
+> You still do your own work. Somebody else fixes the lights.
 
-== slide Two ways to load
+== section Workspace, notebooks, data objects
+
+
+== slide The workspace
+- **Workspace browser**: folders of notebooks, files and Git folders
+- **Catalog Explorer**: catalogs, schemas, tables, volumes
+- **Compute**: clusters and SQL warehouses
+- **Workflows**: scheduled jobs
+- **SQL editor**: queries and dashboards
+> One workspace per team or environment. Our course workspace has a folder per student.
+
+== slide Notebooks in Databricks
+```python
+# cell 1: Python is the default language of this notebook
+orders = spark.read.table("bazaarkart.bronze.orders")
+display(orders.limit(10))
+```
+```sql
+%sql
+SELECT city, COUNT(*) AS orders
+FROM bazaarkart.bronze.orders
+GROUP BY city ORDER BY orders DESC
+```
+- `%sql`, `%python`, `%md`, `%sh` switch the language of one cell
+- `display()` shows a sortable table with a built-in chart
+- `spark` and `dbutils` already exist
+
+== def Three-level namespace
+In Unity Catalog every table is addressed as catalog.schema.table. A catalog groups schemas; a schema (also called a database) groups tables, views and volumes.
+```sql
+SELECT * FROM bazaarkart.silver.orders_clean;
+USE CATALOG bazaarkart;
+USE SCHEMA silver;
+SELECT * FROM orders_clean;
+```
+= Same table both ways.
+
+== slide Data objects
+| Object | What it is | BazaarKart example |
+| Catalog | top level, often one per environment or domain | `bazaarkart` |
+| Schema | a group of related objects | `bronze`, `silver`, `gold` |
+| Managed table | Databricks manages data and metadata | `silver.orders_clean` |
+| External table | data at a path you manage | `bronze.clicks` on S3 |
+| View | a saved query | `gold.v_daily_revenue` |
+| Volume | governed files, any format | `/Volumes/bazaarkart/raw/landing/` |
+
+== mcq q1
+Which object governs non-tabular files with catalog permissions?
+opt: A widget
+opt: A managed table
+opt: A view
+opt: A volume
+ans: D | Volumes hold files under Unity Catalog governance.
+
+== watch
+Dropping a **managed** table deletes its data. Dropping an **external** table deletes only the metadata; the files stay at their path. Know which one you are dropping.
+
+== mcq q2
+You `DROP TABLE bronze.clicks`, an external table. What happens to the files on S3?
+opt: They are converted to Delta
+opt: They are deleted
+opt: They stay; only the table definition is removed
+opt: They move to a trash folder in Databricks
+ans: C | External tables leave the data where it is.
+
+== recap
+? Explain | Why does Databricks use catalog.schema.table instead of just a table name?
+! Many teams share one workspace. The catalog and schema give each table a unique, governed address and let permissions be set at each level.
+? Apply | Write the full name of the clean orders table in the silver schema of the bazaarkart catalog.
+! `bazaarkart.silver.orders_clean`
+
+== section Compute
+
+
+== real autorickshaw | The meter keeps running
+Asking the auto to wait outside all day = All-purpose cluster left on
+Book, ride, pay, done = Job cluster
+"Bhaiya, leave after 20 minutes" = Auto-termination
+Paying for the wait, not the ride = Idle hours on the bill
+> An idle cluster is an auto waiting outside with the meter on.
+
+== slide All-purpose compute against job compute
 <<
-### Full load (snapshot)
-- Read the whole source, replace the target
-- Simple, always correct if the source is correct
-- Cost grows with total history
-- Fine for small dimension tables (2,400 products)
+### All-purpose cluster
+- Started by you for interactive work in notebooks
+- Shared by several users and notebooks
+- Stays up until it auto-terminates after idle minutes
+- Costs more per hour
 ||
-### Incremental load (differential)
-- Read only what is new or changed since last run
-- Cost grows with daily change, not history
-- Needs a way to know what changed
-- Needs care with duplicates, updates and late data
+### Job cluster
+- Created when a scheduled job starts, deleted when it ends
+- Runs one workload, isolated
+- Cheaper per hour
+- What production pipelines use
 >>
+~ There are also serverless compute and SQL warehouses for SQL and BI work.
 
-== slide How do we know what changed?
-| Method | How | Catches deletes? |
-| Timestamp watermark | `WHERE updated_at > last_run_max` | no |
-| New files only | process files not seen before | only if deletes are files |
-| Incrementing id | `WHERE order_id > last_max_id` | no; misses updates too |
-| Change data capture | read the database's change log | yes |
-| Delta change data feed | read row-level changes of a Delta table | yes |
-
-== def Change data capture (CDC)
-Reading the inserts, updates and deletes a source database records in its own log, and replaying them downstream in order.
-```text
-op  order_id  status      updated_at
-I   88121     PLACED      2026-03-04 09:12
-U   88121     SHIPPED     2026-03-04 18:40
-U   88004     DELIVERED   2026-03-04 19:02
-D   87990     -           2026-03-04 20:15
-```
-= Tools such as Debezium read the PostgreSQL or MySQL log and publish these rows, often to Kafka.
-
-== slide High watermark, in code
-```python
-last = (spark.table("bazaarkart.ops.load_state")
-            .filter("table_name = 'orders'").first()["max_updated_at"])
-new = spark.table("bazaarkart.bronze.orders").filter(F.col("updated_at") > F.lit(last))
-# ... process new rows into Silver ...
-new_max = new.agg(F.max("updated_at")).first()[0]
-# save new_max to load_state only after Silver commits
-```
-~ Store the watermark in a table, not in a notebook variable, and update it after the write succeeds.
-
-== watch
-Update the watermark before the write commits and a crash loses data: the next run starts after rows that never reached Silver. Always write data first, then advance the watermark.
-
-== section Applying changes with MERGE
-
-== slide Upsert the day's changes
-```sql sm
-MERGE INTO bazaarkart.silver.orders_clean AS t
-USING (SELECT * FROM changes_today) AS s
-ON t.order_id = s.order_id
-WHEN MATCHED AND s.op = 'D' THEN DELETE
-WHEN MATCHED AND s.updated_at > t.updated_at THEN UPDATE SET *
-WHEN NOT MATCHED AND s.op != 'D' THEN INSERT *;
-```
-- Deletes remove the row
-- Updates apply only if newer than what Silver has
-- New keys insert
-
-== watch
-MERGE fails if more than one source row matches the same target row: "multiple source rows matched". A day of CDC can contain PLACED, SHIPPED and DELIVERED for one order. Deduplicate the source to the latest change per key **before** the MERGE.
-
-== slide Deduplicate the batch first
-```python
-w = Window.partitionBy("order_id").orderBy(F.desc("updated_at"), F.desc("_seq"))
-changes_today = (raw_changes
-    .withColumn("rn", F.row_number().over(w))
-    .filter("rn = 1").drop("rn"))
-```
-~ `_seq` breaks ties when two changes have the same timestamp. Without a tiebreak, the winner is random.
+== slide Choosing a cluster
+| Setting | Meaning | For our labs |
+| Runtime version | Spark, Scala, Python and library versions | latest LTS |
+| Worker type | memory and cores per machine | smallest general purpose |
+| Workers / autoscaling | fixed count or a min to max range | 1 to 2, autoscale |
+| Auto-termination | stop after idle minutes | 20 minutes |
+| Access mode | who can attach and how they are isolated | standard (shared) or dedicated |
 
 == key
-The incremental pattern has three parts: select what changed, reduce it to one row per key, MERGE it with a "newer wins" condition. Each part protects against a different failure.
+Develop on all-purpose compute; run production on job compute. Auto-termination is not optional on a student budget: an idle 4-node cluster left on over a weekend costs more than the whole lab.
 
-== quiz mid 5 2
+== mcq q3
+A nightly pipeline should run on which compute?
+opt: A job cluster created for each run
+opt: The SQL editor
+opt: A laptop
+opt: An all-purpose cluster left running
+ans: A | Job compute is isolated, cheaper and exists only while the job runs.
 
-== qa q1
-A MERGE fails with "multiple source rows matched the same target row". What is the fix?
-opt: Use INSERT instead of MERGE
-opt: Deduplicate the source to one row per key before the MERGE
-opt: Increase shuffle partitions
-opt: Turn off schema enforcement
-ans: B | Each target row may be matched by at most one source row.
-
-== qa q2
-Which change-detection method can see deleted rows?
-opt: Timestamp watermark
-opt: Incrementing id
-opt: Change data capture
-opt: New files only
-ans: C | The database log records deletes as operations.
-
-== section Idempotency, duplicates and late data
-
-== def Idempotent pipeline
-A pipeline that gives the same final result whether a run happens once or many times with the same input. Reruns after a failure are then safe.
+== predict Where does the cost go?
 ```text
-run 1 for 2026-03-04  -> Silver has 49,631 + 1,860 rows
-run 2 for 2026-03-04  -> Silver still has 49,631 + 1,860 rows
+All-purpose cluster, 4 workers, started 10 AM Friday
+Notebook work finished 11 AM
+Auto-termination: disabled
 ```
-= MERGE on a key is idempotent. A plain append is not.
+= 59 idle hours until Monday 9 AM
+A 20-minute auto-termination would have cost 20 minutes of idle time instead.
 
-== slide Append is not idempotent
-| Operation | Run the same batch twice |
-| `mode("append")` | every row twice |
-| `mode("overwrite")` of the whole table | correct, but rewrites all history |
-| Overwrite only that day's partition | correct and cheap |
-| MERGE on the business key | correct |
+== section Running a Spark workload in Databricks
+
+
+== slide Porting the Lecture 9 notebook
+| On your laptop | In Databricks |
+| `SparkSession.builder...getOrCreate()` | delete it: `spark` exists |
+| `spark.read.csv("data/orders.csv")` | `spark.read.table("bazaarkart.bronze.orders")` or a volume path |
+| `df.write.parquet("out/x/")` | `df.write.saveAsTable("bazaarkart.silver.x")` |
+| `df.show()` | `display(df)` |
+| `pip install` in a terminal | `%pip install` in a cell, or cluster libraries |
+
+== mcq q4
+What does `display(df)` do that `df.show()` does not?
+opt: Runs on the driver only
+opt: Shows a sortable table with built-in charts in the notebook
+opt: Caches the DataFrame
+opt: Writes the DataFrame to a table
+ans: B | display is the Databricks notebook renderer.
+
+== slide Files in volumes
 ```python
-(day_df.write.mode("overwrite")
-   .option("replaceWhere", "order_date = '2026-03-04'")
-   .saveAsTable("bazaarkart.silver.orders_daily"))
+dbutils.fs.ls("/Volumes/bazaarkart/raw/landing/orders/")
+raw = (spark.read
+       .option("header", True)
+       .schema(order_schema)
+       .csv("/Volumes/bazaarkart/raw/landing/orders/2026-03-03/"))
+raw.write.mode("append").saveAsTable("bazaarkart.bronze.orders")
 ```
+~ Volumes give files the same catalog permissions as tables. Older workspaces use `dbfs:/` paths, which are being phased out.
 
-== slide Where duplicates come from
-- The source sends the same event twice (a retry after a timeout)
-- The same file is dropped into the landing folder twice
-- A pipeline run fails after writing and is rerun
-- A CDC tool replays from an earlier position after a restart
-> Assume every source will send duplicates eventually. Deduplicate on a business key, never on "the whole row looks the same".
-
-== def Late-arriving data
-Records that arrive after the run for their business date has finished, for example a shipment update for 3 March that lands on 6 March.
-```text
-order 88004  order_date 2026-03-03  arrives 2026-03-06
-```
-= If Gold for 3 March was built on 4 March, it is now wrong.
-
-== slide Handling late data
-| Approach | How |
-| MERGE into Silver by key | late updates land in the right row whatever day they arrive |
-| Reprocess a window of Gold | each run rebuilds Gold for the last N days, not only yesterday |
-| Track affected dates | collect the `order_date` values in today's changes and rebuild only those |
-| Set a cut-off | after N days, corrections go to an adjustments table |
+== slide Organising the work
+- One Git folder per project, linked to GitHub: commit from the workspace
+- Notebooks for exploration; Python files and small notebooks for pipeline steps
+- Parameters with widgets, so one notebook runs for any date
 ```python
-dates = [r.order_date for r in changes_today.select("order_date").distinct().collect()]
-rebuild_gold_for(dates)
+dbutils.widgets.text("run_date", "2026-03-03")
+run_date = dbutils.widgets.get("run_date")
 ```
+> A notebook that only works with the dates typed into its cells cannot be scheduled. Lecture 21 schedules ours.
 
-== predict What happens to Gold?
-```text
-Gold daily_city_revenue is rebuilt only for yesterday each night.
-On 6 March, 120 delivered updates arrive for orders dated 3 March.
-```
-= 3 March stays wrong forever
-Silver is correct after the MERGE, but Gold for 3 March is never rebuilt. Rebuild the affected dates, or a rolling window such as the last 7 days.
+== mcq q5
+Why parameterise the run date with a widget?
+opt: To hide the date from users
+opt: So the notebook runs faster
+opt: Because Databricks forbids hard-coded dates
+opt: So the same notebook can be scheduled for any date without editing code
+ans: D | Parameters make the notebook a reusable, schedulable step.
 
-== handson 22 Make the load incremental
-where: Lab 6 notebook `03_incremental`
-1. Read the three new batches from the landing volume into Bronze (append, with `_ingested_at` and `_source_file`).
-2. Select changes since the watermark in `ops.load_state`.
-3. Deduplicate to the latest change per `order_id`.
-4. MERGE into Silver with delete, newer-wins update and insert. Then advance the watermark.
-5. Rerun step 2 to 4 with the same batch. Compare `COUNT(*)` and a checksum of Silver before and after.
+== watch
+Notebooks make it easy to run cells out of order. A notebook that works only because cell 7 ran before cell 3 will fail as a job. Before you commit, use **Run all** on a fresh cluster.
+
+== handson 12 Port the pipeline to Databricks
+where: course workspace, your folder, notebook `01_port_pipeline` · start in class, finish at home
+1. Start (or attach to) the lab cluster. Check the runtime version and number of workers.
+2. Upload the five BazaarKart files into your volume: `/Volumes/bazaarkart/raw/<your_id>/`.
+3. Read `orders` and `order_items` from the volume with explicit schemas.
+4. Run your Lecture 9 cleaning and `order_lines` code. Save both as tables in your schema.
+5. Open the Spark UI from the cluster page and find the job that wrote `order_lines`.
 ```python
-checksum = spark.table(t).select(F.sum(F.hash(*cols))).first()[0]
+lines.write.mode("overwrite").saveAsTable(f"bazaarkart.{user}.order_lines")
 ```
-@ The second run leaves Silver with the same row count and checksum.
+@ Two tables visible in Catalog Explorer with the same row counts as your laptop run.
 answers: Appendix A2
 
 == checkpoint Checkpoint 1
-? Think | Batch 2 was dropped into landing twice under different file names. Does your pipeline double count?
-! Bronze holds both copies (it keeps everything), but the dedup on `order_id` and the MERGE make Silver correct. If you deduplicated on file name only, you would double count.
+? Think | Your notebook works when you run it, but fails for a classmate with "table not found". Name two likely reasons.
+! The code uses your schema name or a path typed into a cell, or the classmate lacks permission on your schema. Use parameters for names and grant access (Lecture 21).
 
 == takeaways
-Full loads cost history; incremental loads cost only the change, but need a way to detect it.
-Detect change with watermarks, new files or CDC; only CDC sees deletes.
-Reduce each batch to one row per key, then MERGE with a newer-wins condition.
-Idempotent steps make reruns safe; rebuild Gold for the dates late data touched.
+Databricks runs managed Spark with notebooks, catalogs, compute and schedules in one workspace.
+Tables are addressed as catalog.schema.table; managed tables own their data, external tables do not.
+Use all-purpose compute for development and job compute for production; always set auto-termination.
+Port code by removing session setup, reading tables or volumes, and writing with saveAsTable.
 
 == statement
-Next lecture: running this every night by itself. *Databricks Workflows and governance*.
-
-== quiz end 8 3
-
-== qa q3
-A job appends the day's orders to Silver. It fails after writing and is rerun. What is the result?
-opt: Correct: Delta prevents duplicates
-opt: That day's orders appear twice
-opt: The rerun fails
-opt: The first write is rolled back automatically
-ans: B | The first append committed. Append is not idempotent; use MERGE or replaceWhere.
-
-== qa q4
-When should the watermark be advanced?
-opt: Before reading new data
-opt: After the Silver write has committed
-opt: At the start of the next run
-opt: Never: recompute it each time from Bronze
-ans: B | Advancing first risks skipping rows that never reached Silver.
-
-== qa q5
-Which design best handles shipment updates that arrive up to 5 days late?
-opt: Rebuild Gold only for yesterday
-opt: MERGE Silver by key and rebuild Gold for the dates in the day's changes
-opt: Drop late records
-opt: Append late records to Gold
-ans: B | Silver is fixed by key; Gold is rebuilt for every affected date.
+Next lecture: how the data should be *laid out on storage* for fast queries.
 
 == explore
-+ Fundamentals of Data Engineering Ch. 7 | Ingestion: snapshot or differential extraction, CDC and its trade-offs.
-+ DE Associate Study Guide Ch. 5 | Processing incremental data: Auto Loader and streaming tables on Databricks.
-+ Delta change data feed | Read row-level changes from a Delta table for the next layer. | https://docs.delta.io/latest/delta-change-data-feed.html
++ Databricks Certified DE Associate Study Guide Ch. 1 | Workspace, clusters, notebooks and Git folders, with exam-style questions.
++ Databricks Academy: Get Started with Data Engineering | Free self-paced course on the same workspace. | https://www.databricks.com/learn/training
++ Databricks Free Edition | Sign up to practise outside the course workspace. | https://www.databricks.com/learn/free-edition
 
 == thanks
-- Rerun-safety test: same batch run twice, identical row count and checksum, with screenshots (20 min)
-- Add late-data handling: rebuild Gold for affected dates (20 min)
-- Read R3 Ch. 5 (25 min)
-next: Lecture 14: Databricks Workflows and governance. We schedule Lab 6.
+- Finish the port: two tables in your schema, row counts checked (20 min)
+- Link your workspace folder to your GitHub repo and push (10 min)
+- Read R3 Ch. 1 (25 min)
+next: Lecture 14: Lakehouse storage design.
 
 == appendix
 
-== slide A1. Exam revisit: counting stages
-```python
-orders.join(customers, "customer_id")   # shuffle 1 (both sides) unless broadcast
-      .groupBy("tier").sum("amount")    # shuffle 2
-      .orderBy("sum(amount)")           # shuffle 3
-```
-~ Three shuffles gives up to four stages; broadcasting customers removes one shuffle.
 
-== slide A2. Check values for Lab 6
+== slide A1. dbutils you will use
+```python
+dbutils.fs.ls(path)                 # list files
+dbutils.fs.cp(src, dst, recurse=True)
+dbutils.fs.rm(path, recurse=True)   # careful
+dbutils.widgets.text("name", "default")
+dbutils.widgets.get("name")
+dbutils.notebook.run("child_nb", 600, {"run_date": "2026-03-03"})
+```
+
+== slide A2. Check values for the hands-on
 | Item | Value |
-| Rows in the three batches | 3,950 |
-| After dedup to latest per order | 3,418 |
-| MERGE: inserted / updated / deleted | 1,860 / 1,512 / 46 |
-| Silver rows after | 51,445 |
-| Silver rows after the rerun | 51,445, same checksum |
+| `bronze` orders rows | 50,000 |
+| `orders_clean` rows | 49,631 |
+| `order_lines` rows | 1,37,380 |
+| Jobs for the `order_lines` write | 1 to 3 depending on AQE |
 
-== slide A3. Auto Loader, the Databricks shortcut
-```python
-(spark.readStream.format("cloudFiles")
-   .option("cloudFiles.format", "csv")
-   .schema(order_schema)
-   .load("/Volumes/bazaarkart/raw/landing/orders/")
-   .writeStream
-   .option("checkpointLocation", "/Volumes/bazaarkart/ops/chk/orders_bronze")
-   .trigger(availableNow=True)
-   .toTable("bazaarkart.bronze.orders"))
-```
-~ Tracks which files it has processed in the checkpoint, so each file is loaded once.
+== slide A3. Laptop to Databricks cheat sheet
+| Laptop | Databricks |
+| `pyspark` shell | notebook attached to a cluster |
+| `localhost:4040` | Spark UI link on the cluster page |
+| `spark-submit job.py` | a job task of type Python script |
+| local folder | volume or table |
+| `git commit` in a terminal | Git folder, Commit and push |
 
 === worksheet
-sub: The rerun-safe incremental load
-starter: Starter: Lab 6 notebook `starter/etl-s13/03_incremental`, your landing volume and `ops.load_state`.
+sub: The pipeline on Databricks
+starter: Starter: course workspace, folder `starter/etl-s09/`, and your volume `/Volumes/bazaarkart/raw/<your_id>/`.
 
-## Part 1. Full or incremental
-| Table | Rows | Change per day | Full or incremental | Why |
-| products | 2,400 | a few | full | small, cheap to replace |
-| orders | 13 crore after 3 years | 1.2 lakh | | |
-| customers | 21 lakh | 3,000 | | |
-ex 2 | 1.1 (2 min) Why can a timestamp watermark not detect a deleted order?
+## Part 1. Find your way around
+Fill the table from the workspace.
+| Item | Where you found it | Value |
+| Runtime version of the lab cluster | Compute | |
+| Auto-termination minutes | | |
+| Number of workers or the autoscale range | | |
+| Schemas in the `bazaarkart` catalog | Catalog Explorer | |
+ex 2 | 1.1 (2 min) One difference between all-purpose and job compute that matters for cost:
 
-## Part 2. Build the load
-| Step | Rows |
-| New batch rows in Bronze | |
-| Changes since watermark | |
-| After dedup to latest per key | |
-| MERGE inserted | |
-| MERGE updated | |
-| MERGE deleted | |
-ex 2 | 2.1 (2 min) Why must the dedup happen before the MERGE? Quote the error you get without it.
+## Part 2. Data objects
+| Object | Managed or external, table or view or volume |
+| `bazaarkart.bronze.orders` | |
+| `bazaarkart.bronze.clicks` | |
+| `/Volumes/bazaarkart/raw/landing` | |
+| `bazaarkart.gold.v_daily_revenue` | |
+ex 2 | 2.1 (2 min) What happens to the data when each of the first two is dropped?
 
-## Part 3. Rerun-safety test
-| | Row count | Checksum |
-| Silver after run 1 | | |
-| Silver after run 2 (same batch) | | |
-check | Both rows are identical.
-ex 2 | 3.1 (2 min) Replace the MERGE with an append and repeat the test. What changes?
+## Part 3. Port the pipeline
+| Laptop line | Databricks line you wrote |
+| `SparkSession.builder.getOrCreate()` | |
+| `spark.read.csv("data/orders.csv", ...)` | |
+| `lines.write.parquet("out/order_lines/")` | |
+| Table | Rows on laptop | Rows in Databricks |
+| `orders_clean` | | |
+| `order_lines` | | |
+check | Both tables are visible in Catalog Explorer under your schema.
 
-## Part 4. Late data
-ex 3 | 4.1 (4 min) Batch 3 contains updates for orders dated 3 March. Write the code that finds the affected dates and rebuilds Gold only for them.
+## Part 4. Make it schedulable
+ex 2 | 4.1 (3 min) Add a `run_date` widget and use it to read one day's folder. Paste the two lines.
+ex 2 | 4.2 (2 min) Run all on a fresh cluster. Did it work first time? If not, what was out of order?
 
 #### If you finish early
-ex 2 | 4.2 Rewrite Bronze ingestion with Auto Loader (`availableNow`). Drop the same file twice. How many times is it loaded?
+ex 2 | 4.3 Open the Spark UI for the `order_lines` write. Compare the stage count with your laptop trace from Lecture 5.
 
 #### Final check
 exlist
-1. The three parts of the incremental pattern and what each protects against:
-2. What makes a step idempotent, with one example that is and one that is not:
-3. How your pipeline handles a late update for an earlier date:
+1. The three levels of a table name and what each groups:
+2. Managed against external table, in one sentence each:
+3. Two changes you made to port the notebook from a laptop:
 
 ## Notes
-- Detect change: watermark, new files, incrementing id, CDC (only CDC sees deletes).
-- Deduplicate each batch to one row per key before MERGE.
-- Advance the watermark only after the target write commits.
-- Append is not idempotent; MERGE on a key and `replaceWhere` overwrites are.
+- Tables: `catalog.schema.table`. Volumes: `/Volumes/catalog/schema/volume/path`.
+- Managed tables own their data; external tables point at a path you own.
+- All-purpose compute for development; job compute for production; always set auto-termination.
+- In notebooks: `spark`, `dbutils` and `display` already exist.

@@ -1,306 +1,241 @@
-title: Airflow fundamentals and DAG design
+title: Medallion architecture: Bronze, Silver and Gold
 lecture: 17
-week: 9
-co: CO4
-reading: T4 Ch. 1 and 2
+co: CO3
+reading: T3 Ch. 9; T1 Ch. 8
 
-== attendance 10
-Start Airflow locally (Docker or `airflow standalone`) and open the UI:
-```bash
-cd etl-course/starter/etl-s17
-docker compose up -d        # or: airflow standalone
-open http://localhost:8080
+== attendance 3
+Open your Lab 5 notebook `02_medallion`. Check that `bronze.orders` and `silver.orders_clean` exist in your schema:
+```sql
+SHOW TABLES IN bazaarkart.<your_schema>;
 ```
 
 == homework
 sub: Post-class items from Lecture 16
-[] Lab 7: architecture diagram, S3 layout, IAM policy
-[] Lifecycle rule on landing
-[] T1 Ch. 10
-> Show of hands: whose policy had `s3:*`? We fixed it. Now, who runs the pipeline at 2 AM?
+[] Lab 5 part 1: Bronze and Silver orders, enforcement error, MERGE
+[] Graded assignment 2 started
+[] T3 Ch. 3
+> How many rows did your MERGE update? If it was not 2,214, check your join key.
+
+== story meeting | Four teams, four revenue numbers
+where: Monthly review · CEO in the room
+Farah: Revenue is 4.1 crore.
+Arjun: My sheet says 4.9.
+Nandini: I have 3.8, after returns.
+Meera: Everyone read a different table. We need layers, and one place that is allowed to answer.
+> Three layers, three levels of trust.
 
 == statement
-Spark *processes* the data. Airflow decides *when, in what order, and what happens if it fails*.
+Not every table is for everyone. *Layers* say how much you can trust what is in them.
 
-== slide The cron problem
-BazaarKart's first pipeline was three cron lines on one server:
-```bash
-0 1 * * *  python download_orders.py
-30 1 * * * spark-submit build_silver.py
-0 3 * * *  spark-submit build_gold.py
-```
-- One night download took 50 minutes; Silver started on half the files
-- Gold failed on a Sunday; nobody knew until Monday's meeting
-- Rerunning last Tuesday meant editing dates by hand in three scripts
-> Orchestration solves ordering, failure, visibility and reruns. That is Airflow's whole job.
+== section Bronze, Silver and Gold
 
-== section DAGs, tasks, operators
 
-== def DAG
-A directed acyclic graph: a set of tasks with dependencies that say which must finish before which, with no cycles. In Airflow a DAG is a Python file that also defines a schedule.
+== real cotton | From the cotton field to your shirt
+Raw cotton, seeds and all = Bronze: exactly as it arrived
+Clean, even yarn = Silver: cleaned and deduplicated
+A shirt in your size = Gold: made for one use
+Shirt does not fit? Go back to the yarn = Rebuild Gold from Silver
+> Nobody wears raw cotton. Nobody throws it away either.
+
+== slide The medallion layers
+stack: Gold::business-ready aggregates for one purpose | Silver::cleaned · conformed · deduplicated · joined | Bronze::raw data as it arrived · plus load metadata
+flow: Sources > Bronze > Silver > Gold > BI · ML · apps
+~ T3 Ch. 9. The names come from Databricks; the idea (raw, staged, curated) is older.
+
+== slide What each layer promises
+| | Bronze | Silver | Gold |
+| Content | exactly what the source sent | clean, typed, deduplicated records | aggregates and features for a use case |
+| Grain | as the source | one row per business entity or event | one row per reporting unit (day, city) |
+| Schema | loose, source columns plus metadata | enforced, documented | stable, agreed with consumers |
+| Who reads it | data engineers | engineers, analysts, data scientists | dashboards, reports, models |
+| Rebuildable from | the source (sometimes not at all) | Bronze | Silver |
+
+== mcq q1
+Which layer should keep every record exactly as the source sent it?
+opt: Bronze
+opt: Gold
+opt: Silver
+opt: None of them
+ans: A | Bronze is the complete raw record, with load metadata.
+
+== def Bronze layer
+The landing zone in table form: source data stored with minimal change, plus columns that say where and when it came from. Nothing is dropped.
 ```python
-from airflow.sdk import dag
-import pendulum
-@dag(schedule="@daily", start_date=pendulum.datetime(2026, 3, 1, tz="Asia/Kolkata"), catchup=False)
-def bazaarkart_daily():
-    ...
-bazaarkart_daily()
+(raw.withColumn("_ingested_at", F.current_timestamp())
+    .withColumn("_source_file", F.col("_metadata.file_path"))
+    .write.mode("append").saveAsTable("bazaarkart.bronze.orders"))
 ```
-= Airflow 3 syntax. Older tutorials import `DAG` from `airflow` and use a `with DAG(...)` block; the idea is the same.
+= If the cleaning logic was wrong, you rebuild Silver from Bronze. If Bronze was wrong, you may have lost the data for good.
 
-== slide Tasks and operators
-| Term | Meaning |
-| Operator | a template for one kind of work: run bash, run Python, call an API |
-| Task | an operator used once in a DAG, with a `task_id` |
-| Task instance | one run of a task for one DAG run (one date) |
-| Dependency | `a >> b`: b runs after a succeeds |
-| DAG run | one execution of the whole DAG for one logical date |
+== slide Silver: the work of cleaning
+- Cast types and parse timestamps
+- Deduplicate on the business key (`order_id`), keeping the latest version
+- Standardise values: cities, payment methods, statuses
+- Drop or quarantine records that fail rules (test orders, negative amounts)
+- Join reference data: product category, customer tier
+> Silver is where most of the engineering effort goes, and where most quality checks live (Lecture 28).
 
-== slide A first DAG
-```python sm
-from airflow.sdk import dag, task
-from airflow.providers.standard.operators.bash import BashOperator
-import pendulum
+== mcq q2
+Where do we remove duplicate orders?
+opt: In the dashboard
+opt: In Bronze
+opt: On the way from Bronze to Silver
+opt: We never remove them
+ans: C | Bronze keeps everything. Silver has one clean row per order.
 
-@dag(schedule="0 2 * * *", start_date=pendulum.datetime(2026, 3, 1, tz="Asia/Kolkata"),
-     catchup=False, tags=["bazaarkart"])
-def bazaarkart_daily():
-    download = BashOperator(task_id="download_orders",
-                            bash_command="python /opt/etl/download.py --date {{ ds }}")
-
-    @task
-    def count_rows(ds=None):
-        import pandas as pd
-        return len(pd.read_json(f"/data/landing/orders/{ds}.json", lines=True))
-
-    @task
-    def report(n: int):
-        print(f"{n} orders landed")
-
-    download >> report(count_rows())
-
-bazaarkart_daily()
-```
-
-== slide Reading the DAG
-flow: download_orders > count_rows > report
-- `{{ ds }}` is a template: the logical date as `YYYY-MM-DD`, filled in at run time
-- `@task` turns a Python function into a task; returning a value passes it to the next task (XCom)
-- `download >> report(count_rows())` sets the order
-> XCom is for small values such as a row count or a file path, never for DataFrames.
-
-== watch
-Code at the top level of a DAG file runs every time the DAG processor parses the file, every 30 seconds or so. A database query or a big import there slows every DAG. Put work inside tasks.
-
-== recap
-? Explain | What is the difference between a task and a task instance?
-! A task is the definition in the DAG (download_orders). A task instance is one run of it for one DAG run, for example download_orders for 2026-03-03.
-? Apply | Make `build_silver` run after both `download_orders` and `download_items`.
-! `[download_orders, download_items] >> build_silver`
-
-== section The scheduler and workers
-
-== slide Airflow's components
-flow: DAG files > DAG processor::parses files > Metadata DB::state of every run > Scheduler::decides what runs > Executor > Workers::run tasks
-| Component | Job |
-| DAG processor | parses DAG files and stores their structure |
-| Scheduler | creates DAG runs on schedule and queues task instances whose dependencies are met |
-| Executor and workers | run the queued tasks (locally, on Celery workers, or Kubernetes pods) |
-| API server and UI | shows DAGs, runs, logs; lets you trigger and clear tasks |
-| Metadata database | every DAG run and task instance state |
-
-== slide Task instance states
-| State | Meaning |
-| scheduled / queued | dependencies met, waiting for a worker |
-| running | a worker is executing it |
-| success | finished without error |
-| failed | raised an error after all retries |
-| up_for_retry | failed, will retry after the delay |
-| upstream_failed | skipped because a task it depends on failed |
-| skipped | not run because of branching |
-
-== def Logical date
-The date a DAG run is for, not the time it runs. A daily run that covers 3 March starts after 3 March ends, early on 4 March. `{{ ds }}` gives the logical date.
-```text
-schedule: 0 2 * * *  (02:00 daily)
-run for data interval 2026-03-03 02:00 to 2026-03-04 02:00
-starts at 2026-03-04 02:00
-```
-= Use the logical date or data interval in queries, never `datetime.now()`.
-
-== predict What date does the task process?
-```python
-BashOperator(task_id="t", bash_command="python job.py --date $(date +%F)")
-# the run for 3 March is cleared and rerun on 10 March
-```
-= 10 March
-`date +%F` is the clock time of the rerun. Rerunning an old date processes the wrong day. Use `{{ ds }}` so a rerun of 3 March processes 3 March.
-
-== quiz mid 5 2
-
-== qa q1
-Which component decides that a task instance is ready to run?
-opt: The UI
-opt: The scheduler
-opt: The worker
-opt: The DAG file
-ans: B | The scheduler checks dependencies and queues tasks.
-
-== qa q2
-Why use `{{ ds }}` instead of today's date inside a task?
-opt: It is shorter
-opt: So a rerun of an old DAG run processes the date it was for
-opt: Airflow forbids datetime
-opt: It is faster
-ans: B | The logical date stays fixed for that run, whenever it executes.
-
-== section Orchestration against processing
-
-== slide Who does what
-| Airflow does | Airflow does not |
-| start the Spark or Databricks job for 3 March | hold or transform the data |
-| wait for it, read its status | run joins on millions of rows in a worker |
-| retry on failure, alert | replace Spark |
-| run tasks in dependency order | store data between tasks |
-| keep history of every run | |
-> Airflow workers are small machines. A `@task` that loads 40 GB into pandas will kill the worker and every other task on it.
+== slide Gold: built for a question
+| Gold table | Grain | Consumer |
+| `gold.daily_city_revenue` | date, city | finance dashboard |
+| `gold.category_sales_weekly` | week, category | category managers |
+| `gold.customer_features` | customer | returns model |
+| `gold.diwali_live` | 5-minute window, city | marketing live view |
+> Many small, clear Gold tables beat one giant table that tries to answer everything.
 
 == key
-Keep orchestration and processing separate. Airflow triggers and watches; Spark, Databricks and SQL engines do the heavy work. Then you can change one without rewriting the other.
+Each layer is a contract about trust. Bronze promises completeness, Silver promises correctness at the record level, Gold promises meaning for one use. Write the rules down; that is assignment 2.
 
-== slide Designing a good DAG
-- One DAG per pipeline and schedule; one task per meaningful, rerunnable step
-- Tasks small enough that a failure is easy to locate, large enough not to create hundreds of tasks
-- Every task idempotent, parameterised by the logical date
-- No data passed through XCom, only references (paths, table names, row counts)
-- Names that say what the task does: `build_silver_orders`, not `task_3`
+== watch
+Do not let dashboards read Bronze or Silver directly "just this once". The day the cleaning rule changes, the dashboard breaks or shows numbers nobody agreed on. Consumers read Gold, or a Silver table that is explicitly published.
 
-== handson 22 Your first daily ingestion DAG
-where: `starter/etl-s17/dags/bazaarkart_ingest.py`, Airflow UI
-1. Complete the DAG: `download_orders` (BashOperator) then `count_rows` and `report` (`@task`).
-2. Use `{{ ds }}` so it downloads `orders/{{ ds }}.json` from the sample server.
-3. Drop the file in `dags/` and find it in the UI. Fix any import error the UI shows.
-4. Trigger it for 2026-03-03. Open each task's log.
-5. Add `download_items` that runs in parallel with `download_orders`, both before `count_rows`.
-@ A green DAG run in the graph view with four tasks and the row count in the report log.
-answers: Appendix A2
+== mcq q3
+The CEO's dashboard should read from...
+opt: Kabir's laptop
+opt: Gold
+opt: Bronze
+opt: Landing files
+ans: B | Gold tables have an agreed definition. That is why everyone gets the same number.
 
-== checkpoint Checkpoint 1
-? Think | Your `count_rows` task returned a pandas DataFrame through XCom and the run failed. Why?
-! XCom values are stored in the metadata database and must be small and serialisable. Pass a path or a number, and let the next task read the file itself.
+== recap
+? Explain | Why does Bronze keep records that are obviously bad, such as test orders?
+! Bronze is the complete record of what arrived. If a rule is wrong (a real customer flagged as test), you can rebuild Silver from Bronze. Filtering at Bronze loses that ability.
+? Apply | Which layer should the finance dashboard's revenue by city come from?
+! Gold: a table such as `gold.daily_city_revenue` with an agreed definition of revenue.
 
-== takeaways
-Airflow runs DAGs: tasks with dependencies, on a schedule, with full run history.
-The DAG processor parses files, the scheduler queues ready tasks, workers run them, the database keeps state.
-Use the logical date (`ds`, data interval) in every task so reruns process the right day.
-Airflow orchestrates; Spark and Databricks process. Keep heavy work out of Airflow workers.
+== section Moving and validating data between layers
 
-== statement
-Next lecture: making DAGs *reliable*. Schedules, retries, backfills, idempotent tasks.
 
-== quiz end 8 3
+== real mailsort | What the post office does with a bad address
+Letter with a clear PIN code = Row that passes the rules
+Address cannot be read = Row that fails a rule
+Kept aside with a note, not burned = Quarantine table with _reason
+Corrected and sent again = Fixed and replayed
+> A lost letter is a complaint. A quarantined letter is a to-do item.
 
-== qa q3
-What does `upstream_failed` mean for a task?
-opt: It failed twice
-opt: It did not run because a task it depends on failed
-opt: It is waiting for a worker
-opt: It was skipped by a branch
-ans: B | Downstream tasks do not run on top of a failure.
-
-== qa q4
-Which belongs in an Airflow task?
-opt: Loading 40 GB into pandas to join it
-opt: Triggering a Databricks job and waiting for it to finish
-opt: Holding a DataFrame in XCom
-opt: A top-level database query in the DAG file
-ans: B | Airflow triggers and monitors heavy work; it does not do it.
-
-== qa q5
-A daily DAG with schedule `0 2 * * *` has a run for logical date 2026-03-03. When does it start?
-opt: 2026-03-03 00:00
-opt: 2026-03-03 02:00
-opt: 2026-03-04 02:00, after the interval ends
-opt: Whenever the user triggers it
-ans: C | A run starts at the end of its data interval.
-
-== explore
-+ Data Pipelines with Apache Airflow Ch. 1 and 2 | Meet Airflow, and the anatomy of a DAG, revised for Airflow 3.
-+ Airflow core concepts | DAGs, tasks, operators, XComs and the architecture diagram. | https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/index.html
-+ Data Engineering Zoomcamp, orchestration module | Another walk-through of a daily ingestion pipeline. | https://github.com/DataTalksClub/data-engineering-zoomcamp
-
-== thanks
-- Finish the DAG with parallel downloads (20 min)
-- Start Graded assignment 3: DAG with backfill and recovered failure, due end of Week 9
-- Read T4 Ch. 2 (25 min)
-next: Lecture 18: building reliable Airflow workflows.
-
-== appendix
-
-== slide A1. Template variables
-| Variable | Value for the run of 3 March |
-| `{{ ds }}` | `2026-03-03` |
-| `{{ ds_nodash }}` | `20260303` |
-| `{{ data_interval_start }}` | `2026-03-03T02:00:00+05:30` |
-| `{{ data_interval_end }}` | `2026-03-04T02:00:00+05:30` |
-| `{{ dag_run.run_id }}` | `scheduled__2026-03-03T...` |
-
-== slide A2. Check values for the hands-on
-| Item | Value |
-| Tasks in the final DAG | 4 |
-| Rows for 2026-03-03 | 7,143 |
-| Graph | download_orders and download_items in parallel, then count_rows, then report |
-
-== slide A3. CLI you will use
-```bash
-airflow dags list
-airflow dags test bazaarkart_ingest 2026-03-03     # run once, no scheduler
-airflow tasks test bazaarkart_ingest count_rows 2026-03-03
-airflow dags trigger bazaarkart_ingest --logical-date 2026-03-03
+== slide Bronze to Silver, as code
+```python sm
+w = Window.partitionBy("order_id").orderBy(F.desc("_ingested_at"))
+silver = (spark.table("bazaarkart.bronze.orders")
+  .withColumn("rn", F.row_number().over(w)).filter("rn = 1").drop("rn")
+  .filter(F.col("customer_id") != 0)
+  .withColumn("city", F.initcap(F.trim("city")))
+  .withColumn("amount", F.col("amount").cast("double"))
+  .withColumn("order_date", F.to_date("order_ts")))
 ```
 
+== slide Validation rules at the boundary
+| Rule | Type | Action on failure |
+| `order_id` not null and unique | key | quarantine the row |
+| `amount` between 1 and 5,00,000 | validity | quarantine |
+| `status` in the allowed set | validity | quarantine |
+| `order_ts` not in the future | validity | quarantine |
+| Row count today within 30 percent of last 7-day average | volume | stop the pipeline, alert |
+~ Row rules decide what happens to one record. Table rules decide whether the whole batch may continue.
+
+== def Quarantine table
+A table that holds records which failed validation, with the reason, so they are not lost and can be fixed and replayed.
+```python
+rules = (F.col("order_id").isNotNull() & F.col("amount").between(1, 500000)
+         & F.col("status").isin(STATUSES))
+good = silver_candidates.filter(rules)
+bad  = silver_candidates.filter(~rules).withColumn("_reason", reason_expr)
+bad.write.mode("append").saveAsTable("bazaarkart.silver.orders_quarantine")
+```
+= Nothing disappears silently.
+
+== mcq q4
+A rule rejects orders with amount above 5 lakh. What should happen to those rows?
+opt: Move them to Gold
+opt: Delete them
+opt: Write them to a quarantine table with the reason
+opt: Keep them in Silver anyway
+ans: C | Quarantine keeps them visible and replayable without polluting Silver.
+
+== watch
+`filter(~rules)` misses rows where a rule evaluates to null, for example `amount` null in `between`. Neither `good` nor `bad` gets them. Wrap rules with `F.coalesce(rule, F.lit(False))` so null counts as a failure.
+
+== predict Do the counts add up?
+```text
+silver_candidates:   49,940
+good (passed rules): 49,631
+bad (quarantine):       262
+```
+= No: 47 rows are missing
+49,631 + 262 = 49,893. The 47 rows had a null in a rule, so they matched neither filter. The coalesce fix sends them to quarantine.
+
+== mcq q5
+Why do rows sometimes vanish between `filter(rules)` and `filter(~rules)`?
+opt: Quarantine tables have a row limit
+opt: The filters run on different executors
+opt: Spark drops duplicates
+opt: Rules that evaluate to null are neither true nor false, so both filters exclude the row
+ans: D | Null in a boolean expression is excluded by filter; coalesce it to false.
+
+== handson 8 Worksheet sprint
+where: today's worksheet, on paper, in pairs
+1. Which layer
+2. Rules
+3. Counts
+@ Every table filled, and one answer you can explain to the next pair.
+
+== takeaways
+Bronze keeps everything as it arrived; Silver holds clean, deduplicated records; Gold answers specific questions.
+Validate at the boundary into Silver with row rules and table rules, and quarantine failures instead of dropping them.
+
+== explore
++ Delta Lake: The Definitive Guide Ch. 9 | Architecting your lakehouse: the medallion architecture in depth.
++ Fundamentals of Data Engineering Ch. 8 | Queries, modelling and transformation: grain, facts, dimensions.
+
+== thanks
+- Write the row rules for Silver and what happens when each fails (20 min)
+- Check that good plus quarantined equals the candidates (15 min)
+next: Lecture 18: Designing Gold tables, and mid-semester review.
+
 === worksheet
-sub: The daily ingestion DAG
-starter: Starter files: `starter/etl-s17/`: `docker-compose.yaml`, `dags/bazaarkart_ingest.py` (to complete).
+sub: The medallion for BazaarKart orders
+starter: Starter: workspace notebook `02_medallion` (Lab 5) and your Bronze and Silver tables from Lecture 16.
 
-## Part 1. Vocabulary
-| Term | Meaning in one line | BazaarKart example |
-| DAG | | |
-| Operator | | |
-| Task instance | | |
-| Logical date | | |
-ex 2 | 1.1 (2 min) Two problems the cron version had that Airflow solves:
+## Part 1. Which layer
+| Table or rule | Layer |
+| Raw orders with `_ingested_at` and `_source_file` | Bronze |
+| Orders deduplicated on `order_id` | |
+| Revenue per city per day for finance | |
+| Order lines joined with product category | |
+| Customer features for the returns model | |
+ex 2 | 1.1 (2 min) Why must Bronze keep test orders?
 
-## Part 2. Components
-Match each to its job: DAG processor, scheduler, worker, metadata database, UI.
-| Job | Component |
-| Stores the state of every task instance | |
-| Parses DAG files | |
-| Queues tasks whose dependencies succeeded | |
-| Executes the bash command | |
+## Part 2. Rules
+Write each rule as a PySpark expression. The first row is an example.
+| Rule | Expression |
+| order_id present | `F.col("order_id").isNotNull()` |
+| amount between 1 and 5,00,000 | |
+| status in the allowed set | |
+| order_ts not in the future | |
 
-## Part 3. Build and run
-| Task | Operator | State after the run | Log line you checked |
-| download_orders | | | |
-| download_items | | | |
-| count_rows | | | |
-| report | | | |
-check | The graph view shows the two downloads in parallel and all four tasks green.
-
-## Part 4. Dates
-ex 2 | 4.1 (2 min) Replace `--date {{ ds }}` with `--date $(date +%F)` and clear the 3 March run. What date does it process, and why is that a bug?
-
-#### If you finish early
-ex 2 | 4.2 Run `airflow dags test bazaarkart_ingest 2026-03-02`. What is different from triggering it in the UI?
+## Part 3. Counts
+| Item | Count |
+| Silver candidates | |
+| Good rows | |
+| Quarantined rows | |
+| Good plus quarantined | |
+check | Good plus quarantined equals the candidates.
+ex 2 | 3.1 (2 min) The most common `_reason` in your quarantine table, and an example row:
 
 #### Final check
 exlist
-1. What Airflow does and what it does not do in this pipeline:
-2. Why every task uses the logical date:
-3. What may and may not be passed through XCom:
+1. What Bronze, Silver and Gold each promise:
+2. Why failed records go to quarantine instead of being dropped:
 
 ## Notes
-- A DAG is tasks plus dependencies plus a schedule. `a >> b` means b after a.
-- A daily run for date D starts when the interval ends, at the start of D+1.
-- `{{ ds }}` is the logical date. Never use the wall clock in a task.
-- Airflow triggers and watches heavy work; workers are not for big data.
+- Bronze: raw plus metadata. Silver: clean, typed, deduplicated, conformed. Gold: purpose-built aggregates.
+- Row rules route records; table rules stop the batch.
+- Coalesce rule expressions so null counts as a failure.

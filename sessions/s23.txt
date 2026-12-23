@@ -1,295 +1,318 @@
-title: Capstone: build the data pipeline
+title: AWS S3, data layout and access
 lecture: 23
-week: 12
-co: CO6
-reading: T1 Ch. 3
+co: CO4
+reading: T1 Ch. 10; O1 Amazon S3 User Guide
 
-== attendance 10
-Open your capstone repository and run the pipeline end to end once, before we start:
+== attendance 3
+Install and configure the AWS CLI with the course profile, then check it works:
 ```bash
-cd capstone
-airflow dags test capstone_daily 2026-03-01
+aws --version
+aws sts get-caller-identity --profile etl-course
 ```
-Note the result: success, or the first failing task.
 
 == homework
 sub: Post-class items from Lecture 22
-[] Capstone proposal: use case, data sources, architecture (one page)
-[] R4 Ch. 4
-[] Lab 10 Kafka table complete
-> Today is a studio. You build; the instructor and TAs walk the room with the rubric.
+[] Architecture diagram with prefixes and credentials
+[] T1 Ch. 4
+> Which of you put landing and lake in separate buckets? Today we write the policy that makes that split matter.
+
+== story codelaptop | s3:* on everything
+where: Code review · pull request 212
+Kabir: My policy works now! I gave the job s3:* on all buckets.
+Dev: So your little job can delete my app's backups?
+Kabir: It would never do that...
+Meera: It will not, because we will not let it. Give exactly the keys it needs.
+> Least privilege is kindness to your future self.
 
 == statement
-A pipeline is finished when someone else can *run it, trust it and fix it*. Not when it runs once on your laptop.
+Every person and job gets *exactly* the access it needs. Not one bucket more.
 
-== section The capstone brief
+== section Buckets, objects and prefixes
 
-== slide What you deliver
-| Part | What it must show | Weight |
-| Architecture | sources, layers, tools, why each choice (one diagram, one page) | 15 |
-| Ingestion | raw data landed in Bronze, partitioned by date, rerunnable | 15 |
-| Transformation | Spark jobs Bronze to Silver to Gold; incremental MERGE | 20 |
-| Orchestration | Airflow DAG with retries, idempotent tasks, backfill for 3 days | 15 |
-| Quality and contracts | checks at the Silver gate; a failed check stops Gold | 15 |
-| Observability | run metrics table, freshness and volume alerts | 10 |
-| Demonstration and viva | live run, one failure and recovery, questions | 10 |
-~ Full rubric with levels: Appendix A1. Submission and viva in Lecture 24.
 
-== slide Reference architecture
-flow: orders.csv · clickstream.jsonl::source files > Bronze::raw · by ingest_date > Silver::cleaned · MERGE on keys > Gold::daily_revenue · funnel > Dashboard::analyst query
-~ You may use a different dataset of similar size. The layers, checks and orchestration are what is assessed.
+== real pobox | A wall of post boxes
+The post office building = Bucket
+Box number = Key
+The letter inside = Object
+"All boxes starting with 560" = Prefix
+> There are no real folders in S3. There are only names that start the same way.
 
-== key
-Build the thinnest pipeline that goes all the way from source to Gold first. Then add checks, then metrics, then backfill. A complete thin pipeline scores far more than a perfect Bronze layer and nothing after it.
+== slide The S3 vocabulary
+| Term | Meaning | Example |
+| Bucket | a top-level container, globally unique name, in one region | `bazaarkart-lake-<team>` |
+| Object | the bytes plus metadata | a Parquet file |
+| Key | the object's full name inside the bucket | `silver/orders_clean/order_date=2026-03-03/part-0.parquet` |
+| Prefix | the start of a key, used like a folder | `silver/orders_clean/` |
+| Storage class | price and access tier | Standard, Standard-IA, Glacier |
 
-== slide Design decisions you must defend
-| Decision | Lecture | A good answer names |
-| Batch or streaming | 1, 22 | the freshness the users need |
-| File format and partition column | 10 | query filter, file size |
-| Full reload or incremental | 13 | volume, late data, MERGE key |
-| Where checks run and what they stop | 20 | the contract and the gate |
-| Retries and idempotency | 18 | what happens on rerun |
-| What you monitor | 21 | freshness, volume, duration |
-> The viva in Lecture 24 asks "why?" for each row. Write the answer in your README as you decide.
-
-== section Build in slices
-
-== slide Slice 1: ingest to Bronze
-```python sm
-def ingest(run_date: str):
-    raw = spark.read.option("header", True).csv(f"{LANDING}/orders/{run_date}/")
-    (raw.withColumn("ingest_date", F.lit(run_date))
-        .withColumn("_source_file", F.input_file_name())
-        .write.format("delta").mode("overwrite")
-        .option("replaceWhere", f"ingest_date = '{run_date}'")
-        .saveAsTable("capstone.bronze.orders"))
+== slide Working with S3 from the CLI
+```bash
+aws s3 mb s3://bazaarkart-landing-team07 --region ap-south-1
+aws s3 cp orders_2026-03-03.json s3://bazaarkart-landing-team07/orders/ingest_date=2026-03-03/
+aws s3 ls s3://bazaarkart-landing-team07/orders/ --recursive --human-readable
+aws s3 sync ./data/ s3://bazaarkart-landing-team07/orders/ingest_date=2026-03-04/
+aws s3 rm s3://bazaarkart-landing-team07/tmp/ --recursive
 ```
-- `replaceWhere` makes the task idempotent: a rerun replaces only that day
-- Keep Bronze close to the source; do not clean here
-@ Running it twice for the same date gives the same row count.
+~ `ls` with a prefix is how you "open a folder". There are no folders.
 
-== slide Slice 2: Silver with MERGE
-```sql sm
-MERGE INTO capstone.silver.orders AS t
-USING (
-  SELECT * FROM capstone.bronze.orders
-  WHERE ingest_date = '{{ ds }}'
-  QUALIFY ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY updated_at DESC) = 1
-) AS s
-ON t.order_id = s.order_id
-WHEN MATCHED AND s.updated_at > t.updated_at THEN UPDATE SET *
-WHEN NOT MATCHED THEN INSERT *;
-```
-- Deduplicate within the batch before MERGE, or MERGE fails on multiple matches
-- The `updated_at` condition stops an old file from overwriting newer data
+== slide Bucket settings that matter
+| Setting | Our choice |
+| Block Public Access | on, always, at account level |
+| Default encryption | SSE-S3 or SSE-KMS |
+| Versioning | on for the lake bucket: recover overwritten objects |
+| Lifecycle rules | landing: delete after 7 days; old raw: move to Glacier after 1 year |
+| Region | ap-south-1, same as compute |
 
-== slide Slice 3: Gold
-```sql
-CREATE OR REPLACE TABLE capstone.gold.daily_revenue AS
-SELECT order_date, city, COUNT(*) AS orders, SUM(amount) AS revenue
-FROM capstone.silver.orders
-WHERE status <> 'CANCELLED'
-GROUP BY order_date, city;
-```
-~ Rebuilding a small Gold table fully is fine and simple. Make it incremental only if it is slow.
-
-== slide Slice 4: the DAG
-```python sm
-from airflow.sdk import dag, task
-from datetime import datetime, timedelta
-
-@dag(schedule="@daily", start_date=datetime(2026, 3, 1), catchup=False,
-     default_args={"retries": 2, "retry_delay": timedelta(minutes=5)})
-def capstone_daily():
-    @task
-    def ingest(ds=None): ...
-    @task
-    def silver(ds=None): ...
-    @task
-    def check_silver(ds=None): ...
-    @task
-    def gold(ds=None): ...
-    @task
-    def record_metrics(ds=None): ...
-    ingest() >> silver() >> check_silver() >> gold() >> record_metrics()
-
-capstone_daily()
-```
-
-== slide Slice 5: checks and metrics
-| Check at Silver gate | Rule | On failure |
-| Not null | `order_id`, `order_date`, `amount` | stop |
-| Unique | `order_id` | stop |
-| Range | `amount` between 1 and 5,00,000 | stop |
-| Volume | rows at least 70 percent of 7-day average | stop |
-| Freshness | max `order_date` is the run date | warn |
-~ Write each run's rows, duration and check results to `capstone.ops.run_metrics` (Lecture 21).
+== mcq q1
+What does turning on versioning on the lake bucket give you?
+opt: Public access
+opt: The ability to recover an object that was overwritten or deleted
+opt: Faster reads
+opt: Automatic Delta time travel
+ans: B | S3 keeps previous versions of each object.
 
 == watch
-Do not hard-code dates, paths or credentials. Dates come from `{{ ds }}`; paths from a config file; credentials from Airflow connections or a secret scope. A hard-coded secret in the repository loses marks and is a real security incident.
+A public bucket is the most common cloud data leak. Block Public Access exists so that one wrong bucket policy cannot expose customer orders to the internet. Never turn it off for a data lake.
 
-== quiz mid 5 2
+== section Organising datasets
 
-== qa q1
-Your ingest task appends to Bronze. Airflow retries it after a timeout. What goes wrong?
-opt: Nothing, retries are safe
-opt: The day's rows are loaded twice
-opt: The task cannot retry
-opt: Bronze is deleted
-ans: B | Append is not idempotent; use replaceWhere or MERGE.
 
-== qa q2
-Which order of work scores best with three days left?
-opt: Perfect Bronze, then Silver, then maybe Gold
-opt: A thin pipeline to Gold, then checks, metrics, backfill
-opt: Build the dashboard first
-opt: Write the README last only
-ans: B | A complete thin pipeline shows every rubric part.
-
-== section Studio
-
-== handson 40 Build your pipeline
-where: Your capstone repository. Instructor and TAs check slices at your desk
-1. Slice 1: ingest one date into Bronze; run it twice; row count unchanged.
-2. Slice 2: MERGE into Silver; rerun for the same date; Silver unchanged.
-3. Slice 3: build Gold; check one city's revenue by hand against Silver.
-4. Slice 4: wire the DAG; `airflow dags test` passes for one date.
-5. Slice 5: add the Silver gate checks and the metrics task.
-6. Backfill three dates and record the run metrics.
-```bash
-airflow backfill create --dag-id capstone_daily --from-date 2026-03-01 --to-date 2026-03-03
+== slide A layout that scales
+```text
+s3://bazaarkart-landing-team07/
+  orders/ingest_date=2026-03-03/orders_0001.json
+  clicks/ingest_date=2026-03-03/hour=09/clicks_0001.json.gz
+s3://bazaarkart-lake-team07/
+  raw/orders/              _delta_log/ + parquet
+  silver/orders_clean/     _delta_log/ + order_date=.../
+  gold/daily_city_revenue/ _delta_log/ + parquet
 ```
-@ Three successful runs in Airflow and three rows in `capstone.ops.run_metrics`.
+- One prefix per dataset; the dataset name never changes
+- `key=value` partition folders so Spark discovers partitions
+- Landing partitioned by when it arrived; Silver by the business date
+
+== mcq q2
+Why partition landing by ingest date rather than order date?
+opt: Spark cannot read order dates
+opt: It records what arrived when, which supports replaying a day's deliveries
+opt: S3 requires it
+opt: It compresses better
+ans: B | Ingest date is the delivery record; business date is for queries.
+
+== slide Formats by zone
+| Zone | Format | Why |
+| Landing | whatever the source sends: JSON, CSV, gzip | we do not control it |
+| Raw (Bronze) | Delta | atomic appends, history, schema on top of raw values |
+| Silver, Gold | Delta | MERGE, enforcement, time travel |
+| Exports to partners | CSV or Parquet | what the partner can read |
+
+== key
+Partition landing by ingest date and Silver by business date. Ingest date tells you what arrived when, for replays. Business date is what queries filter on.
+
+== predict Which prefix gets read?
+```sql
+SELECT SUM(amount) FROM silver.orders_clean
+WHERE order_date BETWEEN '2026-03-01' AND '2026-03-07';
+-- silver partitioned by order_date, 3 years of data
+```
+= Only the 7 prefixes `order_date=2026-03-01` to `2026-03-07`
+The other 1,088 days are pruned. If Silver were partitioned by ingest date, a late order for 1 March could be in any later folder, and pruning would not work.
+
+== section IAM roles and least privilege
+
+
+== real keys | Do not hand over the whole bunch
+Driver gets the car key = Pipeline role: read landing, write lake
+Cook gets the kitchen key = Analyst role: read Gold
+Nobody gets the full bunch = No s3:* on *
+A spare key with a time limit = Temporary role credentials
+> Lost one key? Change one lock. Lost the bunch? Change the house.
+
+== slide IAM in four words
+| Concept | Meaning |
+| Principal | who: a user, a role, a service |
+| Policy | a JSON document of allowed or denied actions on resources |
+| Role | an identity with policies that a service or user assumes for temporary credentials |
+| Least privilege | grant only the actions and resources needed, nothing more |
+~ T1 Ch. 10: the principle of least privilege. Start with no access and add only what is needed.
+
+== def IAM policy
+A JSON document listing statements, each with an effect, actions and resources. Access is denied unless a statement allows it; an explicit deny always wins.
+```json sm
+{"Version": "2012-10-17",
+ "Statement": [{
+   "Effect": "Allow",
+   "Action": ["s3:GetObject"],
+   "Resource": "arn:aws:s3:::bazaarkart-lake-team07/gold/*"}]}
+```
+= This principal can read objects under `gold/` and nothing else.
+
+== mcq q3
+Which statement about IAM evaluation is true?
+opt: An explicit deny overrides any allow
+opt: Allow always beats deny
+opt: Policies only apply to users, not roles
+opt: Everything is allowed unless denied
+ans: A | Default deny, explicit allow, and explicit deny wins.
+
+== slide The pipeline role
+```json sm
+{"Version": "2012-10-17",
+ "Statement": [
+  {"Sid": "ListBuckets", "Effect": "Allow", "Action": "s3:ListBucket",
+   "Resource": ["arn:aws:s3:::bazaarkart-landing-team07", "arn:aws:s3:::bazaarkart-lake-team07"]},
+  {"Sid": "ReadLanding", "Effect": "Allow", "Action": "s3:GetObject",
+   "Resource": "arn:aws:s3:::bazaarkart-landing-team07/*"},
+  {"Sid": "ReadWriteLake", "Effect": "Allow",
+   "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+   "Resource": "arn:aws:s3:::bazaarkart-lake-team07/*"}]}
+```
+~ `ListBucket` applies to the bucket ARN; object actions apply to `bucket/*`. Mixing them up is the most common policy bug.
+
+== mcq q4
+A role can `GetObject` on `bucket/*` but `aws s3 ls s3://bucket/` fails. What is missing?
+opt: DeleteObject
+opt: PutObject on bucket/*
+opt: ListBucket on the bucket ARN
+opt: Block Public Access
+ans: C | Listing is a bucket-level action on `arn:aws:s3:::bucket`.
+
+== slide Who gets what
+| Principal | landing | raw | silver | gold |
+| Source uploader role | write (PutObject) only | | | |
+| Pipeline role (Databricks job) | read | read, write | read, write | read, write |
+| Analyst SQL role | | | | read |
+| Data science role | | | read | read |
+| Engineers (human) | read | read | read | read |
+> Humans read; the pipeline writes. Nobody gets `s3:*` on the lake.
+
+== mcq q5
+Which principal should be able to write to the gold prefix?
+opt: Everyone in the account
+opt: Analysts
+opt: The source uploader
+opt: The pipeline role only
+ans: D | Only the pipeline produces Gold; consumers read it.
+
+== watch
+`"Action": "s3:*", "Resource": "*"` makes a policy that "just works" and gives that role every bucket in the account, including billing exports and backups. Reviewers reject it on sight.
+
+== section Lab 7
+
+
+== handson 12 Build the zones and the role
+where: AWS console or CLI, then a Databricks notebook `04_s3_zones` · start in class, finish at home
+1. Create `bazaarkart-landing-<team>` and `bazaarkart-lake-<team>` in ap-south-1 with public access blocked and versioning on the lake.
+2. Upload three days of orders JSON to landing under `orders/ingest_date=.../`.
+3. Write the pipeline role policy from the slide, with your bucket names. Ask your instructor to attach it to the lab role.
+4. From Databricks (through the external location set up for your team), read landing and write Bronze to `raw/orders/` as Delta.
+5. Try to write to the landing bucket from the same job. Copy the access-denied error.
+```python
+raw = spark.read.json(f"s3://bazaarkart-landing-{team}/orders/")
+raw.write.format("delta").mode("append").save(f"s3://bazaarkart-lake-{team}/raw/orders/")
+```
+@ Bronze written to the lake bucket, and an access-denied error when writing landing.
 answers: Appendix A2
 
-== activity 8 In pairs | Swap and break
-Swap laptops with your partner. Try to break their pipeline in one way: rerun a task, drop a file, add a duplicate order, change a column type. Note what happened and whether it was caught.
-~ Every break you find today is one you will not meet in the viva.
-
 == checkpoint Checkpoint 1
-? Think | Your partner reran the Silver task for 2026-03-02. Silver row count went up by 3,104. What is wrong and how do you fix it?
-! Silver is not idempotent: the task inserts instead of MERGE, or the batch has duplicates and the MERGE key is wrong. Switch to MERGE on `order_id`, deduplicate the batch first, then restore with time travel and rerun.
-
-== slide The README
-| Section | Contents |
-| Overview | the use case and users in three lines |
-| Architecture | the diagram and a table of decisions with reasons |
-| How to run | setup, one command per step, sample dates |
-| Data contracts | schema and rules per table |
-| Operations | metrics, alerts, how to backfill, how to recover |
-| Evidence | check results, run metrics, Spark UI screenshots |
-| Limits | what you would do with another week |
-~ T1 Ch. 3: good data architecture is documented so that it can be changed.
+? Think | The access-denied error is good news. Why?
+! It proves the pipeline cannot overwrite source files in landing, even by mistake. A bug in the job cannot destroy the data it would need to replay.
 
 == takeaways
-Build thin first: source to Gold in one pass, then add checks, metrics and backfill.
-Every task must be idempotent: replaceWhere for Bronze, MERGE for Silver, rebuild or MERGE for Gold.
-Checks at the Silver gate stop bad data before Gold; metrics show every run's health.
-Write decisions and reasons in the README as you go; the viva asks "why?".
+S3 stores objects in buckets under keys; prefixes act as folders and partition paths.
+Lay out one prefix per dataset; partition landing by ingest date and Silver by business date.
+IAM policies allow specific actions on specific ARNs; everything else is denied.
+Least privilege: sources write landing, the pipeline writes the lake, people mostly read.
 
 == statement
-Next lecture: *prove it works*. Tests, a failure and recovery, evidence and the viva.
-
-== quiz end 8 3
-
-== qa q3
-Where should the volume check sit in the capstone DAG?
-opt: After Gold
-opt: At the Silver gate, before Gold
-opt: In the dashboard
-opt: Before ingest
-ans: B | Stop bad data before it reaches users.
-
-== qa q4
-A database password appears in `dags/capstone.py`. What should replace it?
-opt: An environment variable typed in the DAG
-opt: An Airflow connection or secret scope, read at runtime
-opt: A comment saying "change me"
-opt: A config file committed to Git
-ans: B | Secrets stay out of code and out of the repository.
-
-== qa q5
-Which evidence best shows the pipeline is rerunnable?
-opt: A screenshot of one green run
-opt: Row counts before and after rerunning the same date, unchanged
-opt: The DAG code
-opt: The Spark UI
-ans: B | Idempotency is proven by rerunning and comparing.
+Next lecture: who runs all of this on time, in order, every day. *Apache Airflow*.
 
 == explore
-+ Fundamentals of Data Engineering Ch. 3 | Designing good data architecture: principles, reversible decisions, trade-offs.
-+ Delta Lake: selective overwrite | `replaceWhere` and dynamic partition overwrite. | https://docs.delta.io/latest/delta-batch.html
-+ Airflow: best practices | Idempotent tasks, no top-level code, connections and variables. | https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html
++ Fundamentals of Data Engineering Ch. 10 | Security and privacy, including least privilege and credential hygiene.
++ Amazon S3 User Guide | Buckets, prefixes, storage classes and access control. | https://docs.aws.amazon.com/s3/
++ IAM policy simulator | Test a policy against actions before you attach it. | https://policysim.aws.amazon.com/
 
 == thanks
-- Finish all five slices and the three-date backfill (3 to 4 hours)
-- Complete the README; prepare a 5-minute demonstration (60 min)
-- Read R5 Ch. 5 and 6 (30 min)
-next: Lecture 24: validate and demonstrate. Submission due at the start of class.
+- Lab 7 deliverable: cloud architecture diagram, S3 layout and IAM policy for the case study (40 min)
+- Add a lifecycle rule to landing: delete after 7 days (5 min)
+- Read T1 Ch. 10 (25 min)
+next: Lecture 24: Airflow fundamentals and DAG design.
 
 == appendix
 
-== slide A1. Capstone rubric
-| Part | Excellent | Adequate | Missing |
-| Architecture (15) | decisions with reasons, diagram matches code | diagram only | none |
-| Ingestion (15) | idempotent, partitioned, rerun proven | works once | manual |
-| Transformation (20) | MERGE, dedupe, Gold verified | full reload, unverified | no Gold |
-| Orchestration (15) | retries, backfill of 3 dates | DAG runs once | scripts |
-| Quality (15) | gate stops Gold on failure | checks only report | none |
-| Observability (10) | metrics table and alerts | logs only | none |
-| Demo and viva (10) | live failure and recovery, clear answers | runs only | absent |
 
-== slide A2. Check values for the studio
-| Step | Expected with BazaarKart data |
-| Bronze, one date, rerun | same row count both times (about 1,650 per day) |
-| Silver after 3 dates | about 4,950 orders; rerun adds 0 |
-| Gold, Bengaluru, 2026-03-01 | matches the Silver sum for the same filter |
-| run_metrics | 3 rows, all checks passed |
+== slide A1. S3 actions you will use
+| Action | On | Needed for |
+| `s3:ListBucket` | bucket ARN | listing prefixes |
+| `s3:GetObject` | `bucket/*` | reading |
+| `s3:PutObject` | `bucket/*` | writing |
+| `s3:DeleteObject` | `bucket/*` | Delta VACUUM, overwrites |
+| `s3:GetBucketLocation` | bucket ARN | some connectors |
+
+== slide A2. Check values for Lab 7
+| Item | Value |
+| Objects uploaded to landing | 3 |
+| Bronze rows in the lake | 51,450 |
+| Error when writing landing | `AccessDenied` (403) |
+| Versioning on lake bucket | Enabled |
+
+== slide A3. A lifecycle rule
+```json sm
+{"Rules": [{
+  "ID": "expire-landing",
+  "Filter": {"Prefix": ""},
+  "Status": "Enabled",
+  "Expiration": {"Days": 7}}]}
+```
+```bash
+aws s3api put-bucket-lifecycle-configuration --bucket bazaarkart-landing-team07 \
+  --lifecycle-configuration file://lifecycle.json
+```
 
 === worksheet
-sub: Capstone build log
-starter: Starter files: `starter/capstone/`: `dags/`, `jobs/`, `config.yaml`, `README_template.md`.
+sub: S3 zones and the least-privilege role
+starter: Starter files: `starter/etl-s16/`: `pipeline_policy.json` (template), `orders_json/` (three days) and notebook `04_s3_zones`.
 
-## Part 1. Design decisions
-| Decision | Your choice | Reason |
-| Dataset and users | | |
-| Batch or streaming | | |
-| Partition column | | |
-| Incremental key for MERGE | | |
-| Checks at the Silver gate | | |
-| Metrics recorded | | |
+## Part 1. S3 vocabulary
+For the key `s3://bazaarkart-lake-team07/silver/orders_clean/order_date=2026-03-03/part-0.parquet` write:
+| Part | Value |
+| Bucket | |
+| Key | |
+| Prefix of the dataset | |
+| Partition column and value | |
 
-## Part 2. Slices
-| Slice | Done | Evidence (count, screenshot, command) |
-| 1. Bronze, idempotent | | |
-| 2. Silver MERGE | | |
-| 3. Gold verified | | |
-| 4. DAG passes `dags test` | | |
-| 5. Checks and metrics | | |
-| 6. Backfill 3 dates | | |
-check | Bronze and Silver row counts unchanged after a rerun of the same date.
+## Part 2. Build the buckets
+| Bucket | Region | Public access blocked | Versioning |
+| landing | | | |
+| lake | | | |
+ex 1 | 2.1 (1 min) The command that listed your three uploaded files:
+check | Both buckets exist with public access blocked.
 
-## Part 3. Swap and break
-| What your partner did | What happened | Caught by | Fix |
-| | | | |
-| | | | |
-ex 3 | 3.1 (3 min) The break that was not caught, and the check you will add for it:
+## Part 3. The policy
+ex 4 | 3.1 (5 min) Write the pipeline role policy with your bucket names. Mark which statement applies to the bucket ARN and which to objects.
+| Principal | landing | raw | silver | gold |
+| Source uploader | | | | |
+| Pipeline | | | | |
+| Analysts | | | | |
 
-## Part 4. Verification
-ex 2 | 4.1 (3 min) One Gold value checked by hand against Silver: the query and both numbers.
-check | Three successful runs and three rows in run_metrics.
+## Part 4. Test it
+| Action from Databricks | Result |
+| Read landing | |
+| Write raw/orders as Delta | |
+| Write to landing | |
+ex 2 | 4.1 (2 min) Copy the access-denied message and explain why it is the right outcome.
 
 #### If you finish early
-ex 2 | 4.2 Add a freshness alert that warns when max `order_date` lags the run date by more than one day.
+ex 2 | 4.2 Paste your policy into the IAM policy simulator and test `s3:PutObject` on `gold/x.parquet` for the analyst role.
 
 #### Final check
 exlist
-1. The one decision you are least sure of, and why:
-2. What you will show in the failure and recovery demo:
-3. What remains before submission:
+1. Bucket, key and prefix, in one line each:
+2. Why landing and Silver are partitioned by different dates:
+3. The difference between a bucket-level and an object-level S3 action, with an example:
 
 ## Notes
-- Thin pipeline to Gold first, then checks, metrics, backfill.
-- Every task idempotent; prove it by rerunning the same date.
-- No hard-coded dates, paths or secrets.
-- README records every decision and its reason.
+- Block Public Access always on; versioning on the lake; lifecycle on landing.
+- `s3:ListBucket` on `arn:aws:s3:::bucket`; object actions on `arn:aws:s3:::bucket/*`.
+- Default deny; explicit deny wins over allow.
+- Sources write landing only; the pipeline writes the lake; people read.

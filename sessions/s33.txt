@@ -1,0 +1,210 @@
+title: Capstone: the brief and the first three slices
+lecture: 33
+co: CO6
+reading: T1 Ch. 3
+
+== attendance 3
+Open your capstone repository and run the pipeline end to end once, before we start:
+```bash
+cd capstone
+airflow dags test capstone_daily 2026-03-01
+```
+Note the result: success, or the first failing task.
+
+== homework
+sub: Post-class items from Lecture 32
+[] Capstone proposal: use case, data sources, architecture (one page)
+[] R4 Ch. 4
+[] Lab 10 Kafka table complete
+> Today is a studio. You build; the instructor and TAs walk the room with the rubric.
+
+== story whiteboard | Now you are Meera
+where: Today · your desk
+Meera: I am on leave for two weeks. The pipeline is yours.
+Kabir: Ours? All of it?
+Farah: I will need my numbers at six, as usual.
+Joseph: And my packing list.
+> Four people depend on you. Build something they can trust.
+
+== statement
+A pipeline is finished when someone else can *run it, trust it and fix it*. Not when it runs once on your laptop.
+
+== section The capstone brief
+
+
+== real blueprint | Draw before you dig
+Plan on paper = Architecture diagram
+Why is the kitchen here? = Decisions with reasons
+Water and power lines marked = Data flow and dates
+The owner can read it = README
+> Moving a wall on paper takes an eraser. Moving it later takes a hammer.
+
+== slide What you deliver
+| Part | What it must show | Weight |
+| Architecture | sources, layers, tools, why each choice (one diagram, one page) | 15 |
+| Ingestion | raw data landed in Bronze, partitioned by date, rerunnable | 15 |
+| Transformation | Spark jobs Bronze to Silver to Gold; incremental MERGE | 20 |
+| Orchestration | Airflow DAG with retries, idempotent tasks, backfill for 3 days | 15 |
+| Quality and contracts | checks at the Silver gate; a failed check stops Gold | 15 |
+| Observability | run metrics table, freshness and volume alerts | 10 |
+| Demonstration and viva | live run, one failure and recovery, questions | 10 |
+~ Full rubric with levels: Appendix A1. Submission and viva in Lecture 36.
+
+== slide Reference architecture
+flow: orders.csv · clickstream.jsonl::source files > Bronze::raw · by ingest_date > Silver::cleaned · MERGE on keys > Gold::daily_revenue · funnel > Dashboard::analyst query
+~ You may use a different dataset of similar size. The layers, checks and orchestration are what is assessed.
+
+== key
+Build the thinnest pipeline that goes all the way from source to Gold first. Then add checks, then metrics, then backfill. A complete thin pipeline scores far more than a perfect Bronze layer and nothing after it.
+
+== mcq q1
+What should you build first in the capstone?
+opt: The slides
+opt: A beautiful dashboard
+opt: A thin pipeline from source to Gold
+opt: A perfect Bronze layer
+ans: C | A complete thin pipeline touches every part of the rubric.
+
+== mcq q2
+Which order of work scores best with three days left?
+opt: Perfect Bronze, then Silver, then maybe Gold
+opt: Build the dashboard first
+opt: Write the README last only
+opt: A thin pipeline to Gold, then checks, metrics, backfill
+ans: D | A complete thin pipeline shows every rubric part.
+
+== slide Design decisions you must defend
+| Decision | Lecture | A good answer names |
+| Batch or streaming | 1, 31 | the freshness the users need |
+| File format and partition column | 14 | query filter, file size |
+| Full reload or incremental | 19, 20 | volume, late data, MERGE key |
+| Where checks run and what they stop | 28, 29 | the contract and the gate |
+| Retries and idempotency | 26 | what happens on rerun |
+| What you monitor | 30 | freshness, volume, duration |
+> The viva in Lecture 36 asks "why?" for each row. Write the answer in your README as you decide.
+
+== section Build in slices
+
+
+== real bridge | A bridge is built span by span
+First pillar on the near bank = Slice 1: Bronze
+Next span joins it = Slice 2: Silver
+Touch the other bank = Slice 3: Gold
+Railings and lights come later = Checks, metrics, backfill
+> Half a wide bridge carries nobody. A narrow complete one does.
+
+== slide Slice 1: ingest to Bronze
+```python sm
+def ingest(run_date: str):
+    raw = spark.read.option("header", True).csv(f"{LANDING}/orders/{run_date}/")
+    (raw.withColumn("ingest_date", F.lit(run_date))
+        .withColumn("_source_file", F.input_file_name())
+        .write.format("delta").mode("overwrite")
+        .option("replaceWhere", f"ingest_date = '{run_date}'")
+        .saveAsTable("capstone.bronze.orders"))
+```
+- `replaceWhere` makes the task idempotent: a rerun replaces only that day
+- Keep Bronze close to the source; do not clean here
+@ Running it twice for the same date gives the same row count.
+
+== mcq q3
+Your ingest task appends to Bronze. Airflow retries it after a timeout. What goes wrong?
+opt: The day's rows are loaded twice
+opt: The task cannot retry
+opt: Bronze is deleted
+opt: Nothing, retries are safe
+ans: A | Append is not idempotent; use replaceWhere or MERGE.
+
+== slide Slice 2: Silver with MERGE
+```sql sm
+MERGE INTO capstone.silver.orders AS t
+USING (
+  SELECT * FROM capstone.bronze.orders
+  WHERE ingest_date = '{{ ds }}'
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY updated_at DESC) = 1
+) AS s
+ON t.order_id = s.order_id
+WHEN MATCHED AND s.updated_at > t.updated_at THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *;
+```
+- Deduplicate within the batch before MERGE, or MERGE fails on multiple matches
+- The `updated_at` condition stops an old file from overwriting newer data
+
+== mcq q4
+Why does the Silver MERGE check s.updated_at > t.updated_at?
+opt: To delete duplicates
+opt: So an old file cannot overwrite newer data
+opt: Because SQL needs it
+opt: To make it faster
+ans: B | Newer wins. A late or replayed file cannot undo a fresh status.
+
+== slide Slice 3: Gold
+```sql
+CREATE OR REPLACE TABLE capstone.gold.daily_revenue AS
+SELECT order_date, city, COUNT(*) AS orders, SUM(amount) AS revenue
+FROM capstone.silver.orders
+WHERE status <> 'CANCELLED'
+GROUP BY order_date, city;
+```
+~ Rebuilding a small Gold table fully is fine and simple. Make it incremental only if it is slow.
+
+== mcq q5
+A database password appears in `dags/capstone.py`. What should replace it?
+opt: A comment saying "change me"
+opt: An Airflow connection or secret scope, read at runtime
+opt: A config file committed to Git
+opt: An environment variable typed in the DAG
+ans: B | Secrets stay out of code and out of the repository.
+
+== handson 8 Worksheet sprint
+where: today's worksheet, on paper, in pairs
+1. Design decisions
+@ Every table filled, and one answer you can explain to the next pair.
+
+== takeaways
+Build thin first: source to Gold in one pass, then add checks, metrics and backfill.
+Every task must be idempotent: replaceWhere for Bronze, MERGE for Silver, rebuild or MERGE for Gold.
+Write decisions and reasons in the README as you go; the viva asks "why?".
+
+== explore
++ Fundamentals of Data Engineering Ch. 3 | Designing good data architecture: principles, reversible decisions, trade-offs.
++ Delta Lake: selective overwrite | `replaceWhere` and dynamic partition overwrite. | https://docs.delta.io/latest/delta-batch.html
+
+== thanks
+- Slices 1 to 3 working for one date; rerun leaves the counts unchanged (2 hours)
+- Architecture and decisions table in the README (30 min)
+next: Lecture 34: Capstone studio: the DAG, checks and metrics.
+
+== appendix
+
+
+== slide A1. Capstone rubric
+| Part | Excellent | Adequate | Missing |
+| Architecture (15) | decisions with reasons, diagram matches code | diagram only | none |
+| Ingestion (15) | idempotent, partitioned, rerun proven | works once | manual |
+| Transformation (20) | MERGE, dedupe, Gold verified | full reload, unverified | no Gold |
+| Orchestration (15) | retries, backfill of 3 dates | DAG runs once | scripts |
+| Quality (15) | gate stops Gold on failure | checks only report | none |
+| Observability (10) | metrics table and alerts | logs only | none |
+| Demo and viva (10) | live failure and recovery, clear answers | runs only | absent |
+
+=== worksheet
+sub: Capstone build log
+starter: Starter files: `starter/capstone/`: `dags/`, `jobs/`, `config.yaml`, `README_template.md`.
+
+## Part 1. Design decisions
+| Decision | Your choice | Reason |
+| Dataset and users | | |
+| Batch or streaming | | |
+| Partition column | | |
+| Incremental key for MERGE | | |
+| Checks at the Silver gate | | |
+| Metrics recorded | | |
+
+#### Final check
+exlist
+1. The one decision you are least sure of, and why:
+
+## Notes
+- Thin pipeline to Gold first, then checks, metrics, backfill.
+- README records every decision and its reason.

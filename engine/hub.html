@@ -26,12 +26,12 @@ iframe.sheet{background:#e5e7eb}
 @media(max-width:800px){body{grid-template-columns:1fr;grid-template-rows:42vh 1fr}}
 </style></head><body>
 <aside>
-<header><h1>{{COURSE}}</h1><p>B.Tech CS &amp; DS · 12 weeks · {{N}} lectures, each with a slide deck and a worksheet. One running case: BazaarKart, an online retail store, from raw orders to curated Gold tables.</p></header>
+<header><h1>{{COURSE}}</h1><p>B.Tech CS &amp; DS · {{N}} lectures · 1 class of 1 hour every week. Each class has slides with real-life photos, a story, 5 timed MCQs and a worksheet. One running case: BazaarKart, an online retail store, from raw orders to curated Gold tables.</p></header>
 <input id="q" placeholder="Filter: L7, delta, airflow, CO4 ...">
 <nav id="list">
 {{ROWS}}
 </nav>
-<div class="help">Click the slide, then <kbd>→</kbd> <kbd>←</kbd> or <kbd>Space</kbd> to move, <kbd>O</kbd> for the slide overview, <kbd>F</kbd> for full screen. Answers on recap and quiz slides appear on the next click.</div>
+<div class="help">Click the slide, then <kbd>→</kbd> <kbd>←</kbd> or <kbd>Space</kbd> to move, <kbd>O</kbd> for the slide overview, <kbd>F</kbd> for full screen. MCQ slides count down 10 seconds and open the answer: <kbd>A</kbd>–<kbd>D</kbd> to choose, <kbd>P</kbd> to pause. <a href="credits.html" target="_blank">Photo credits</a></div>
 </aside>
 <main>
 <div class="bar"><button id="prev" title="Previous lecture">‹ Lecture</button><strong id="cur">Pick a lecture</strong><span class="tabs"><button id="tSlides">Slides</button><button id="tSheet">Worksheet</button></span><button id="next" title="Next lecture">Lecture ›</button><a id="open" href="#" target="_blank">Open in new tab</a></div>

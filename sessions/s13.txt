@@ -64,9 +64,6 @@ opt: An in-memory cache only
 opt: Proprietary storage
 ans: A | The open files stay; the table format adds the guarantees.
 
-== key
-Warehouse, lake and lakehouse are trade-offs, not generations. Many companies still use a warehouse for finance reporting. The lakehouse wins when one copy of the data has to serve many kinds of work.
-
 == section Parquet and columnar storage
 
 == slide Row layout against column layout
@@ -136,6 +133,12 @@ In the plan:
 ```text
 FileScan parquet ... PartitionFilters: [isnotnull(order_date), (order_date = 2026-03-03)]
 ```
+
+== tool layout | One folder per day, on disk
+- 50,42 | **find** lists the files Spark wrote
+- 21,56 | **order_date=...** is a folder name and also a column
+- 77,84 | **snappy.parquet**: compressed column files inside
+~ A filter on `order_date` opens one folder and skips the others.
 
 == mcq q3
 Which plan line shows partition pruning?
@@ -258,6 +261,9 @@ The small-files problem: too many partitions or too many writes give thousands o
 + Fundamentals of Data Engineering Ch. 6 | Storage abstractions: warehouse, lake, lakehouse, and object storage underneath.
 + Delta Lake: The Definitive Guide Ch. 1 | Why the lakehouse format was created, from the team that built it.
 + Liquid clustering | Databricks' newer alternative to partitioning and Z-order. | https://docs.databricks.com/aws/en/delta/clustering
+
+== key
+Warehouse, lake and lakehouse are trade-offs, not generations. Many companies still use a warehouse for finance reporting. The lakehouse wins when one copy of the data has to serve many kinds of work.
 
 === worksheet
 sub: The storage-layout decision

@@ -51,24 +51,6 @@ by_city.write.parquet("out/rev/")   # action
 ```
 = Each action starts at least one job.
 
-== slide Common ones
-<<
-### Transformations (lazy)
-- `select`, `withColumn`, `drop`
-- `filter` / `where`
-- `groupBy(...).agg(...)`
-- `join`, `union`
-- `orderBy`, `distinct`
-- `repartition`, `coalesce`
-||
-### Actions (run now)
-- `show`, `take`, `first`
-- `count`
-- `collect`, `toPandas`
-- `write...save` / `saveAsTable`
-- `foreach`
->>
-
 == slide Why lazy?
 - Spark sees the whole chain before running it, so it can optimise: drop unused columns, push filters down to the file read
 - Nothing is read until it is needed
@@ -136,6 +118,14 @@ flow: Stage 1::read · filter · partial sum > Shuffle::by city > Stage 2::final
 ```
 - Stage 1 has one task per input partition.
 - Stage 2 has `spark.sql.shuffle.partitions` tasks: 200 by default.
+
+== tool spark_dag | Stages, drawn by Spark
+- 21,16 | **Stage 29** reads the items file
+- 45,16 | **Stage 30** reads the orders file
+- 14,68 | **Exchange** is the shuffle. A stage always ends there
+- 87,16 | **Stage 31** starts after the shuffle and joins the two sides
+- 17,6 | **DAG Visualization** is a link on every job page
+~ "Skipped" means Spark reused shuffle output it already had.
 
 == mcq q3
 Why does `groupBy("city").sum("amount")` create a new stage?
@@ -261,6 +251,24 @@ The join shuffles both sides (or broadcasts the small one), the groupBy shuffles
 + Learning Spark Ch. 2 | Spark application concepts and a tour of the Spark UI.
 + Spark UI guide | Every tab of the UI explained with screenshots. | https://spark.apache.org/docs/latest/web-ui.html
 + Adaptive Query Execution | How Spark changes the plan during the run. | https://spark.apache.org/docs/latest/sql-performance-tuning.html
+
+== slide Common ones
+<<
+### Transformations (lazy)
+- `select`, `withColumn`, `drop`
+- `filter` / `where`
+- `groupBy(...).agg(...)`
+- `join`, `union`
+- `orderBy`, `distinct`
+- `repartition`, `coalesce`
+||
+### Actions (run now)
+- `show`, `take`, `first`
+- `count`
+- `collect`, `toPandas`
+- `write...save` / `saveAsTable`
+- `foreach`
+>>
 
 === worksheet
 sub: The annotated execution trace

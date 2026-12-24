@@ -171,6 +171,13 @@ ans: B | Exchange is a shuffle; hashpartitioning names the key and the partition
 | `SortMergeJoin` / `BroadcastHashJoin` | the two main join strategies |
 | `Sort` | sorting, often after a range Exchange |
 
+== tool plan | The same plan in the SQL tab
+- 47,26 | **Scan parquet**: 4 files, 50,000 rows
+- 40,78 | **Filter** keeps 39,193 delivered rows
+- 95,24 | **HashAggregate** (partial) leaves only 524 rows
+- 95,56 | **Exchange** moves those 524 rows, not 39,193
+~ Read it from top to bottom. The numbers are from a real run on the raw orders.
+
 == mcq q4
 Which word in a plan tells you there is a shuffle?
 opt: Project

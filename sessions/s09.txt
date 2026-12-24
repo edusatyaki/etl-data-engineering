@@ -124,13 +124,13 @@ items.join(broadcast(products), "product_id")
 ```
 = Physical plan: `BroadcastHashJoin` and `BroadcastExchange` on products only.
 
-== slide Shuffle against broadcast
-| | Sort-merge | Broadcast hash |
-| Big table shuffled | yes | no |
-| Small table moved | shuffled | copied to every executor |
-| Size limit | none | small side must fit in executor and driver memory |
-| Auto threshold | | `spark.sql.autoBroadcastJoinThreshold`, 10 MB |
-| BazaarKart fit | items with orders | items with products (2,400 rows) |
+== tool joins | Two joins in the SQL tab
+- 47,58 | **BroadcastExchange**: only 600 products are copied to the workers
+- 18,94 | **BroadcastHashJoin**: 1,37,380 items never move
+- 72,12 | **Exchange** on the items side
+- 97,12 | **Exchange** on the orders side as well
+- 82,79 | **SortMergeJoin** after both sides are shuffled and sorted
+~ Spark broadcasts on its own below 10 MB (`spark.sql.autoBroadcastJoinThreshold`). Full comparison: Extra slides.
 
 == mcq q4
 Why is a broadcast join faster than a sort-merge join for items and products?
@@ -199,6 +199,14 @@ spark.sql("SELECT /*+ MERGE(o) */ * FROM items i JOIN orders o USING (order_id)"
 | `spark.sql.adaptive.skewJoin.enabled` | true |
 | `spark.sql.adaptive.skewJoin.skewedPartitionFactor` | 5 (times the median) |
 | `spark.sql.adaptive.coalescePartitions.enabled` | true |
+
+== slide Shuffle against broadcast
+| | Sort-merge | Broadcast hash |
+| Big table shuffled | yes | no |
+| Small table moved | shuffled | copied to every executor |
+| Size limit | none | small side must fit in executor and driver memory |
+| Auto threshold | | `spark.sql.autoBroadcastJoinThreshold`, 10 MB |
+| BazaarKart fit | items with orders | items with products (2,400 rows) |
 
 === worksheet
 sub: The Diwali seller join

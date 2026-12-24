@@ -158,6 +158,13 @@ def capstone_daily():
 capstone_daily()
 ```
 
+== tool af_pipeline | What a good capstone DAG looks like
+- 18,43 | **Wait** for the input first
+- 36,43 | **One task per layer**, so a failure is easy to find
+- 62,40 | **Gold tables in parallel**
+- 74,43 | **Quality report last**
+~ Put this view of your own DAG in the README and in the demo.
+
 == mcq q4
 In the DAG, where does check_silver sit?
 opt: Before ingest

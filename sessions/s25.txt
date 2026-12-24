@@ -142,17 +142,12 @@ result = batch.validate(suite)
 ```
 ~ Libraries add reports, history and many ready checks. Plain PySpark is fine for a handful of rules.
 
-== slide Generating checks from the contract
-```python
-import yaml
-contract = yaml.safe_load(open("contracts/orders_events.yaml"))
-for col in contract["schema"]:
-    if col.get("required"):
-        suite.add_expectation(gx.expectations.ExpectColumnValuesToNotBeNull(column=col["name"]))
-    if "allowed" in col:
-        suite.add_expectation(gx.expectations.ExpectColumnValuesToBeInSet(column=col["name"], value_set=col["allowed"]))
-```
-> One source of truth: change the contract, and the checks change with it.
+== tool nb_quality | Great Expectations at the gate
+- 63,62 | **Four checks**, one line each
+- 60,86 | **FAIL**: 624 rows share an `order_id`
+- 65,90 | **PASS**: 421 empty cities, but under our 1% limit
+- 60,95 | **PASS**: every amount is in range
+~ Run on the raw orders. The duplicates are real, so Silver must remove them.
 
 == section Where to apply the checks
 
@@ -290,6 +285,18 @@ Too many stop-level checks and the pipeline fails every night for trivial reason
 + Data Contracts, Ch. 4 to 6 | What a contract is, its components, and how teams adopt them.
 + Data Quality Fundamentals Ch. 3 | Collecting, cleaning, transforming and testing data.
 + Great Expectations docs | Expectations, suites and checkpoints. | https://docs.greatexpectations.io/
+
+== slide Generating checks from the contract
+```python
+import yaml
+contract = yaml.safe_load(open("contracts/orders_events.yaml"))
+for col in contract["schema"]:
+    if col.get("required"):
+        suite.add_expectation(gx.expectations.ExpectColumnValuesToNotBeNull(column=col["name"]))
+    if "allowed" in col:
+        suite.add_expectation(gx.expectations.ExpectColumnValuesToBeInSet(column=col["name"], value_set=col["allowed"]))
+```
+> One source of truth: change the contract, and the checks change with it.
 
 === worksheet
 sub: The orders data contract

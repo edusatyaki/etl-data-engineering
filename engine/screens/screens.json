@@ -1,0 +1,185 @@
+{
+ "lab0": {
+  "alt": "Terminal with Python, Java, PySpark and Git versions",
+  "w": 1292,
+  "h": 774
+ },
+ "first": {
+  "alt": "Terminal output of spark-submit with the top five cities",
+  "w": 1054,
+  "h": 488
+ },
+ "layout": {
+  "alt": "Terminal listing one Parquet file per order date folder",
+  "w": 1292,
+  "h": 238
+ },
+ "delta_log": {
+  "alt": "Terminal showing two Delta log files and the MERGE commit",
+  "w": 1394,
+  "h": 702
+ },
+ "pytest": {
+  "alt": "Terminal with four passing pytest tests",
+  "w": 1292,
+  "h": 452
+ },
+ "aws_cli": {
+  "alt": "Terminal with AWS CLI commands for S3 buckets and files",
+  "w": 1700,
+  "h": 666
+ },
+ "kafka": {
+  "alt": "Terminal with Kafka topic partitions and consumer group lag",
+  "w": 1496,
+  "h": 643
+ },
+ "spark_jobs": {
+  "alt": "Spark UI Jobs tab with four completed jobs",
+  "w": 1700,
+  "h": 1007
+ },
+ "spark_exec": {
+  "alt": "Spark UI Executors tab in local mode",
+  "w": 1700,
+  "h": 929
+ },
+ "spark_dag": {
+  "alt": "Spark UI drawing of three stages joined by shuffles",
+  "w": 1700,
+  "h": 878
+ },
+ "plan": {
+  "alt": "Spark UI query plan from scan to exchange",
+  "w": 1700,
+  "h": 1183
+ },
+ "scan": {
+  "alt": "Spark UI plans of the same query on Parquet and on CSV",
+  "w": 1412,
+  "h": 972
+ },
+ "joins": {
+  "alt": "Spark UI plans of a broadcast join and a sort-merge join",
+  "w": 1700,
+  "h": 692
+ },
+ "stage": {
+  "alt": "Spark UI stage page with one very slow task",
+  "w": 1700,
+  "h": 1133
+ },
+ "storage": {
+  "alt": "Spark UI Storage tab with two cached tables",
+  "w": 1700,
+  "h": 598
+ },
+ "nb_partitions": {
+  "alt": "Jupyter notebook counting rows per partition",
+  "w": 1700,
+  "h": 1007
+ },
+ "nb_join": {
+  "alt": "Jupyter notebook joining orders, items and products",
+  "w": 1700,
+  "h": 1149
+ },
+ "nb_window": {
+  "alt": "Jupyter notebook with the top three products per category",
+  "w": 1700,
+  "h": 1164
+ },
+ "nb_enforce": {
+  "alt": "Jupyter notebook where Delta rejects a wrong column type",
+  "w": 1700,
+  "h": 787
+ },
+ "nb_travel": {
+  "alt": "Jupyter notebook with MERGE, table history and time travel",
+  "w": 1700,
+  "h": 1054
+ },
+ "nb_quality": {
+  "alt": "Jupyter notebook with four Great Expectations checks",
+  "w": 1700,
+  "h": 975
+ },
+ "af_graph": {
+  "alt": "Airflow graph of three tasks in a row",
+  "w": 1700,
+  "h": 922
+ },
+ "af_list": {
+  "alt": "Airflow list of two DAGs with their latest runs",
+  "w": 1700,
+  "h": 792
+ },
+ "af_grid": {
+  "alt": "Airflow grid with one failed day in red",
+  "w": 1700,
+  "h": 737
+ },
+ "af_failed": {
+  "alt": "Airflow page of a failed run with upstream failed tasks",
+  "w": 1700,
+  "h": 1009
+ },
+ "af_log": {
+  "alt": "Airflow log of a failed task",
+  "w": 1700,
+  "h": 726
+ },
+ "af_pipeline": {
+  "alt": "Airflow graph of the full pipeline",
+  "w": 1700,
+  "h": 922
+ },
+ "dbx_catalog": {
+  "alt": "Databricks Catalog Explorer",
+  "w": 800,
+  "h": 421,
+  "credit": "Microsoft Learning, mslearn-databricks",
+  "lic": "MIT licence",
+  "page": "https://github.com/MicrosoftLearning/mslearn-databricks"
+ },
+ "dbx_notebook": {
+  "alt": "Databricks notebook with a results table",
+  "w": 1700,
+  "h": 806,
+  "credit": "Microsoft Learning, mslearn-databricks",
+  "lic": "MIT licence",
+  "page": "https://github.com/MicrosoftLearning/mslearn-databricks"
+ },
+ "dbx_gold": {
+  "alt": "Databricks table page for a Gold table",
+  "w": 1700,
+  "h": 548,
+  "credit": "Microsoft Learning, mslearn-databricks",
+  "lic": "MIT licence",
+  "page": "https://github.com/MicrosoftLearning/mslearn-databricks"
+ },
+ "dbx_job": {
+  "alt": "Databricks job editor with one task",
+  "w": 1700,
+  "h": 691,
+  "credit": "Microsoft Learning, mslearn-databricks",
+  "lic": "MIT licence",
+  "page": "https://github.com/MicrosoftLearning/mslearn-databricks"
+ },
+ "dbx_grant": {
+  "alt": "Databricks dialog to grant SELECT on a table",
+  "w": 800,
+  "h": 527,
+  "credit": "Microsoft Learning, mslearn-databricks",
+  "lic": "MIT licence",
+  "page": "https://github.com/MicrosoftLearning/mslearn-databricks"
+ },
+ "dbx_lineage": {
+  "alt": "Databricks Lineage tab of a table",
+  "w": 800,
+  "h": 421,
+  "credit": "Microsoft Learning, mslearn-databricks",
+  "lic": "MIT licence",
+  "page": "https://github.com/MicrosoftLearning/mslearn-databricks"
+ }
+}

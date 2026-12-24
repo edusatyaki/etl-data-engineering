@@ -30,6 +30,14 @@ flow: Landing in S3 > Bronze::Databricks job > Silver MERGE::Databricks job > Go
 - S3 owns the files
 > Lab 9 builds this DAG, parameterised by run date.
 
+== tool af_pipeline | The pipeline in Airflow
+- 18,43 | **wait_for_orders**: a sensor waits for the file
+- 36,43 | **load_bronze**, then **build_silver**
+- 62,40 | **Two Gold tables** run side by side
+- 74,43 | **quality_report** waits for both
+- 97,26 | **Switch and schedule** in one place
+~ In our recording each task is a small command. In your lab they start Databricks jobs.
+
 == section Triggering Spark and Databricks jobs
 
 == real port | A container port never opens the boxes
@@ -93,9 +101,6 @@ gold = DatabricksSubmitRunOperator(
         "new_cluster": {"spark_version": "15.4.x-scala2.12",
                         "node_type_id": "m5.xlarge", "num_workers": 2}}]})
 ```
-
-== key
-Prefer RunNow for production: the job, its compute and permissions live in Databricks and can be run by hand the same way. Airflow then only passes the date and watches.
 
 == section Parameters and dependencies
 
@@ -277,6 +282,9 @@ Do not split one Databricks job into Airflow tasks that each start a new cluster
 + Data Pipelines with Apache Airflow Ch. 5 | Templating tasks using the Airflow context.
 + Data Pipelines with Apache Airflow Ch. 8 | Communicating with external systems such as cloud services and Spark.
 + Databricks provider for Airflow | Operators, connections and deferrable mode. | https://airflow.apache.org/docs/apache-airflow-providers-databricks/stable/index.html
+
+== key
+Prefer RunNow for production: the job, its compute and permissions live in Databricks and can be run by hand the same way. Airflow then only passes the date and watches.
 
 === worksheet
 sub: One DAG for the whole pipeline

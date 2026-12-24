@@ -116,17 +116,20 @@ airflow backfill create --dag-id bazaarkart_daily \
 ```
 = 28 DAG runs, each with its own `ds`, up to 4 at a time.
 
-== slide Catchup
-- `catchup=True`: when a DAG is turned on, Airflow creates a run for every interval since `start_date`
-- `catchup=False`: it creates only the latest interval; history needs an explicit backfill
-- Airflow 3 defaults to `catchup=False`
-> A DAG with `start_date` two years ago and `catchup=True` launches 730 runs the moment you unpause it. Decide on purpose.
+== tool af_grid | catchup=True, seen in the grid
+- 80,26 | **One column per run**: ten days were filled in by themselves
+- 6,50 | **One row per task**
+- 71,60 | **Red**: `load_bronze` failed on one day
+- 71,77 | **Orange**: the tasks after it did not run
+- 77,69 | **Next days are fine**: runs do not wait for each other
+~ With `catchup=False` only the newest run would be here.
 
-== slide Clearing tasks
-- **Clear** a task instance in the UI: it reruns, and with "Downstream" checked so do the tasks after it
-- Clear a whole DAG run to reprocess one day
-- Clearing is how you recover after fixing a bug: fix, deploy, clear the failed runs
-> Every recovery action in Airflow is "run this task for that date again". That is only safe if the task is idempotent.
+== tool af_failed | A failed run, and how to clear it
+- 70,11 | **Failed**: the state of the whole run
+- 61,15 | **Clear Dag Run**: fix the cause, then run it again
+- 71,90 | **load_bronze** tried 2 times: the first try and one retry
+- 71,55 | **Upstream Failed**: this task never started
+~ Clear `load_bronze` with "downstream" to rerun it and everything after it.
 
 == section Idempotent tasks and failure handling
 
@@ -289,6 +292,18 @@ A retry after the insert appends the rows again, and every retry emails finance.
 + Data Pipelines with Apache Airflow Ch. 3 | Time-based scheduling, backfilling, atomicity and idempotency.
 + Data Pipelines with Apache Airflow Ch. 12 | Best practices: clean DAGs, reproducible tasks, efficient resources.
 + Airflow best practices | Official guidance on top-level code, idempotency and testing DAGs. | https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html
+
+== slide Catchup
+- `catchup=True`: when a DAG is turned on, Airflow creates a run for every interval since `start_date`
+- `catchup=False`: it creates only the latest interval; history needs an explicit backfill
+- Airflow 3 defaults to `catchup=False`
+> A DAG with `start_date` two years ago and `catchup=True` launches 730 runs the moment you unpause it. Decide on purpose.
+
+== slide Clearing tasks
+- **Clear** a task instance in the UI: it reruns, and with "Downstream" checked so do the tasks after it
+- Clear a whole DAG run to reprocess one day
+- Clearing is how you recover after fixing a bug: fix, deploy, clear the failed runs
+> Every recovery action in Airflow is "run this task for that date again". That is only safe if the task is idempotent.
 
 === worksheet
 sub: Backfill and recover

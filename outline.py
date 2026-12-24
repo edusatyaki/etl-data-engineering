@@ -1,5 +1,6 @@
 """The course outline page (30 classes, two projects) and the post-class quiz pages."""
 import html, json, re
+import setup_guides as SG
 from pathlib import Path
 
 from plan_data import ROWS, COLS
@@ -81,8 +82,9 @@ def class_page(meta, plan, course, ver, midsem):
     note = [MARKS[c["n"]]] if c["n"] in MARKS else []
     if c["n"] == midsem: note.append(f"Mid-semester examination: Classes 1 to {midsem}")
     link = lambda h, t: f'<a href="../index.html#{id_}{h}" target="_top">{t}</a>'
+    g = SG.BY_LEC.get(c["n"]); setup = f'<a class="su" href="../index.html#setup-{g["id"]}" target="_top">Install first: {e(g["name"])}</a>' if g else ""
     body = (f'<main class="page @@"><p class="mod">{e(c["module"])}</p><h1>Lecture {c["n"]}. {e(c["title"])}</h1><p class="sub">Class outline · {start} minutes · {e(c["co"])}</p>'
-            f'<p class="go">{link("", "Slides")}{link("-sheet", "Worksheet")}{link("-quiz", "Post-class quiz")}<a href="../index.html#lectures" target="_top">All 30 classes</a></p>'
+            f'<p class="go">{link("", "Slides")}{link("-sheet", "Worksheet")}{link("-quiz", "Post-class quiz")}{setup}<a href="../index.html#lectures" target="_top">All 30 classes</a></p>'
             f'<div class="two"><section><h2>What this class covers</h2>{_ul(c["topics"])}<h2>Opening story</h2><p>{e(c["story"])}</p><p><b>{_cmp(c)}:</b> {e(c["compare"])}</p></section>'
             f'<section><h2>Minute by minute</h2><table class="run">{rows}</table></section></div>'
             f'<div class="two"><section><h2>In class</h2><p>{e(c["inclass"])}</p></section><section><h2>After class</h2><p>{e(c["after"])}</p></section></div>'

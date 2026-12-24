@@ -13,6 +13,7 @@ nav{overflow:auto;flex:1;padding:0 8px 12px}
 .s code{font-size:12px}
 a.s:hover{background:#eff6ff}a.s.on{background:#dbeafe}
 .pg{display:block;width:100%;margin-top:8px;padding:9px 12px;font:600 14px system-ui,sans-serif;border:0;border-radius:8px;background:#174374;color:#fff;cursor:pointer}.pg:hover{background:#1f5a9c}.pg.on{background:#1d4ed8}
+.su{display:block;margin:6px 8px;padding:7px 10px;border:1px solid #a7d3b5;border-radius:6px;background:#effaf2;color:#14532d;text-decoration:none}.su small{display:block;font-size:11px;color:#3f6b4e}.su:hover{background:#dcf3e2}.su.on{background:#14532d;color:#fff}.su.on small{color:#cfe8d6}
 .sep{margin:6px 8px;padding:6px 8px;background:#fdf2f2;color:#9b1c1c;font-size:11px;border-radius:6px;font-weight:600}
 main{display:flex;flex-direction:column;min-width:0;min-height:0}
 .bar{display:flex;gap:8px;align-items:center;padding:8px 12px;background:#fff;border-bottom:1px solid #e5e7eb}
@@ -32,29 +33,31 @@ iframe.sheet{background:#e5e7eb}
 <nav id="list">
 {{ROWS}}
 </nav>
-<div class="help">Click the slide, then <kbd>→</kbd> <kbd>←</kbd> or <kbd>Space</kbd> to move, <kbd>O</kbd> for the slide overview, <kbd>F</kbd> for full screen. MCQ slides count down 10 seconds and open the answer: <kbd>A</kbd>–<kbd>D</kbd> to choose, <kbd>P</kbd> to pause. <a href="credits.html" target="_blank">Photo credits</a></div>
+<div class="help">Click the slide, then <kbd>→</kbd> <kbd>←</kbd> or <kbd>Space</kbd> to move, <kbd>O</kbd> for the slide overview, <kbd>F</kbd> for full screen. MCQ slides count down 10 seconds and open the answer: <kbd>A</kbd>–<kbd>D</kbd> to choose, <kbd>P</kbd> to pause. Click a tool screen to enlarge it. Green rows are setup guides. <a href="credits.html" target="_blank">Photo credits</a></div>
 </aside>
 <main>
 <div class="bar"><button id="prev" title="Previous lecture">‹ Lecture</button><strong id="cur">Pick a lecture</strong><span class="tabs"><button id="tClass" title="What this class covers, minute by minute">Class outline</button><button id="tSlides">Slides</button><button id="tSheet">Worksheet</button><button id="tQuiz" title="10 questions for after class">Post-class quiz</button><button id="tExtra" title="Check values, reference tables and practice">Extra</button></span><button id="next" title="Next lecture">Lecture ›</button><a id="open" href="#" target="_blank">Open in new tab</a></div>
 <iframe id="view" title="Slide deck" allowfullscreen></iframe>
 </main>
 <script>
-const items=[...document.querySelectorAll('a.s')];
+const items=[...document.querySelectorAll('a.s')],setups=[...document.querySelectorAll('a.su')];
 let mode='deck';
-function show(a,m){if(!a)return;if(m)mode=m;if(mode==='extra'&&!a.dataset.extra)mode='deck';tExtra.hidden=!a.dataset.extra;const src=mode==='sheet'?a.dataset.sheet:mode==='quiz'?a.dataset.quiz:mode==='outline'?a.dataset.outline:mode==='extra'?a.dataset.extra:a.dataset.deck;
+function show(a,m){if(!a)return;setups.forEach(x=>x.classList.remove('on'));if(m)mode=m;if(mode==='extra'&&!a.dataset.extra)mode='deck';tExtra.hidden=!a.dataset.extra;const src=mode==='sheet'?a.dataset.sheet:mode==='quiz'?a.dataset.quiz:mode==='outline'?a.dataset.outline:mode==='extra'?a.dataset.extra:a.dataset.deck;
 items.forEach(x=>x.classList.toggle('on',x===a));if(view.getAttribute('src')!==src)view.src=src;view.className=['sheet','quiz','outline'].includes(mode)?'sheet':'';[ol,lec].forEach(b=>b.classList.remove('on'));open.href=src;
 tSlides.classList.toggle('on',mode==='deck');tSheet.classList.toggle('on',mode==='sheet');tExtra.classList.toggle('on',mode==='extra');tQuiz.classList.toggle('on',mode==='quiz');tClass.classList.toggle('on',mode==='outline');
 cur.textContent=a.querySelector('b').textContent+'  '+a.querySelector('span').textContent;history.replaceState(null,'','#'+a.dataset.id+(mode==='sheet'?'-sheet':mode==='quiz'?'-quiz':mode==='outline'?'-outline':mode==='extra'?'-extra':''));a.scrollIntoView({block:'nearest'});view.focus()}
-const curItem=()=>items.find(x=>x.classList.contains('on'))||items[0];
+const curItem=()=>{const s=setups.find(x=>x.classList.contains('on'));return items.find(x=>x.classList.contains('on')||(s&&x.dataset.id===s.dataset.before))||items[0]};
 tSlides.onclick=()=>show(curItem(),'deck');tSheet.onclick=()=>show(curItem(),'sheet');tExtra.onclick=()=>show(curItem(),'extra');tQuiz.onclick=()=>show(curItem(),'quiz');tClass.onclick=()=>show(curItem(),'outline');
-function page(btn,src,hash){items.forEach(x=>x.classList.remove('on'));[tClass,tSlides,tSheet,tExtra,tQuiz].forEach(b=>b.classList.remove('on'));view.src=src;view.className='sheet';open.href=src;cur.textContent=btn.textContent;[ol,lec].forEach(b=>b.classList.toggle('on',b===btn));history.replaceState(null,'',hash)}
+function page(btn,src,hash){setups.forEach(x=>x.classList.toggle('on',x===btn));items.forEach(x=>x.classList.remove('on'));[tClass,tSlides,tSheet,tExtra,tQuiz].forEach(b=>b.classList.remove('on'));view.src=src;view.className='sheet';open.href=src;cur.textContent=btn.textContent;[ol,lec].forEach(b=>b.classList.toggle('on',b===btn));history.replaceState(null,'',hash)}
 const outline=()=>page(ol,'outline.html','#outline'),lectures=()=>page(lec,'lectures.html','#lectures');
+const setup=a=>{page(a,a.getAttribute('href'),'#setup-'+a.dataset.id);cur.textContent='Setup: '+a.querySelector('span').textContent;a.scrollIntoView({block:'nearest'})};
+setups.forEach(a=>a.onclick=e=>{if(e.metaKey||e.ctrlKey||e.shiftKey)return;e.preventDefault();setup(a)});
 lec.onclick=lectures;ol.onclick=outline;
 items.forEach(a=>a.onclick=e=>{if(e.metaKey||e.ctrlKey||e.shiftKey)return;e.preventDefault();show(a)});
-const step=d=>{const i=items.findIndex(x=>x.classList.contains('on'));show(items[Math.min(items.length-1,Math.max(0,i+d))])};
+const step=d=>{const s=setups.find(x=>x.classList.contains('on'));if(s){const k=items.findIndex(x=>x.dataset.id===s.dataset.before);return show(items[Math.max(0,d>0?k:k-1)])}const i=items.findIndex(x=>x.classList.contains('on'));show(items[Math.min(items.length-1,Math.max(0,i+d))])};
 prev.onclick=()=>step(-1);next.onclick=()=>step(1);
 q.oninput=()=>{const v=q.value.toLowerCase();document.querySelectorAll('[data-q]').forEach(r=>r.style.display=r.dataset.q.includes(v)?'':'none')};
-function go(){const h=location.hash.slice(1).split('-');if(h[0]==='outline')return outline();if(h[0]==='lectures')return lectures();show(items.find(a=>a.dataset.id===h[0])||items[0],['sheet','extra','quiz','outline'].includes(h[1])?h[1]:'deck')}
+function go(){const h=location.hash.slice(1).split('-');if(h[0]==='outline')return outline();if(h[0]==='lectures')return lectures();const g=h[0]==='setup'&&setups.find(a=>a.dataset.id===h[1]);if(g)return setup(g);show(items.find(a=>a.dataset.id===h[0])||items[0],['sheet','extra','quiz','outline'].includes(h[1])?h[1]:'deck')}
 window.addEventListener('hashchange',go);go();
 </script>
 </body></html>

@@ -88,17 +88,20 @@ def bazaarkart_daily():
     def report(n: int):
         print(f"{n} orders landed")
 
-    download >> report(count_rows())
+    rows = count_rows()
+    download >> rows
+    report(rows)
 
 bazaarkart_daily()
 ```
 
-== slide Reading the DAG
-flow: download_orders > count_rows > report
-- `{{ ds }}` is a template: the logical date as `YYYY-MM-DD`, filled in at run time
-- `@task` turns a Python function into a task; returning a value passes it to the next task (XCom)
-- `download >> report(count_rows())` sets the order
-> XCom is for small values such as a row count or a file path, never for DataFrames.
+== tool af_graph | The DAG, drawn by Airflow
+- 13,13 | **Graph** view (press G to switch)
+- 21,46 | **download_orders** runs first, with `{{ ds }}` filled in as the date
+- 44,46 | **count_rows** waits for the download
+- 66,46 | **report** gets the count through XCom
+- 97,28 | **Schedule**: `0 2 * * *`, every day at 2 AM
+~ Always open this view after editing. It shows the order Airflow understood, not the one you meant.
 
 == section The scheduler and workers
 
@@ -118,6 +121,14 @@ flow: DAG files > DAG processor::parses files > Metadata DB::state of every run 
 | Executor and workers | run the queued tasks (locally, on Celery workers, or Kubernetes pods) |
 | API server and UI | shows DAGs, runs, logs; lets you trigger and clear tasks |
 | Metadata database | every DAG run and task instance state |
+
+== tool af_list | The Airflow home for your DAGs
+- 30,44 | **A DAG** you can open
+- 87,44 | **Switch**: a new DAG stays paused until you turn it on
+- 91,44 | **Play** runs it now
+- 47,57 | **Latest run**, green when it worked
+- 94,72 | **Red bar**: one run failed. Click it
+~ http://localhost:8080, the Dags page.
 
 == mcq q1
 Which component decides that a task instance is ready to run?
@@ -197,9 +208,6 @@ opt: A top-level database query in the DAG file
 opt: Triggering a Databricks job and waiting for it to finish
 ans: D | Airflow triggers and monitors heavy work; it does not do it.
 
-== key
-Keep orchestration and processing separate. Airflow triggers and watches; Spark, Databricks and SQL engines do the heavy work. Then you can change one without rewriting the other.
-
 == slide Designing a good DAG
 - One DAG per pipeline and schedule; one task per meaningful, rerunnable step
 - Tasks small enough that a failure is easy to locate, large enough not to create hundreds of tasks
@@ -270,6 +278,16 @@ Code at the top level of a DAG file runs every time the DAG processor parses the
 + Data Pipelines with Apache Airflow Ch. 1 and 2 | Meet Airflow, and the anatomy of a DAG, revised for Airflow 3.
 + Airflow core concepts | DAGs, tasks, operators, XComs and the architecture diagram. | https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/index.html
 + Data Engineering Zoomcamp, orchestration module | Another walk-through of a daily ingestion pipeline. | https://github.com/DataTalksClub/data-engineering-zoomcamp
+
+== slide Reading the DAG
+flow: download_orders > count_rows > report
+- `{{ ds }}` is a template: the logical date as `YYYY-MM-DD`, filled in at run time
+- `@task` turns a Python function into a task; returning a value passes it to the next task (XCom)
+- `download >> rows` makes the count wait for the download; `report(rows)` waits for the count
+> XCom is for small values such as a row count or a file path, never for DataFrames.
+
+== key
+Keep orchestration and processing separate. Airflow triggers and watches; Spark, Databricks and SQL engines do the heavy work. Then you can change one without rewriting the other.
 
 === worksheet
 sub: The daily ingestion DAG

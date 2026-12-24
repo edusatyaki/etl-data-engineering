@@ -65,6 +65,13 @@ ans: B | A window adds a value to every row. It does not collapse rows.
 | `sum().over(w)` with a frame | running revenue per day |
 | `avg().over(w)` with a frame | 7-day moving average |
 
+== tool nb_window | Top 3 products per category
+- 62,59 | **partitionBy** starts a new ranking for each category
+- 50,62 | **dense_rank** gives 1, 2, 3 by revenue
+- 24,65 | **rank <= 3** keeps the winners
+- 38,79 | **Every category restarts at 1**
+~ `groupBy` would return one row per category. The window keeps the products.
+
 == mcq q2
 You want each customer's most recent order. Which is best?
 opt: `distinct()` on customer_id

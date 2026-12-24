@@ -103,9 +103,6 @@ opt: A schema check
 opt: A Spark UI metric
 ans: A | No task ran, so no task can fail. Freshness sees the missing day.
 
-== key
-A failed task alerts you. A pipeline that silently did not run, or ran on empty input and "succeeded", does not. Freshness and volume checks catch those.
-
 == section Alerts, retries and recovery
 
 == real extinguisher | Practise before the fire
@@ -168,6 +165,14 @@ ans: D | The fix lives in code and history, and reruns are idempotent.
 | What the table looked like before | Delta `DESCRIBE HISTORY` and time travel |
 | What normal looks like | `ops.pipeline_metrics` over the last 30 days |
 | What is downstream | Unity Catalog lineage |
+
+== tool af_log | Read the log before you guess
+- 42,17 | **Failed**, on try number 2
+- 36,53 | **Task Tries**: one log for each try
+- 75,90 | **The cause**: corrupt file, line 1204 is not valid JSON
+- 75,83 | **Rendered command**: the file and date it used
+- 66,17 | **Clear Task Instance** after the file is fixed
+~ The reason is usually a few lines above the final ERROR.
 
 == slide Reading run history
 | run_date | rows | max_ts | null_city_share | seconds |
@@ -272,6 +277,9 @@ Some BazaarKart questions cannot wait for 2 AM: the Diwali live counter, fraud c
 + Data Quality Fundamentals Ch. 4 | Monitoring and anomaly detection for data pipelines: the five pillars.
 + Data Pipelines with Apache Airflow Ch. 15 | Operating Airflow in production: logging, metrics, alerting.
 + Google SRE book, postmortem culture | How blameless postmortems work. | https://sre.google/sre-book/postmortem-culture/
+
+== key
+A failed task alerts you. A pipeline that silently did not run, or ran on empty input and "succeeded", does not. Freshness and volume checks catch those.
 
 === worksheet
 sub: Inject, detect, recover

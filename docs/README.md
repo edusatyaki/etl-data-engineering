@@ -62,3 +62,9 @@ git add -A && git commit -m "Update lectures" && git push
 `docs/` has a `.nojekyll` file, so GitHub serves the files as they are.
 
 All paths are relative, so the site works from any repository name.
+
+## Tool screens and setup guides
+
+- `== tool <key> | Title` makes a slide with a real screen from `engine/screens/<key>.webp`. Each line `- x,y | text` puts a numbered marker at x and y percent of the image. `~ text` is the caption. Sizes, alt text and source are in `engine/screens/screens.json`.
+- `setup_guides.py` holds the installation guides. Each one appears in the course list just before its lecture (`lec`) and has the link `#setup-<id>`.
+- The Databricks screens come from MicrosoftLearning/mslearn-databricks (MIT). The licence text is in `engine/screens`.

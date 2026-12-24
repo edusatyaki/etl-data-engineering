@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import icons as IC
 import people as PP
 import outline as OL
+import setup_guides as SG
 
 ROOT = Path(__file__).resolve().parent
 SRC, ENG, OUT = ROOT / "sessions", ROOT / "engine", ROOT / "dist"
@@ -24,6 +25,7 @@ MCQ_CLASS = MCQ_POST = 10   # questions in class and after class
 MCQ_SEC = 10            # countdown on every MCQ slide, then the deck moves to the answer
 MIDSEM_AFTER = 16
 PHOTOS = json.loads((ENG / "photos" / "credits.json").read_text())
+SCREENS = json.loads((ENG / "screens" / "screens.json").read_text())
 
 def week(lecture):
     return (int(lecture) - 1) // PER_WEEK + 1
@@ -564,6 +566,21 @@ def render_slide(kind, arg, lines, meta, num):
             elif l.strip(): raise SystemExit(f"story line not understood in {meta['id']}: {l}")
         return "story", (f'{photo(key.strip(), "left")}<div class="scene"><small>Scene</small>{inline(where or "")}</div>'
                          f'<div class="body"><h2>{inline(title.strip())}</h2><div class="says">{out}</div></div>')
+    if kind == "tool":
+        key, _, title = arg.partition("|"); key = key.strip(); sc = SCREENS[key]
+        notes, marks, cap = "", "", ""
+        for l in lines:
+            m = re.match(r"^- (\d+),(\d+) \| (.+)$", l.strip())
+            if m:
+                n = marks.count("<i") + 1
+                marks += f'<i style="left:{m[1]}%;top:{m[2]}%">{n}</i>'; notes += f"<li><b>{n}</b><p>{inline(m[3])}</p></li>"
+            elif l.strip().startswith("~ "): cap = f'<p class="cap">{inline(l.strip()[2:])}</p>'
+            elif l.strip(): raise SystemExit(f"tool line not understood in {meta['id']}: {l}")
+        wide = sc["w"] / sc["h"] > 2.25
+        W, H = (1168, 400) if wide else (800, 540)
+        z = min(W / sc["w"], H / sc["h"]); w, h = round(sc["w"] * z), round(sc["h"] * z)
+        return "tool" + (" wide" if wide else ""), (f'<div class="body"><div class="kicker">The real tool</div><h2>{inline(title.strip())}</h2><div class="tw"><button class="shot" type="button" title="Click to enlarge" style="width:{w}px;height:{h}px">'
+                        f'<img src="../assets/screens/{key}.webp" alt="{html.escape(sc["alt"])}">{marks}</button><ol class="tn">{notes}</ol></div>{cap}</div>')
     if kind == "real":
         key, _, title = arg.partition("|")
         rows, take, k = "", "", 0
@@ -670,6 +687,7 @@ def parse_session(path):
         if x[0] == "mcq": n += 1; x[1] = f"q{n}"
     if n != MCQ_CLASS: sys.exit(f"{path.stem} has {n} in-class questions, not {MCQ_CLASS}")
     for x in slides:
+        if x[0] == "thanks" and int(meta["lecture"]) + 1 in SG.BY_LEC: x[2].insert(0, f'- Before next class: follow the setup guide "{SG.BY_LEC[int(meta["lecture"]) + 1]["name"]}" on the course site')
         if x[0] == "thanks": x[2].insert(0, f"- Post-class quiz: {MCQ_POST} questions on the course site (10 min)")
     slides = [x for s in slides for x in ((s, ["mcqans", s[1], s[2]]) if s[0] == "mcq" else (s,))]
     slides[0:0] = [["cover", "", []], ["agenda", agenda(slides, meta["lecture"] == "30"), []]]
@@ -821,6 +839,9 @@ def build_ws(meta, ws_txt):
 def build_hub(entries):
     rows = []
     for e in entries:
+        if int(e["lecture"]) in SG.BY_LEC:
+            g = SG.BY_LEC[int(e["lecture"])]
+            rows.append(f'<a class="su" href="setup/{g["id"]}.html" data-id="{g["id"]}" data-before="{e["id"]}" data-q="{html.escape(("setup install " + g["name"]).lower())}"><small>Setup, before L{int(e["lecture"])}</small><span>{html.escape(g["name"])}</span></a>')
         q = html.escape(f'{e["id"]} l{e["lecture"]} {re.sub(r"[*`]", "", e["title"]).lower()} {e["co"].lower()}')
         rows.append(f'<a class="s" href="{e["id"]}/index.html#/1" data-id="{e["id"]}" data-deck="{e["id"]}/index.html#/1" data-sheet="{e["id"]}/worksheet.html" data-quiz="{e["id"]}/quiz.html" data-outline="{e["id"]}/outline.html" data-extra="{e["id"] + "/extra.html" if e["x"] else ""}" data-q="{q}"><b>L{e["lecture"]}</b><span>{inline(e["title"])}</span><small>Week {week(e["lecture"])} · {CLASS_MIN} min · {e["co"]} · {e["n"]} slides</small></a>')
         if int(e["lecture"]) == MIDSEM_AFTER:
@@ -830,9 +851,11 @@ def build_hub(entries):
 
 def build_credits():
     li = "".join(f'<tr><td><img src="assets/photos/{k}.jpg" alt="" loading="lazy"></td><td><a href="{html.escape(c["page"])}">{html.escape(c["title"])}</a></td><td>{html.escape(c["artist"])}</td><td>{html.escape(c["lic"])}</td></tr>' for k, c in sorted(PHOTOS.items()))
-    return ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Photo credits</title>'
+    return ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Photo and screen credits</title>'
             '<style>body{font:15px/1.5 system-ui,sans-serif;max-width:960px;margin:32px auto;padding:0 16px;color:#1f2937}h1{color:#174374}table{border-collapse:collapse;width:100%}td{padding:8px;border-bottom:1px solid #e5e7eb;vertical-align:middle;overflow-wrap:anywhere}img{width:110px;height:70px;object-fit:cover;border-radius:6px;display:block}</style></head><body>'
-            f'<h1>Photo credits</h1><p>Real-life photos come from Wikimedia Commons under the licences below, resized and cropped to fit the slides. The people named in the stories are fictional and are not the people in the photos. <a href="index.html">Back to the lectures</a></p><table>{li}</table></body></html>')
+            f'<h1>Photo and screen credits</h1><p>Real-life photos come from Wikimedia Commons under the licences below, resized and cropped to fit the slides. The people named in the stories are fictional and are not the people in the photos. <a href="index.html">Back to the lectures</a></p><table>{li}</table>'
+            '<h2>Tool screens</h2><p>The Spark, Jupyter, Delta Lake, Airflow, Kafka, Great Expectations, pytest and AWS CLI screens were recorded for this course with made-up BazaarKart data. Terminal windows show the real output of the commands, shortened where it was long. Apache Spark, Apache Airflow and Apache Kafka are trademarks of the Apache Software Foundation.</p>'
+            '<p>The Databricks screens come from <a href="https://github.com/MicrosoftLearning/mslearn-databricks">Microsoft Learning, mslearn-databricks</a>, copyright Microsoft Corporation, used under the MIT licence and cropped to fit.</p></body></html>')
 
 def main():
     if OUT.exists():
@@ -846,6 +869,9 @@ def main():
     (OUT / "assets" / "pages.css").write_text("\n".join(fonts) + "\n" + (ENG / "pages.css").read_text())
     shutil.copytree(ENG / "fonts", OUT / "assets" / "fonts")
     shutil.copytree(ENG / "photos", OUT / "assets" / "photos")
+    shutil.copytree(ENG / "screens", OUT / "assets" / "screens", ignore=shutil.ignore_patterns("*.json"))
+    (OUT / "setup").mkdir()
+    for g in SG.GUIDES: (OUT / "setup" / f'{g["id"]}.html').write_text(SG.setup_page(g, COURSE, inline, VER, SCREENS))
     (OUT / "credits.html").write_text(build_credits())
     entries = []
     for path in sorted(SRC.glob("s*.txt")):

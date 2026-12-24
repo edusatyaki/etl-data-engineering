@@ -66,6 +66,14 @@ clean.persist(StorageLevel.DISK_ONLY)
 clean.unpersist()      # free it when done
 ```
 
+== tool storage | Is it really cached?
+- 30,6 | **Storage** tab
+- 23,56 | **Two cached tables**, by name
+- 49,56 | **Storage level** in use
+- 71,56 | **Fraction cached**: below 100% means memory ran out
+- 85,56 | **Size in memory**, to compare with what you have
+~ Nothing appears here until an action has run, because caching is lazy.
+
 == slide When caching is worth it
 <<
 ### Cache
@@ -180,23 +188,12 @@ opt: Three runs of each version on the same cluster and data, comparing medians
 opt: One run of each version on different days
 ans: C | Same conditions and repeated runs make the comparison meaningful.
 
-== slide What to record for each run
-| Metric | Where |
-| Total job time | Jobs tab, or `time.perf_counter()` around the action |
-| Slowest stage and its time | Stages tab |
-| Input size | Stages tab, Input column |
-| Shuffle read and write | Stages tab |
-| Spill | stage Summary Metrics |
-| Max and 75th percentile task time | stage Summary Metrics |
-
-== slide How a result reads in the report
-| Change | Why expected | Median time | Shuffle write | Kept? |
-| Baseline | | 212 s | 9.8 GB | |
-| Broadcast products and sellers | two dimension joins without shuffle | 131 s | 4.1 GB | yes |
-| Select 6 of 22 columns before joins | smaller shuffle rows | 104 s | 2.6 GB | yes |
-| Cache `orders_clean` | used by two outputs | 96 s | 2.6 GB | yes |
-| Shuffle partitions 200 to 2,000 | | 118 s | 2.6 GB | no: tiny tasks |
-~ Example numbers. Yours come from your own runs.
+== tool stage | Where to read each number
+- 39,21 | **Total task time** for the stage
+- 37,35 | **Spill**, in memory and on disk
+- 90,67 | **Max duration**. Compare it with the 75th percentile
+- 96,91 | **Shuffle read**, total and per task
+~ Stages tab, then click the slowest stage. The full checklist is in the Extra slides.
 
 == handson 10 Baseline and first change
 where: `starter/etl-s08/tuning.ipynb` · start in class, finish at home
@@ -278,6 +275,24 @@ def bench(label, build_df, runs=3):
 + Learning Spark Ch. 7 | Caching and persistence, and the Spark UI walk-through.
 + Spark: The Definitive Guide Ch. 18 and 19 | Monitoring, debugging and a checklist for performance tuning.
 + Spark tuning guide | Memory, serialisation and the settings that matter. | https://spark.apache.org/docs/latest/tuning.html
+
+== slide What to record for each run
+| Metric | Where |
+| Total job time | Jobs tab, or `time.perf_counter()` around the action |
+| Slowest stage and its time | Stages tab |
+| Input size | Stages tab, Input column |
+| Shuffle read and write | Stages tab |
+| Spill | stage Summary Metrics |
+| Max and 75th percentile task time | stage Summary Metrics |
+
+== slide How a result reads in the report
+| Change | Why expected | Median time | Shuffle write | Kept? |
+| Baseline | | 212 s | 9.8 GB | |
+| Broadcast products and sellers | two dimension joins without shuffle | 131 s | 4.1 GB | yes |
+| Select 6 of 22 columns before joins | smaller shuffle rows | 104 s | 2.6 GB | yes |
+| Cache `orders_clean` | used by two outputs | 96 s | 2.6 GB | yes |
+| Shuffle partitions 200 to 2,000 | | 118 s | 2.6 GB | no: tiny tasks |
+~ Example numbers. Yours come from your own runs.
 
 === worksheet
 sub: Measure, change one thing, measure again

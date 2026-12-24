@@ -47,6 +47,14 @@ flow: ingest_bronze > build_silver > build_gold_city, build_gold_category > qual
 - Independent tasks (the two Gold tables) run in parallel
 - If `build_silver` fails, downstream tasks are skipped, not run on stale data
 
+== tool dbx_job | A job in Databricks Workflows
+- 41,37 | **One task**: here, a notebook
+- 45,48 | **Add task** adds the next step and its dependency
+- 66,76 | **Path and cluster** for this task
+- 77,95 | **Add trigger** sets the schedule
+- 97,17 | **Run now** for a test run
+~ Newer workspaces call this page Jobs & Pipelines.
+
 == mcq q1
 Two Gold tasks both depend only on `build_silver`. How do they run?
 opt: Before build_silver
@@ -85,9 +93,6 @@ opt: Two overlapping runs could write the same tables at once and interfere
 opt: Databricks requires it
 opt: To disable retries
 ans: B | One run at a time keeps writes to shared tables orderly.
-
-== key
-Put each stage in its own task. Then a failure tells you which stage broke, a repair run reruns only the failed task and what follows, and independent work runs in parallel.
 
 == section Unity Catalog basics
 
@@ -175,12 +180,13 @@ bronze.orders -> silver.orders_clean -> gold.daily_city_revenue
 ```
 = Catalog Explorer, Lineage tab: upstream and downstream tables, and the notebooks and jobs that wrote them.
 
-== slide What lineage is for
-- **Impact analysis**: before changing `silver.orders_clean`, see every table and dashboard downstream
-- **Root cause**: a Gold number is wrong; walk upstream to the step that broke
-- **Compliance**: show where customer data flows, and who reads it
-- **Cleanup**: find tables nobody reads any more
-> Lineage is captured only for work run through Unity Catalog tables. Files read by path outside volumes break the chain.
+== tool dbx_lineage | The Lineage tab
+- 78,22 | **Lineage** tab, on any table
+- 91,33 | **Query name**: who reads this table
+- 92,53 | **Downstream**: it breaks if you change the table
+- 98,28 | **See lineage graph** draws the whole chain
+- 55,53 | **Notebooks, workflows, dashboards**: filter by type
+~ Look downstream before a change. Look upstream when a number is wrong.
 
 == mcq q5
 What does lineage help you answer before changing a Silver column?
@@ -264,6 +270,23 @@ Repair runs rerun failed tasks with the same parameters. If a task appends, the 
 + DE Associate Study Guide Ch. 6 and 8 | Production pipelines with jobs, and governance with Unity Catalog.
 + Delta Lake: The Definitive Guide Ch. 13 | Metadata management, data flow and lineage.
 + Unity Catalog privileges | The full privilege list and inheritance rules. | https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/
+
+== key
+Put each stage in its own task. Then a failure tells you which stage broke, a repair run reruns only the failed task and what follows, and independent work runs in parallel.
+
+== slide What lineage is for
+- **Impact analysis**: before changing `silver.orders_clean`, see every table and dashboard downstream
+- **Root cause**: a Gold number is wrong; walk upstream to the step that broke
+- **Compliance**: show where customer data flows, and who reads it
+- **Cleanup**: find tables nobody reads any more
+> Lineage is captured only for work run through Unity Catalog tables. Files read by path outside volumes break the chain.
+
+== tool dbx_grant | GRANT, with the mouse
+- 29,32 | **Principals**: choose a group, not a person
+- 19,48 | **SELECT**: read only
+- 43,72 | **USE SCHEMA** is needed as well, and the screen offers it
+- 85,79 | **Grant** runs the same SQL you wrote in class
+~ `GRANT SELECT ON TABLE main.sales.products TO ...` does the same thing.
 
 === worksheet
 sub: Scheduling and governing the daily pipeline

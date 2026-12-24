@@ -41,15 +41,13 @@ The letter inside = Object
 | Prefix | the start of a key, used like a folder | `silver/orders_clean/` |
 | Storage class | price and access tier | Standard, Standard-IA, Glacier |
 
-== slide Working with S3 from the CLI
-```bash
-aws s3 mb s3://bazaarkart-landing-team07 --region ap-south-1
-aws s3 cp orders_2026-03-03.json s3://bazaarkart-landing-team07/orders/ingest_date=2026-03-03/
-aws s3 ls s3://bazaarkart-landing-team07/orders/ --recursive --human-readable
-aws s3 sync ./data/ s3://bazaarkart-landing-team07/orders/ingest_date=2026-03-04/
-aws s3 rm s3://bazaarkart-landing-team07/tmp/ --recursive
-```
-~ `ls` with a prefix is how you "open a folder". There are no folders.
+== tool aws_cli | The AWS CLI at work
+- 56,14 | **mb** makes the bucket
+- 90,24 | **cp** uploads a file under a prefix
+- 69,57 | **ls --recursive** shows keys and sizes. There are no folders
+- 95,73 | **Versioning** is turned on for the lake bucket
+- 26,89 | **Enabled**: always read a setting back
+~ Recorded with the real AWS CLI against a local test copy of S3, so no bucket was billed.
 
 == slide Bucket settings that matter
 | Setting | Our choice |
@@ -256,6 +254,16 @@ A public bucket is the most common cloud data leak. Block Public Access exists s
 + Fundamentals of Data Engineering Ch. 10 | Security and privacy, including least privilege and credential hygiene.
 + Amazon S3 User Guide | Buckets, prefixes, storage classes and access control. | https://docs.aws.amazon.com/s3/
 + IAM policy simulator | Test a policy against actions before you attach it. | https://policysim.aws.amazon.com/
+
+== slide Working with S3 from the CLI
+```bash
+aws s3 mb s3://bazaarkart-landing-team07 --region ap-south-1
+aws s3 cp orders_2026-03-03.json s3://bazaarkart-landing-team07/orders/ingest_date=2026-03-03/
+aws s3 ls s3://bazaarkart-landing-team07/orders/ --recursive --human-readable
+aws s3 sync ./data/ s3://bazaarkart-landing-team07/orders/ingest_date=2026-03-04/
+aws s3 rm s3://bazaarkart-landing-team07/tmp/ --recursive
+```
+~ `ls` with a prefix is how you "open a folder". There are no folders.
 
 === worksheet
 sub: S3 zones and the least-privilege role

@@ -80,6 +80,13 @@ ans: A | ReadSchema lists the only columns the scan reads.
 | Size of 50,000 orders | about 4.2 MB | about 1.1 MB |
 ~ Lecture 13 measures this on the full history.
 
+== tool scan | One query, two file formats
+- 38,30 | **Parquet**: 1,138.8 KiB listed. Spark opens only the columns it needs
+- 88,24 | **CSV**: 3.2 MiB, and every byte must be read
+- 32,83 | **1,104 rows** pass the filter
+- 86,53 | **Same answer** from the CSV files
+~ SQL tab, delivered orders in Pune. The size shown is for whole files, so Parquet really reads even less.
+
 == mcq q3
 Which file format lets Spark read only the columns it needs?
 opt: A screenshot

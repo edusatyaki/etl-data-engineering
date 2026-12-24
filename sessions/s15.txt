@@ -89,6 +89,13 @@ RESTORE TABLE bazaarkart.silver.orders_clean TO VERSION AS OF 3;
 ```
 = Undo a bad load, audit a change, or reproduce last week's report.
 
+== tool nb_travel | MERGE and time travel, live
+- 63,43 | **MERGE**: 2,214 rows updated and 1,860 inserted
+- 60,65 | **DESCRIBE HISTORY**: one row per version
+- 42,91 | **Version 0**: 38,904 delivered orders
+- 48,95 | **Version 1**: 41,118 delivered orders
+~ The old number is still there, so you can compare or restore.
+
 == mcq q3
 Which command restores a table after a bad load at version 12?
 opt: `OPTIMIZE t`

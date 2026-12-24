@@ -108,6 +108,13 @@ cat_rev = (items
 ```
 > Select only the columns you need from the dimension table before the join. Fewer columns means a smaller shuffle.
 
+== tool nb_join | Run it in the notebook
+- 47,48 | **Two joins**: items by order, products by product
+- 30,55 | **49,631 orders** become 1,37,380 lines. Check this first
+- 52,66 | **revenue** is worked out per line, then added up
+- 33,83 | **Revenue by category**, highest first
+~ Counting rows before and after a join is the cheapest test you can write.
+
 == key
 Decide the grain of your result first: one row per what? Then join at the grain of the most detailed table and aggregate up. Most wrong totals come from joining at the wrong grain.
 

@@ -70,8 +70,13 @@ ans: A | Bronze is the complete raw record, with load metadata.
 | `gold.diwali_live` | 5-minute window, city | marketing live view |
 > Many small, clear Gold tables beat one giant table that tries to answer everything.
 
-== key
-Each layer is a contract about trust. Bronze promises completeness, Silver promises correctness at the record level, Gold promises meaning for one use. Write the rules down; that is assignment 2.
+== tool dbx_gold | Bronze, Silver and Gold in Catalog Explorer
+- 27,53 | **covid_bronze**: data as it arrived
+- 27,65 | **covid_silver**: cleaned
+- 27,59 | **covid_gold**: ready for the report
+- 53,27 | **Sample Data**: check the columns before you use a table
+- 79,58 | **Few columns, clear names**: a Gold table answers one question
+~ Example data from Microsoft's Databricks exercises. We build the same three layers for orders.
 
 == mcq q2
 The CEO's dashboard should read from...
@@ -284,6 +289,9 @@ New customer? Make a new ring = New use case, new Gold table
 + Delta Lake: The Definitive Guide Ch. 9 | Architecting your lakehouse: the medallion architecture in depth.
 + Fundamentals of Data Engineering Ch. 8 | Queries, modelling and transformation: grain, facts, dimensions.
 + What is the medallion architecture | Databricks' short reference page. | https://docs.databricks.com/aws/en/lakehouse/medallion
+
+== key
+Each layer is a contract about trust. Bronze promises completeness, Silver promises correctness at the record level, Gold promises meaning for one use. Write the rules down; that is assignment 2.
 
 === worksheet
 sub: The medallion for BazaarKart orders

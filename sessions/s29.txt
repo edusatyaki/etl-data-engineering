@@ -75,6 +75,13 @@ def test_silver_merge_is_idempotent(spark):
 - **Data tests**: checks on real tables at the gate (Lecture 25)
 - **Rerun tests**: same date twice, same result
 
+== tool pytest | Test evidence you can show
+- 38,20 | **pytest -v** lists every test by name
+- 62,51 | **Names say the rule** they protect
+- 98,75 | **PASSED** for each one
+- 66,91 | **4 passed**: keep this output for your submission
+~ The tests use four made-up rows, so they finish in seconds.
+
 == mcq q2
 Which is a unit test for a transformation?
 opt: Counting files in S3

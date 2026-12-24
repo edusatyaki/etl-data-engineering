@@ -279,6 +279,12 @@ Long lineage chains make recovery slow: a lost partition at step 40 replays 40 s
 + DDIA Ch. 7 Sharding | How keys are assigned to partitions and what skew does to one unlucky partition.
 + Spark RDD paper (Zaharia et al.) | The original idea of lineage-based fault tolerance. Section 2 is readable. | https://www.usenix.org/conference/nsdi12/technical-sessions/presentation/zaharia
 
+== tool nb_partitions | The notebook in Jupyter
+- 53,51 | **repartition(4)** cuts the orders into four pieces
+- 10,59 | **4** partitions, so Spark runs four tasks
+- 23,85 | **12,500 rows** in each: an even split
+~ Jupyter runs on your laptop: `jupyter notebook`, then open the file in the browser.
+
 === worksheet
 sub: Splitting the orders
 starter: Starter files: `starter/etl-s02/`: `partitions.ipynb` and `data/orders.csv`.

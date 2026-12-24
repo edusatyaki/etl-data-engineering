@@ -130,13 +130,13 @@ opt: In two different consumer groups, each reading all events
 opt: One reads from the other's database
 ans: C | Separate groups read the same topic independently.
 
-== slide Scaling with partitions
-| Consumers in the group | Partitions each reads (6 partitions) |
-| 1 | 6 |
-| 3 | 2 |
-| 6 | 1 |
-| 8 | 1, and 2 consumers sit idle |
-> The number of partitions caps the parallelism of one consumer group. Choose it with growth in mind.
+== tool kafka | Partitions and offsets for real
+- 90,14 | **--partitions 3**: up to three consumers can share the work
+- 55,45 | **Partition 0, 1, 2**, each with its own leader
+- 53,79 | **CURRENT-OFFSET**: where this group stopped reading
+- 71,79 | **LOG-END-OFFSET**: the newest event
+- 80,94 | **LAG 80**: events waiting in partition 2
+~ We sent 300 events and read 220. If the lag keeps growing, add consumers, up to one per partition.
 
 == real bookmark | A bookmark remembers for you
 Page number = Offset
@@ -292,6 +292,14 @@ Meera: It did its work, but did not write down where it stopped.
 + Kafka: The Definitive Guide Ch. 1 and 4 | Meet Kafka; consumers, groups, offsets and rebalancing.
 + Designing Data-Intensive Applications Ch. 12 | Stream processing: event time, windows, joins and exactly-once.
 + Structured Streaming with Kafka | Spark's Kafka source and sink options. | https://spark.apache.org/docs/latest/structured-streaming-kafka-integration.html
+
+== slide Scaling with partitions
+| Consumers in the group | Partitions each reads (6 partitions) |
+| 1 | 6 |
+| 3 | 2 |
+| 6 | 1 |
+| 8 | 1, and 2 consumers sit idle |
+> The number of partitions caps the parallelism of one consumer group. Choose it with growth in mind.
 
 === worksheet
 sub: Partitions, groups and offsets

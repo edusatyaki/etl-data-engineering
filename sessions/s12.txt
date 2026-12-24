@@ -43,13 +43,14 @@ Entry card decides your floor = Unity Catalog permissions
 
 == section Workspace, notebooks, data objects
 
-== slide The workspace
-- **Workspace browser**: folders of notebooks, files and Git folders
-- **Catalog Explorer**: catalogs, schemas, tables, volumes
-- **Compute**: clusters and SQL warehouses
-- **Workflows**: scheduled jobs
-- **SQL editor**: queries and dashboards
-> One workspace per team or environment. Our course workspace has a folder per student.
+== tool dbx_catalog | The Databricks workspace
+- 14,19 | **Workspace**: folders and notebooks
+- 10,28 | **Catalog**: catalogs, schemas, tables and volumes
+- 15,32 | **Workflows**: scheduled jobs
+- 11,38 | **Compute**: clusters
+- 13,48 | **SQL Editor**: queries and dashboards
+- 29,34 | **main** is a catalog. Its schemas are listed on the right
+~ Menu names move between releases. Look for the same words.
 
 == slide Notebooks in Databricks
 ```python
@@ -66,6 +67,14 @@ GROUP BY city ORDER BY orders DESC
 - `%sql`, `%python`, `%md`, `%sh` switch the language of one cell
 - `display()` shows a sortable table with a built-in chart
 - `spark` and `dbutils` already exist
+
+== tool dbx_notebook | A notebook with real output
+- 32,9 | **Python** is the default language of this notebook
+- 76,11 | **Cluster**: the green dot means it is running
+- 70,11 | **Run all** runs every cell in order
+- 27,34 | **Table output** from `display()`
+- 90,46 | **Red boxes**: a duplicate row and a missing value to clean
+~ Example data from Microsoft's Databricks exercises, not BazaarKart.
 
 == def Three-level namespace
 In Unity Catalog every table is addressed as catalog.schema.table. A catalog groups schemas; a schema (also called a database) groups tables, views and volumes.
@@ -134,9 +143,6 @@ Paying for the wait, not the ride = Idle hours on the bill
 | Workers / autoscaling | fixed count or a min to max range | 1 to 2, autoscale |
 | Auto-termination | stop after idle minutes | 20 minutes |
 | Access mode | who can attach and how they are isolated | standard (shared) or dedicated |
-
-== key
-Develop on all-purpose compute; run production on job compute. Auto-termination is not optional on a student budget: an idle 4-node cluster left on over a weekend costs more than the whole lab.
 
 == mcq q3
 A nightly pipeline should run on which compute?
@@ -274,6 +280,17 @@ Notebooks make it easy to run cells out of order. A notebook that works only bec
 + Databricks Certified DE Associate Study Guide Ch. 1 | Workspace, clusters, notebooks and Git folders, with exam-style questions.
 + Databricks Academy: Get Started with Data Engineering | Free self-paced course on the same workspace. | https://www.databricks.com/learn/training
 + Databricks Free Edition | Sign up to practise outside the course workspace. | https://www.databricks.com/learn/free-edition
+
+== slide The workspace
+- **Workspace browser**: folders of notebooks, files and Git folders
+- **Catalog Explorer**: catalogs, schemas, tables, volumes
+- **Compute**: clusters and SQL warehouses
+- **Workflows**: scheduled jobs
+- **SQL editor**: queries and dashboards
+> One workspace per team or environment. Our course workspace has a folder per student.
+
+== key
+Develop on all-purpose compute; run production on job compute. Auto-termination is not optional on a student budget: an idle 4-node cluster left on over a weekend costs more than the whole lab.
 
 === worksheet
 sub: The pipeline on Databricks

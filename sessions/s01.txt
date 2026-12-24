@@ -334,6 +334,13 @@ answers: Extra slides A3
 + Designing Data-Intensive Applications, Ch. 1 | Trade-offs: latency, throughput and why simple wins. Read the section on scalability.
 + Data Engineering Zoomcamp | Module 1 sets up the same tools we use. Free, on GitHub. | https://github.com/DataTalksClub/data-engineering-zoomcamp
 
+== tool lab0 | Lab 0 on a working laptop
+- 24,16 | **Python 3.10 or 3.11** prints first
+- 44,26 | **Java 17** must be found, or Spark will not start
+- 50,62 | **version 3.5.1** is the Spark the course uses
+- 38,95 | **Your first commit** closes the lab
+~ The setup guide is in the course list, just above Lecture 1.
+
 === worksheet
 sub: The BazaarKart pipeline map
 starter: Starter files: `starter/etl-s01/` in the course repository: `data/` (five files), `profile_files.py` and `design_note.md`.

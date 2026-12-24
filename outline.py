@@ -1,9 +1,7 @@
 """The course outline page (30 classes, two projects) and the post-class quiz pages."""
 import html, re
 
-MODULES = [(1, "Foundations"), (3, "Spark from the inside"), (9, "Making Spark fast"), (12, "Databricks, storage and Delta Lake"),
-           (17, "Reliable loads and governance"), (20, "Cloud and AWS"), (22, "Orchestration with Airflow"),
-           (25, "Quality, observability and streaming"), (28, "Capstone")]
+from plan_data import ROWS, COLS
 
 # shown after the class with this number
 MARKS = {8: "Project 1 starts with the tables built in this class", 11: "Project 1, part 1: Graded assignment 1, due before Class 12",
@@ -40,21 +38,15 @@ def shell(title, cls, body, ver, up=""):
             f'<link rel="stylesheet" href="{up}assets/pages.css?v={ver}"></head><body>{body.replace("@@", cls)}</body></html>')
 
 def outline_page(entries, course, inline, ver, mins, mc, mp, midsem):
-    mods = dict(MODULES)
+    assert len(entries) == len(ROWS), "plan_data.py and sessions/ have different class counts"
     rows = ""
-    for e in entries:
-        n = int(e["lecture"])
-        if n in mods:
-            nxt = min([m for m, _ in MODULES if m > n], default=len(entries) + 1)
-            rows += f'<tr class="mod"><td colspan="4">{html.escape(mods[n])} · Classes {n} to {nxt - 1}</td></tr>'
-        secs = [a for k, a, _ in e["slides"] if k == "section"]
-        hand = next((a.partition(" ")[2] for k, a, _ in e["slides"] if k == "handson"), "")
-        if hand == "Worksheet sprint": hand = "Worksheet exercises in pairs"
-        sub = "" if len(secs) == 1 else f'<small>{inline(" · ".join(secs))}</small>'
-        rows += (f'<tr><td class="n">{n}</td><td><b>{inline(e["title"])}</b>{sub}</td><td>{inline(hand)}</td>'
-                 f'<td class="l"><a href="index.html#{e["id"]}" target="_top">Slides, {mc} MCQs</a><a href="index.html#{e["id"]}-quiz" target="_top">Post-class, {mp} MCQs</a></td></tr>')
-        if n in MARKS: rows += f'<tr class="ms"><td colspan="4">{MARKS[n]}</td></tr>'
-        if n == midsem: rows += f'<tr class="ex"><td colspan="4">Mid-semester examination · Classes 1 to {midsem}</td></tr>'
+    for e, (n, _, mod, topic, subs, imp, know) in zip(entries, ROWS):
+        assert n == int(e["lecture"])
+        li = "".join(f"<li>{html.escape(x)}</li>" for x in subs)
+        rows += (f'<tr class="b{n % 2}"><td class="n">{n}</td><td><b>{html.escape(mod)}</b></td><td><b>{html.escape(topic)}</b><span class="l"><a href="index.html#{e["id"]}" target="_top">Slides, {mc} MCQs</a><a href="index.html#{e["id"]}-quiz" target="_top">Post-class, {mp} MCQs</a></span></td>'
+                 f'<td><ul>{li}</ul></td><td>{html.escape(imp)}</td><td>{html.escape(know)}</td></tr>')
+        if n in MARKS: rows += f'<tr class="ms"><td colspan="6">{MARKS[n]}</td></tr>'
+        if n == midsem: rows += f'<tr class="ex"><td colspan="6">Mid-semester examination · Classes 1 to {midsem}</td></tr>'
     N = len(entries)
     facts = [(N, "classes"), (f"{mins} min", "each class"), (mc * N, f"MCQs in class, {mc} each"), (mp * N, f"MCQs after class, {mp} each"), (len(PROJECTS), "projects")]
     plan = [(4, "Check-in", "attendance, homework"), (2, "Story", "a scene at BazaarKart"), (24, "Concepts", "photos, examples and 5 timed MCQs"), (4, "Quick quiz", "5 more MCQs"), (12, "Hands-on", "notebook or worksheet"), (4, "Wrap-up", "takeaways, homework")]
@@ -68,9 +60,9 @@ def outline_page(entries, course, inline, ver, mins, mc, mp, midsem):
             f'<div class="facts">{"".join(f"<div><b>{v}</b><span>{l}</span></div>" for v, l in facts)}</div>'
             f'<h2>How a {mins}-minute class runs</h2><div class="plan">{"".join(f"<div style=flex:{max(m, 7)}><b>{m} min</b>{t}: {x}</div>" for m, t, x in plan)}</div>'
             f'<p>This is the usual split. The plan slide of each class shows its exact minutes. Each MCQ in class has a 10-second timer. The post-class quiz has no timer and explains every answer.</p>'
-            f'<h2>The {N} classes</h2><table><tr><th>Class</th><th>Topic</th><th>Hands-on</th><th>Open</th></tr>{rows}</table>'
+            f'<h2>The {N} lectures</h2><table class="lp"><tr>{"".join(f"<th>{c}</th>" for c in COLS)}</tr>{rows}</table>'
             f'<h2 class="newpage">The two projects</h2><p>The three graded assignments are parts of the projects, so the projects build on work done in class.</p>{proj}</main>')
-    return shell(f"Course outline · {course}", "", body, ver)
+    return shell(f"Course outline · {course}", "wide", body, ver)
 
 QUIZ_JS = r'''
 const F=document.getElementById('f'),out=document.getElementById('out'),key='etl-quiz-'+F.dataset.id,sets=[...F.querySelectorAll('fieldset')];

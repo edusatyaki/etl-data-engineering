@@ -822,7 +822,7 @@ def build_hub(entries):
     rows = []
     for e in entries:
         q = html.escape(f'{e["id"]} l{e["lecture"]} {re.sub(r"[*`]", "", e["title"]).lower()} {e["co"].lower()}')
-        rows.append(f'<a class="s" href="{e["id"]}/index.html#/1" data-id="{e["id"]}" data-deck="{e["id"]}/index.html#/1" data-sheet="{e["id"]}/worksheet.html" data-quiz="{e["id"]}/quiz.html" data-extra="{e["id"] + "/extra.html" if e["x"] else ""}" data-q="{q}"><b>L{e["lecture"]}</b><span>{inline(e["title"])}</span><small>Week {week(e["lecture"])} · {CLASS_MIN} min · {e["co"]} · {e["n"]} slides</small></a>')
+        rows.append(f'<a class="s" href="{e["id"]}/index.html#/1" data-id="{e["id"]}" data-deck="{e["id"]}/index.html#/1" data-sheet="{e["id"]}/worksheet.html" data-quiz="{e["id"]}/quiz.html" data-outline="{e["id"]}/outline.html" data-extra="{e["id"] + "/extra.html" if e["x"] else ""}" data-q="{q}"><b>L{e["lecture"]}</b><span>{inline(e["title"])}</span><small>Week {week(e["lecture"])} · {CLASS_MIN} min · {e["co"]} · {e["n"]} slides</small></a>')
         if int(e["lecture"]) == MIDSEM_AFTER:
             rows.append(f'<div class="sep">Mid-semester examination · Lectures 1 to {MIDSEM_AFTER}</div>')
     tpl = (ENG / "hub.html").read_text()
@@ -860,23 +860,25 @@ def main():
         if extra: (d / "extra.html").write_text(build_deck(meta, extra, True))
         (d / "worksheet.html").write_text(build_ws(meta, ws))
         entries.append({"id": path.stem, "lecture": meta["lecture"], "co": meta.get("co", ""), "title": meta["title"], "n": pages(slides), "x": bool(extra), "slides": slides})
+        (d / "outline.html").write_text(OL.class_page(meta, slides[1][1], COURSE, VER, MIDSEM_AFTER))
         (d / "quiz.html").write_text(OL.quiz_page(meta, COURSE, inline, VER))
         print(f"{path.stem}: {pages(slides)} slides + {pages(extra)} extra")
     (OUT / "index.html").write_text(build_hub(entries))
     (OUT / "outline.html").write_text(OL.outline_page(entries, COURSE, inline, VER, CLASS_MIN, MCQ_CLASS, MCQ_POST, MIDSEM_AFTER))
+    (OUT / "lectures.html").write_text(OL.lectures_page(entries, COURSE, VER, CLASS_MIN, MCQ_CLASS, MCQ_POST, MIDSEM_AFTER))
     (OUT / ".nojekyll").write_text("")
     shutil.copy(ROOT / "README.md", OUT / "README.md") if (ROOT / "README.md").exists() else None
     if "--pdf" in sys.argv and Path(CHROME).exists():
-        page = OUT / "outline.html"; web = page.read_text()
-        page.write_text(web.replace('href="index.html#', f'href="{SITE}index.html#'))
+        web = {OUT / f: (OUT / f).read_text() for f in ("outline.html", "lectures.html")}
+        for p, t in web.items(): p.write_text(t.replace('href="index.html#', f'href="{SITE}index.html#'))
         def to_pdf(h):
             pdf = h.with_suffix(".pdf")
             with tempfile.TemporaryDirectory() as prof: subprocess.run([CHROME, "--headless=new", f"--user-data-dir={prof}", "--disable-gpu", "--no-pdf-header-footer", "--run-all-compositor-stages-before-draw",
                             f"--print-to-pdf={pdf}", h.as_uri()], capture_output=True, timeout=120)
             return f"pdf {h.parent.name} {pdf.exists()}"
         with ThreadPoolExecutor(4) as pool:
-            print("\n".join(pool.map(to_pdf, [OUT / e["id"] / "worksheet.html" for e in entries] + [page])))
-        page.write_text(web)
+            print("\n".join(pool.map(to_pdf, [OUT / e["id"] / "worksheet.html" for e in entries] + list(web))))
+        for p, t in web.items(): p.write_text(t)
 
 if __name__ == "__main__":
     main()

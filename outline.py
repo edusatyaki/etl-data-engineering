@@ -1,7 +1,10 @@
 """The course outline page (30 classes, two projects) and the post-class quiz pages."""
-import html, re
+import html, json, re
+from pathlib import Path
 
 from plan_data import ROWS, COLS
+
+CO = json.loads((Path(__file__).resolve().parent / "class_outlines.json").read_text())   # books, and one outline per class
 
 # shown after the class with this number
 MARKS = {8: "Project 1 starts with the tables built in this class", 11: "Project 1, part 1: Graded assignment 1, due before Class 12",
@@ -63,6 +66,48 @@ def outline_page(entries, course, inline, ver, mins, mc, mp, midsem):
             f'<h2>The {N} lectures</h2><table class="lp"><tr>{"".join(f"<th>{c}</th>" for c in COLS)}</tr>{rows}</table>'
             f'<h2 class="newpage">The two projects</h2><p>The three graded assignments are parts of the projects, so the projects build on work done in class.</p>{proj}</main>')
     return shell(f"Course outline · {course}", "wide", body, ver)
+
+def _ul(items): return "<ul>" + "".join(f"<li>{html.escape(x)}</li>" for x in items) + "</ul>"
+def _cmp(c): return "Comparison" if c["compare"].startswith("a viva") else "Comparisons"
+
+def class_page(meta, plan, course, ver, midsem):
+    """sNN/outline.html: the outline of one class"""
+    c = CO["classes"][int(meta["lecture"]) - 1]; e = html.escape; id_ = meta["id"]
+    assert c["n"] == int(meta["lecture"])
+    start, rows = 0, ""
+    for t, m, _ in plan:
+        rows += f'<tr><td class="t">{start} to {start + m}</td><td>{e(re.sub(r"[*`]", "", t))}</td><td class="t">{m} min</td></tr>'; start += m
+    books = "".join(f"<li><b>{k}</b> {e(CO['books'][k])}</li>" for k in dict.fromkeys(re.findall(r"\b[TRO]\d\b", c["reading"])))
+    note = [MARKS[c["n"]]] if c["n"] in MARKS else []
+    if c["n"] == midsem: note.append(f"Mid-semester examination: Classes 1 to {midsem}")
+    link = lambda h, t: f'<a href="../index.html#{id_}{h}" target="_top">{t}</a>'
+    body = (f'<main class="page @@"><p class="mod">{e(c["module"])}</p><h1>Lecture {c["n"]}. {e(c["title"])}</h1><p class="sub">Class outline · {start} minutes · {e(c["co"])}</p>'
+            f'<p class="go">{link("", "Slides")}{link("-sheet", "Worksheet")}{link("-quiz", "Post-class quiz")}<a href="../index.html#lectures" target="_top">All 30 classes</a></p>'
+            f'<div class="two"><section><h2>What this class covers</h2>{_ul(c["topics"])}<h2>Opening story</h2><p>{e(c["story"])}</p><p><b>{_cmp(c)}:</b> {e(c["compare"])}</p></section>'
+            f'<section><h2>Minute by minute</h2><table class="run">{rows}</table></section></div>'
+            f'<div class="two"><section><h2>In class</h2><p>{e(c["inclass"])}</p></section><section><h2>After class</h2><p>{e(c["after"])}</p></section></div>'
+            + "".join(f'<p class="due">{e(x)}</p>' for x in note)
+            + f'<h2>Reading: {e(c["reading"])}</h2><ul class="books">{books}</ul></main>')
+    return shell(f'Class outline · L{c["n"]} {c["title"]}', "cls", body, ver, "../")
+
+def lectures_page(entries, course, ver, mins, mc, mp, midsem):
+    """lectures.html: the lecture outline, one table per module"""
+    e = html.escape; assert len(entries) == len(CO["classes"])
+    mods = list(dict.fromkeys(c["module"] for c in CO["classes"])); body = ""
+    for mod in mods:
+        cs = [c for c in CO["classes"] if c["module"] == mod]; rows = ""
+        for c in cs:
+            i = entries[c["n"] - 1]["id"]
+            rows += (f'<tr class="b{c["n"] % 2}"><td class="n">{c["n"]}</td><td><b>{e(c["title"])}</b><small>{e(c["co"])}<br>Reading: {e(c["reading"])}</small><span class="l"><a href="index.html#{i}" target="_top">Slides</a><a href="index.html#{i}-outline" target="_top">Class outline</a></span></td>'
+                     f'<td>{e(c["story"])}<p class="cmp"><b>{_cmp(c)}:</b> {e(c["compare"])}</p></td><td>{_ul(c["topics"])}</td><td>{e(c["inclass"])}</td><td>{e(c["after"])}</td></tr>')
+            if c["n"] == midsem: rows += f'<tr class="ex"><td colspan="6">Mid-semester examination · Classes 1 to {midsem}</td></tr>'
+        a, b = cs[0]["n"], cs[-1]["n"]
+        heads = "".join(f"<th>{h}</th>" for h in ("Lec", "Lecture", "Opening story", "Topics covered", "In class", "After class"))
+        body += f'<h2>{e(mod)} (Lectures {a} {"and" if b == a + 1 else "to"} {b})</h2><table class="lp lo"><thead><tr>{heads}</tr></thead><tbody>{rows}</tbody></table>'
+    books = "".join(f"<li><b>{k}</b> {e(v)}</li>" for k, v in CO["books"].items())
+    body = (f'<div class="tools"><a href="lectures.pdf" target="_blank">Download PDF</a></div><main class="page @@"><h1>Lecture outline</h1><p class="sub">{e(course)}. {len(entries)} classes of {mins} minutes, all built on one case: BazaarKart, an online retail store. '
+            f'A class opens with a short story, explains each idea with a real-life comparison, asks {mc} timed questions and ends with a practical activity. A {mp}-question quiz follows after class.</p>{body}<h2>Reading list</h2><ul class="books">{books}</ul></main>')
+    return shell(f"Lecture outline · {course}", "wide", body, ver)
 
 QUIZ_JS = r'''
 const F=document.getElementById('f'),out=document.getElementById('out'),key='etl-quiz-'+F.dataset.id,sets=[...F.querySelectorAll('fieldset')];

@@ -1,0 +1,556 @@
+{
+ "books": {
+  "T1": "Reis and Housley. Fundamentals of Data Engineering. O'Reilly, 2022.",
+  "T2": "Damji, Wenig, Das and Lee. Learning Spark, 2nd ed. O'Reilly, 2020. Written for Spark 3.0.",
+  "T3": "Lee, Wentling, Haines and Babu. Delta Lake: The Definitive Guide. O'Reilly, 2024.",
+  "T4": "de Ruiter, Cabral, Geusebroek, van der Ende and Harenslak. Data Pipelines with Apache Airflow, 2nd ed. Manning, 2026. Revised for Airflow 3.",
+  "R1": "Kleppmann and Riccomini. Designing Data-Intensive Applications, 2nd ed. O'Reilly, 2026.",
+  "R2": "Chambers and Zaharia. Spark: The Definitive Guide. O'Reilly, 2018.",
+  "R3": "Alhussein. Databricks Certified Data Engineer Associate Study Guide. O'Reilly, 2025.",
+  "R4": "Shapira, Palino, Sivaram and Petty. Kafka: The Definitive Guide, 2nd ed. O'Reilly, 2021.",
+  "R5": "Moses, Gavish and Vorwerck. Data Quality Fundamentals. O'Reilly, 2022.",
+  "R6": "Sanderson, Freeman and Schmidt. Data Contracts. O'Reilly, 2025.",
+  "O1": "Amazon Web Services. Amazon S3 User Guide. docs.aws.amazon.com/s3."
+ },
+ "classes": [
+  {
+   "n": 1,
+   "module": "Distributed Computing & Apache Spark",
+   "title": "Data Engineering Lifecycle & Workload Design",
+   "co": "CO1",
+   "reading": "T1 Ch. 2; R1 Ch. 1",
+   "story": "The finance dashboard shows zero revenue for Pune. Which step broke?",
+   "compare": "dairy farm to tea, lift or escalator, scooter or trucks.",
+   "topics": [
+    "The five lifecycle stages: source, ingestion, processing, storage and analytics",
+    "Ingestion choices: how often, full or incremental, push or pull",
+    "Batch or streaming, decided by how long the business can wait",
+    "ETL and ELT: where the transform happens, and why most teams now load raw data first",
+    "How big is big: when one machine is enough and when Spark is justified"
+   ],
+   "inclass": "Worksheet in pairs: map the pipeline, then choose batch or streaming and ETL or ELT.",
+   "after": "Finish Lab 0 and write the pipeline design note for five BazaarKart workloads."
+  },
+  {
+   "n": 2,
+   "module": "Distributed Computing & Apache Spark",
+   "title": "Distributed Processing Fundamentals",
+   "co": "CO1",
+   "reading": "R1 Ch. 7 and 11",
+   "story": "Data science wants revenue per customer from 180 GB of orders by tomorrow morning.",
+   "compare": "ten billing counters, Mumbai's dabbawalas.",
+   "topics": [
+    "Partitions, and work that needs no contact between workers",
+    "Map, then combine",
+    "The shuffle, and why it is the expensive part",
+    "Partial sums that reduce the rows before they move",
+    "Fault tolerance: copying data or recomputing it from lineage, and why steps must be deterministic"
+   ],
+   "inclass": "Split the orders into four partitions, total revenue per city, and count the rows that would cross the network.",
+   "after": "Finish the notebook and mark the shuffle steps in the design note."
+  },
+  {
+   "n": 3,
+   "module": "Distributed Computing & Apache Spark",
+   "title": "Apache Spark Architecture",
+   "co": "CO2",
+   "reading": "T2 Ch. 1; R2 Ch. 15",
+   "story": "Kabir runs toPandas() and the whole application falls over.",
+   "compare": "a construction site, a busy kitchen.",
+   "topics": [
+    "What Spark is, and what it is used for",
+    "Driver, executors and cluster manager",
+    "SparkSession, and one application with many jobs",
+    "Running a script on a cluster with spark-submit",
+    "What happens when count() is called, and the main tabs of the Spark UI"
+   ],
+   "inclass": "Run a first application with four cores, find the driver and executors in the Spark UI, then rerun with two cores.",
+   "after": "Write three sentences on what the driver did and what the executors did."
+  },
+  {
+   "n": 4,
+   "module": "Distributed Computing & Apache Spark",
+   "title": "Spark Application Execution",
+   "co": "CO2",
+   "reading": "T2 Ch. 2; R2 Ch. 15",
+   "story": "A filter on 180 GB seems to finish in two milliseconds. Did it really run?",
+   "compare": "a waiter's order, a relay race.",
+   "topics": [
+    "Transformations and actions, and why Spark is lazy",
+    "Jobs, stages and tasks",
+    "Narrow and wide transformations, and one aggregation in two stages",
+    "Where the number of partitions comes from",
+    "What happens when a task fails"
+   ],
+   "inclass": "Trace two queries in the Spark UI and note the jobs, stages, tasks and shuffle sizes.",
+   "after": "Submit the annotated execution trace for both queries."
+  },
+  {
+   "n": 5,
+   "module": "Distributed Computing & Apache Spark",
+   "title": "DataFrames, Spark SQL & Query Plans",
+   "co": "CO2",
+   "reading": "T2 Ch. 3; R2 Ch. 4",
+   "story": "The SQL team and the Python team argue about which is faster.",
+   "compare": "a printed form, a navigation app.",
+   "topics": [
+    "DataFrames, and why the schema matters",
+    "SQL operations and their DataFrame equivalents",
+    "The same query written both ways, giving the same plan",
+    "From code to logical plan, optimised plan and physical plan",
+    "Reading explain(): FileScan, Filter, Exchange and HashAggregate"
+   ],
+   "inclass": "Worksheet in pairs: turn SQL into DataFrame code and read a plan.",
+   "after": "Run explain() on two queries from the last lab and mark every Exchange."
+  },
+  {
+   "n": 6,
+   "module": "Distributed Computing & Apache Spark",
+   "title": "Query Optimisation: Pushdown & Pruning",
+   "co": "CO2",
+   "reading": "T2 Ch. 3; R2 Ch. 4",
+   "story": "A report needs two columns for Pune, but the job asks the warehouse for everything.",
+   "compare": "a shopping list at the kirana shop, a buffet.",
+   "topics": [
+    "Predicate pushdown: filter while reading the file",
+    "Column pruning: read only the columns the query needs",
+    "CSV compared with Parquet",
+    "Filters that block pushdown, such as a function or a UDF on the column"
+   ],
+   "inclass": "Compare two plans, find PushedFilters and ReadSchema, and repeat the test on CSV.",
+   "after": "Rewrite one filter that blocks pushdown and show both plans."
+  },
+  {
+   "n": 7,
+   "module": "Distributed Computing & Apache Spark",
+   "title": "PySpark Transformations: Joins & Cleaning",
+   "co": "CO2",
+   "reading": "T2 Ch. 5; R2 Ch. 7 and 8",
+   "story": "Revenue looks 2.8 times too good.",
+   "compare": "an airport check-in counter, sorting vegetables before cooking.",
+   "topics": [
+    "The orders, items and products tables, and what one row means in each",
+    "Inner, left and anti joins",
+    "How a join on a repeated key multiplies rows and inflates totals",
+    "Aggregations with agg, and revenue per category",
+    "Cleaning duplicates, nulls, city names and test orders with built-in functions"
+   ],
+   "inclass": "Worksheet in pairs: predict row counts after joins, then plan the cleaning of the orders.",
+   "after": "Finish the clean orders table and write what one row means in three tables."
+  },
+  {
+   "n": 8,
+   "module": "Distributed Computing & Apache Spark",
+   "title": "PySpark Transformations: Window Functions",
+   "co": "CO2",
+   "reading": "T2 Ch. 5; R2 Ch. 7 and 8",
+   "story": "Marketing wants the top three products in every category.",
+   "compare": "a marathon result sheet, talking through an interpreter.",
+   "topics": [
+    "Window functions compared with groupBy",
+    "row_number, rank and dense_rank, and lag",
+    "Running and moving totals",
+    "The risk of a window with no partitionBy",
+    "UDFs, why they are slow, and the same logic with built-in functions"
+   ],
+   "inclass": "Build four analysis-ready tables and time a UDF against a built-in function.",
+   "after": "Submit the transformation notebook. Project 1 starts with these four tables."
+  },
+  {
+   "n": 9,
+   "module": "Distributed Computing & Apache Spark",
+   "title": "Partitions, Shuffles & Join Strategies",
+   "co": "CO2, CO1",
+   "reading": "T2 Ch. 7; R2 Ch. 8",
+   "story": "A daily job that took 4 minutes in January takes 47 minutes in the Diwali sale.",
+   "compare": "lanes at a toll plaza, delivering a newspaper to every home.",
+   "topics": [
+    "repartition and coalesce, and when to use each",
+    "Too many small files, and the danger of coalesce(1)",
+    "Sort-merge join: both sides are shuffled and sorted",
+    "Broadcast hash join: the small table is copied to every executor",
+    "How Spark chooses, and when a broadcast is a bad idea"
+   ],
+   "inclass": "Worksheet in pairs: choose repartition or coalesce, and pick a join strategy for each case.",
+   "after": "Run the same query with a sort-merge join and a broadcast join, and save both plans."
+  },
+  {
+   "n": 10,
+   "module": "Distributed Computing & Apache Spark",
+   "title": "Data Skew",
+   "co": "CO2",
+   "reading": "T2 Ch. 7; R2 Ch. 8",
+   "story": "One seller receives four lakh orders in a day.",
+   "compare": "one packed train coach beside an empty one, one long queue split into many lanes.",
+   "topics": [
+    "What skew is, and why one task holds back the whole stage",
+    "Finding skew in the Spark UI: maximum against 75th percentile",
+    "Fixes: broadcast the other side, adaptive query execution (AQE), salting",
+    "Salting, step by step"
+   ],
+   "inclass": "Run the slow seller join as a baseline, with AQE off, with a broadcast and with salting, and record the times.",
+   "after": "Complete the table of runs and start Graded assignment 1."
+  },
+  {
+   "n": 11,
+   "module": "Distributed Computing & Apache Spark",
+   "title": "Spark Performance Tuning",
+   "co": "CO2",
+   "reading": "T2 Ch. 7; R2 Ch. 18 and 19",
+   "story": "Kabir changes five settings and the job is faster, but nobody knows which one helped.",
+   "compare": "the masala dabba beside the stove, a doctor who measures first.",
+   "topics": [
+    "cache and persist, storage levels, and when caching is worth it",
+    "A method: measure, locate the slow stage, name the cause, change one thing",
+    "Reading symptoms in the Spark UI: large input, shuffle, spill and skew",
+    "Choosing the number of shuffle partitions",
+    "A fair benchmark: same data, three runs, report the median"
+   ],
+   "inclass": "Record a baseline and one change, each run three times, with evidence from the Spark UI.",
+   "after": "Submit Graded assignment 1, the performance report, before Lecture 12."
+  },
+  {
+   "n": 12,
+   "module": "Databricks, Delta Lake & Lakehouse",
+   "title": "Working in Databricks",
+   "co": "CO3",
+   "reading": "R3 Ch. 1",
+   "story": "\"It works on my laptop\", but not on Nandini's.",
+   "compare": "renting a desk or building an office, an auto waiting with its meter running.",
+   "topics": [
+    "What Databricks adds to Spark",
+    "Workspace, notebooks and Git folders",
+    "Catalog, schema and table, and files in volumes",
+    "All-purpose compute and job compute, and the cost of idle clusters",
+    "Moving a laptop notebook to Databricks"
+   ],
+   "inclass": "Port the Lecture 8 pipeline to Databricks and save two tables in your own schema.",
+   "after": "Check the row counts and push the workspace folder to GitHub."
+  },
+  {
+   "n": 13,
+   "module": "Databricks, Delta Lake & Lakehouse",
+   "title": "Lakehouse Storage Design",
+   "co": "CO3",
+   "reading": "T1 Ch. 6; T3 Ch. 1",
+   "story": "Finance finds a bill of Rs 40,000 for reading one day of data.",
+   "compare": "a library and a store room, paying Rs 10,000 in one-rupee coins.",
+   "topics": [
+    "Data warehouse, data lake and lakehouse",
+    "Why data lakes became swamps",
+    "Row layout and column layout, and what Parquet gives analytics",
+    "Partitioned tables and how to choose a partition column",
+    "The small-files problem"
+   ],
+   "inclass": "Measure two queries on CSV, Parquet and partitioned Parquet, comparing size, time and files read.",
+   "after": "Write a one-page storage-layout decision note based on the measurements."
+  },
+  {
+   "n": 14,
+   "module": "Databricks, Delta Lake & Lakehouse",
+   "title": "Delta Lake Tables: Transaction Log & Schemas",
+   "co": "CO3",
+   "reading": "T2 Ch. 9; T3 Ch. 3",
+   "story": "A report shows a total that never existed, because it read a half-finished write.",
+   "compare": "a shop's account book, a metro gate.",
+   "topics": [
+    "The Delta transaction log and what one commit contains",
+    "ACID behaviour on files in storage",
+    "Creating, writing and reading Delta tables",
+    "Schema enforcement: what is rejected and what is allowed",
+    "Schema evolution, and why mergeSchema should not be on everywhere"
+   ],
+   "inclass": "Worksheet in pairs: follow the log from version to version and predict which writes are rejected.",
+   "after": "Read two commit files and produce a schema error on purpose."
+  },
+  {
+   "n": 15,
+   "module": "Databricks, Delta Lake & Lakehouse",
+   "title": "Delta Lake Tables: MERGE & Time Travel",
+   "co": "CO3",
+   "reading": "T2 Ch. 9; T3 Ch. 3",
+   "story": "Kabir may have loaded yesterday's file twice. Can last night be undone?",
+   "compare": "a railway reservation list, a photo album.",
+   "topics": [
+    "MERGE: update the matches and insert the rest in one commit",
+    "MERGE in SQL and in Python",
+    "Table history and time travel to an earlier version",
+    "OPTIMIZE for small files, and VACUUM for old files",
+    "Why VACUUM limits how far back time travel can go"
+   ],
+   "inclass": "Load Bronze, build Silver, trigger a schema error, MERGE a file of updates and query an older version.",
+   "after": "Finish Lab 5 part 1 and start Graded assignment 2."
+  },
+  {
+   "n": 16,
+   "module": "Databricks, Delta Lake & Lakehouse",
+   "title": "Medallion Architecture & Curated Data",
+   "co": "CO3",
+   "reading": "T3 Ch. 9; T1 Ch. 8",
+   "story": "Four teams bring four different revenue numbers to one meeting.",
+   "compare": "cotton field to shirt, a letter with a bad address, a scoreboard.",
+   "topics": [
+    "What Bronze, Silver and Gold each promise",
+    "Bronze to Silver: types, duplicates and standard values",
+    "Validation rules and the quarantine table",
+    "Gold tables that start from a business question, with a written definition",
+    "Facts and dimensions in Gold"
+   ],
+   "inclass": "Finish the medallion for orders: clean Silver, a quarantine table with reasons, and daily city revenue in Gold.",
+   "after": "Submit Graded assignment 2 before Lecture 17. The Mid-Semester Examination covers Lectures 1 to 16."
+  },
+  {
+   "n": 17,
+   "module": "Databricks, Delta Lake & Lakehouse",
+   "title": "Incremental Data Processing: CDC & MERGE",
+   "co": "CO3",
+   "reading": "T1 Ch. 7; R3 Ch. 5",
+   "story": "The job reprocesses 13 crore rows to add one new day.",
+   "compare": "refilling a shop shelf, a bank passbook.",
+   "topics": [
+    "Full load and incremental load",
+    "Ways to find what changed: timestamps, new files, change data capture",
+    "The high watermark, and why it moves only after the write succeeds",
+    "MERGE with inserts, updates and deletes",
+    "Removing duplicate changes from a batch before the MERGE"
+   ],
+   "inclass": "Worksheet in pairs: choose full or incremental for each table, then build the load step by step.",
+   "after": "Write the MERGE for one day of changes, with the duplicate-removal step first."
+  },
+  {
+   "n": 18,
+   "module": "Databricks, Delta Lake & Lakehouse",
+   "title": "Incremental Data Processing: Safe Reruns & Late Data",
+   "co": "CO3",
+   "reading": "T1 Ch. 7; R3 Ch. 5",
+   "story": "Thursday's revenue is exactly double.",
+   "compare": "pressing a lift button five times, a letter that arrives three days late.",
+   "topics": [
+    "Idempotent pipelines: the same result after one run or many",
+    "Why append is not safe to rerun, and what to use instead",
+    "Where duplicates come from",
+    "Business date and arrival date",
+    "Late records: MERGE into Silver, then rebuild the affected Gold dates"
+   ],
+   "inclass": "Make the load incremental, then run the same batch twice and compare row counts and checksums.",
+   "after": "Submit the rerun-safety test and add late-data handling."
+  },
+  {
+   "n": 19,
+   "module": "Databricks, Delta Lake & Lakehouse",
+   "title": "Databricks Workflows & Governance",
+   "co": "CO3",
+   "reading": "R3 Ch. 6 and 8; T3 Ch. 13",
+   "story": "Sunday's data is missing because nobody pressed the button.",
+   "compare": "a factory line, a hotel key card.",
+   "topics": [
+    "Jobs, tasks and dependencies",
+    "Parameters such as run_date",
+    "Retries, timeouts and alerts",
+    "Unity Catalog, privileges and a permissions matrix",
+    "Protecting personal data with views",
+    "Lineage for impact analysis and finding the cause of errors"
+   ],
+   "inclass": "Turn the Lab 6 notebook into a scheduled job with three tasks, grant access by role and view the lineage.",
+   "after": "Submit the permissions matrix, and Project 1 before Lecture 20."
+  },
+  {
+   "n": 20,
+   "module": "Cloud Data Engineering",
+   "title": "Cloud Data Architecture",
+   "co": "CO4",
+   "reading": "T1 Ch. 4 and 6",
+   "story": "Storage is full. Should BazaarKart buy more servers?",
+   "compare": "owning the warehouse but hiring the trucks, a locker room.",
+   "topics": [
+    "Why storage and compute were kept together, and why the cloud separates them",
+    "What separation saves for BazaarKart",
+    "Object storage compared with a file system",
+    "Zones in the lake: landing, raw, processed and curated",
+    "Connecting Spark and Databricks to S3 with roles, never keys, in the same region"
+   ],
+   "inclass": "Sketch the BazaarKart cloud architecture in pairs, with labelled arrows, running times and roles.",
+   "after": "Finish the diagram with prefixes and credentials."
+  },
+  {
+   "n": 21,
+   "module": "Cloud Data Engineering",
+   "title": "AWS S3, Data Layout & Access",
+   "co": "CO4",
+   "reading": "T1 Ch. 10; O1",
+   "story": "Kabir gives his job s3:* on every bucket.",
+   "compare": "a wall of post boxes, handing over only the key that is needed.",
+   "topics": [
+    "Buckets, objects, keys and prefixes, and the AWS command line",
+    "Bucket settings: public access, encryption, versioning and lifecycle rules",
+    "A folder layout that scales, and the right file format for each zone",
+    "IAM: principal, policy, role and permission",
+    "A least-privilege policy for the pipeline role"
+   ],
+   "inclass": "Create the landing and lake buckets, upload three days of orders, write the role policy and load Bronze from Databricks.",
+   "after": "Submit the architecture diagram, S3 layout and IAM policy. Project 2 starts here."
+  },
+  {
+   "n": 22,
+   "module": "Pipeline Orchestration",
+   "title": "Airflow Fundamentals & DAG Design",
+   "co": "CO4",
+   "reading": "T4 Ch. 1 and 2",
+   "story": "Three cron jobs start on time, whether or not the step before has finished.",
+   "compare": "an orchestra conductor, an airport control tower.",
+   "topics": [
+    "Why cron is not enough",
+    "DAGs, tasks and operators, and a first DAG in code",
+    "Scheduler, workers and the metadata database",
+    "The logical date, and why a task should not use today's date",
+    "What Airflow does and what Spark does"
+   ],
+   "inclass": "Complete a daily ingestion DAG, run it for one date, read the logs and add a parallel task.",
+   "after": "Finish the parallel downloads and start Graded assignment 3."
+  },
+  {
+   "n": 23,
+   "module": "Pipeline Orchestration",
+   "title": "Building Reliable Airflow Workflows",
+   "co": "CO4",
+   "reading": "T4 Ch. 3 and 12",
+   "story": "The auditors want February, day by day, and it was never loaded.",
+   "compare": "copying the notes you missed, a pending payment, an ATM.",
+   "topics": [
+    "Schedules and trigger rules",
+    "Retries with increasing waits",
+    "Backfill, catchup and clearing a task",
+    "Idempotent tasks: write by date and overwrite, never append",
+    "Atomic tasks, alerts and failing loudly"
+   ],
+   "inclass": "Add retries, backfill all of February, then find and recover one failed day.",
+   "after": "Submit Graded assignment 3, with logs of the backfill and the recovered failure, before Lecture 24."
+  },
+  {
+   "n": 24,
+   "module": "Pipeline Orchestration",
+   "title": "Orchestrating Spark & Databricks Pipelines",
+   "co": "CO4, CO5",
+   "reading": "T4 Ch. 5 and 8",
+   "story": "Three systems must work together before one 6 AM deadline.",
+   "compare": "a container port, a train waiting at a signal.",
+   "topics": [
+    "The full BazaarKart pipeline, from landing to notification",
+    "Ways to start Spark and Databricks jobs from Airflow",
+    "Passing run_date and other parameters",
+    "Sensors that wait for the input to arrive",
+    "Failures across two systems, and what to rerun"
+   ],
+   "inclass": "Connect S3, Bronze, Silver and Gold in one DAG, break the Silver job on purpose and recover it.",
+   "after": "Submit Lab 9 part 1: a successful run for one date with a recovered failure."
+  },
+  {
+   "n": 25,
+   "module": "Production Data Systems",
+   "title": "Data Contracts & Quality Checks",
+   "co": "CO5",
+   "reading": "R6 Ch. 4 to 6; R5 Ch. 3",
+   "story": "A small column rename on Friday evening breaks the pipeline.",
+   "compare": "a rent agreement, checking a tray of eggs, a switch that trips.",
+   "topics": [
+    "What a data contract contains",
+    "Breaking and non-breaking changes",
+    "Completeness, validity and uniqueness checks",
+    "Checks in PySpark, with a library, and generated from the contract",
+    "Checks at each layer: warn, quarantine or stop"
+   ],
+   "inclass": "Write a contract for the orders source, test it on a bad batch and add a quality gate before Gold.",
+   "after": "Submit the data contract with its automated checks."
+  },
+  {
+   "n": 26,
+   "module": "Production Data Systems",
+   "title": "Pipeline Reliability & Observability",
+   "co": "CO5",
+   "reading": "R5 Ch. 4; T4 Ch. 15",
+   "story": "The CEO notices the old dashboard numbers before the data team does.",
+   "compare": "a car's warning lights, a fire drill.",
+   "topics": [
+    "Monitoring and observability",
+    "Five signals of data health, including freshness and volume",
+    "Run metrics and logs that are easy to search",
+    "Useful alerts, and the steps from detection to recovery",
+    "Runbooks and incident reports"
+   ],
+   "inclass": "Inject a bad file, late data and a failed task, then detect and recover each one.",
+   "after": "Submit one incident report with a runbook, and work on the one-page Capstone proposal."
+  },
+  {
+   "n": 27,
+   "module": "Production Data Systems",
+   "title": "Streaming Concepts with Kafka",
+   "co": "CO5, CO1",
+   "reading": "R4 Ch. 1 and 4; R1 Ch. 12",
+   "story": "Marketing asks whether the 8 PM Diwali offer is working right now.",
+   "compare": "a live match or tomorrow's newspaper, a conveyor belt, a bookmark.",
+   "topics": [
+    "When streaming is worth its cost",
+    "Events, topics, partitions and producers",
+    "Consumer groups, and scaling with partitions",
+    "Offsets, lag and restarting after a stop",
+    "Delivery guarantees, and where Spark fits"
+   ],
+   "inclass": "Watch partitions move between consumers, stop and restart one, and read the offsets and lag.",
+   "after": "Submit the one-page Capstone proposal before Lecture 28."
+  },
+  {
+   "n": 28,
+   "module": "Integrated Capstone",
+   "title": "Capstone: Build the Data Pipeline",
+   "co": "CO6, CO1 to CO5",
+   "reading": "T1 Ch. 3",
+   "story": "Meera goes on leave and hands over the pipeline: \"Now you are Meera.\"",
+   "compare": "drawing before digging, a bridge built span by span.",
+   "topics": [
+    "The Capstone brief: what to deliver and how it is marked",
+    "The reference architecture, and the design decisions to defend",
+    "Five slices: Bronze, Silver with MERGE, Gold, the DAG, then checks and metrics",
+    "What a good README contains"
+   ],
+   "inclass": "Capstone studio: build the slices in order, with each slice checked at the desk.",
+   "after": "Finish all five slices, backfill three dates and complete the README."
+  },
+  {
+   "n": 29,
+   "module": "Integrated Capstone",
+   "title": "Capstone: Validate the Pipeline",
+   "co": "CO6, CO5",
+   "reading": "R5 Ch. 5 and 6",
+   "story": "\"Trust me, it works.\" Finance asks for proof.",
+   "compare": "a lab report, a rehearsal with the clock running.",
+   "topics": [
+    "Four kinds of evidence for a pipeline",
+    "Reconciliation between layers",
+    "Tests for pipeline code",
+    "A planned failure and its recovery",
+    "Performance shown before and after a change",
+    "The five-minute demonstration, minute by minute"
+   ],
+   "inclass": "Worksheet in pairs: reconciliation, tests, failure and recovery, performance and the demonstration plan.",
+   "after": "Rehearse twice with a timer and prepare the planted failure."
+  },
+  {
+   "n": 30,
+   "module": "Integrated Capstone",
+   "title": "Capstone: Demonstrate & Defend",
+   "co": "CO6, CO5",
+   "reading": "R5 Ch. 5 and 6",
+   "story": "One year at BazaarKart: the numbers have been right for ninety days.",
+   "compare": "a viva is a conversation about your choices.",
+   "topics": [
+    "Viva questions to expect on architecture, incremental loads, quality and performance",
+    "Giving a reason and the evidence for each design choice",
+    "Mock viva in pairs",
+    "Team demonstrations: five minutes each, then three minutes of questions",
+    "Peer feedback for two other teams"
+   ],
+   "inclass": "Demonstrations and viva, with every team presenting once.",
+   "after": "Submit the final repository and peer feedback, then revise Lectures 1 to 30 for the End-Semester Examination."
+  }
+ ]
+}

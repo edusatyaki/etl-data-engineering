@@ -2,7 +2,7 @@
 
 Lecture slides and worksheets for the ETL and Data Engineering course (B.Tech CS & DS): 30 classes of 50 minutes, each with a slide deck, 10 timed questions in class, a 10-question post-class quiz and a printable worksheet (also as PDF). Every lecture uses the same running case, BazaarKart, an online retail store, and the same cast of (fictional) people who work there.
 
-Open `index.html` to browse all lectures. The **Course outline and projects** button shows the 30 classes and the two projects (`outline.html`, also as PDF). Each lecture has a Slides tab (35 slides at most), a Worksheet tab, a Post-class quiz tab and an Extra tab with check values, reference tables and practice.
+Open `index.html` to browse all lectures. The **Lecture outline** button shows all 30 classes in one table per module (`lectures.html`, also as PDF), and each lecture has a **Class outline** tab with its topics, minute-by-minute plan, activity, homework and reading. The **Course outline and projects** button shows the 30 classes and the two projects (`outline.html`, also as PDF). Each lecture has a Slides tab (35 slides at most), a Worksheet tab, a Post-class quiz tab and an Extra tab with check values, reference tables and practice.
 
 ## Slide controls
 
@@ -16,7 +16,8 @@ Open `index.html` to browse all lectures. The **Course outline and projects** bu
 ```
 sessions/sNN.txt   content of lecture NN: slides, then the worksheet after "=== worksheet"
 questions/qNN.txt  "## class": in-class questions 6 to 10, "## post": the 10 post-class questions
-outline.py         course outline, projects and quiz pages
+outline.py         course outline, lecture and class outlines, projects and quiz pages
+class_outlines.json  text of the lecture and class outlines, and the reading list
 engine/            deck.css, deck.js, worksheet.css, pages.css, hub.html, fonts
 engine/photos/     real-life photos and credits.json (author, licence, source)
 people.py          the cast and their drawn avatars
